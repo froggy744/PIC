@@ -23,6 +23,16 @@ Not a bug: a RAW's edit pasted on its JPEG does not look like the RAW, because t
 
 Checked: full suite, RAW golden and gallery/Fit/editor match, CPU against GPU, five real JPEGs, and the owner's own paste. Tests: `negative_highlights_keep_lighter_tones_lighter`, `negative_highlights_match_the_cpu`, `one_thread_at_a_time_makes_a_stored_thumbnail`, `a_raw_edit_stands_in_until_its_develop_is_stored_and_then_loses_the_raw_stage`.
 
+### Stand-ins that stayed for good after a mass paste (2026-12-28, found in review)
+
+- **Kept too long.** A develop stored while no tile showed its photo (warmed ahead, scrolled past) left the stand-in in the gallery's memory cache, where it counted as final. `Gallery::forget_stand_ins` now drops it by photo path. Marking stand-ins as stale instead would ask again on every frame. Honeycomb keeps no stored mask of a stand-in, and the Info bar updates its preview.
+- **Forgotten.** The develop queue held 64 jobs and dropped older ones without telling anyone. It holds 512, as many as that cache, and reports what it drops (`take_stand_in_news`).
+- **White after a read error.** Any failed develop put the whole edit on the camera JPEG. Only a RAW that Scene2 cannot develop does so now, as in the editor.
+
+Open: an album cover or Coverflow picture that is a stand-in changes at the next redraw. The Info bar, screensaver preview, collage placeholder and covers of edited JPEGs draw Sharpen, Noise and Grain too strongly, because `render::render_thumbnail` takes the thumbnail for the full-size photo (mean 12 of 255 at Sharpen 1).
+
+Tests: `a_stand_in_gives_way_to_a_develop_stored_off_screen`, `a_stand_in_never_waits_for_a_develop_that_will_not_come`.
+
 ### Edited RAWs in the viewer: scrolling no longer waits (2026-12-28, owner report, `22aa6fb0`)
 
 Reported: open a photo, scroll, and the viewer stops on an edited NEF. Since candidate 46 an edited RAW developed its whole sensor at Fit (1.9-2.4 s measured, about 3 s at worst), and the wheel and arrow keys wait for the photo. Area tone and automatic colour noise removal had made that develop heavier.

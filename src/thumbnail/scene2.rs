@@ -14,9 +14,10 @@
 // changed file, RAW setting, size or engine version simply misses; cache
 // cleanup removes entries no current recipe references.
 
-/// Background develops waiting at most; the newest requests win.
-/// More than a photostrip asks for at once.
-const SCENE2_QUEUE_LIMIT: usize = 64;
+/// Background develops waiting at most; the newest requests win. As many as
+/// the gallery keeps thumbnails in memory: an edit pasted on a folder asks
+/// for a screenful and what is warmed ahead of it at once.
+const SCENE2_QUEUE_LIMIT: usize = 512;
 
 #[derive(Clone)]
 struct Scene2ThumbnailJob {
@@ -30,9 +31,42 @@ struct Scene2ThumbnailJob {
 struct Scene2Queue {
     jobs: VecDeque<Scene2ThumbnailJob>,
     queued: HashSet<String>,
-    /// Entries that could not be developed (unsupported layout, camera-JPEG
-    /// fallback, errors): not retried this session.
+    /// Entries whose develop failed: not retried this session.
     failed: HashSet<String>,
+    /// Of RAWs that Scene2 does not develop (unsupported layout, camera-JPEG
+    /// fallback).
+    undevelopable: HashSet<String>,
+}
+
+/// What became of stand-ins since the last look, by photo.
+#[derive(Default)]
+pub struct StandInNews {
+    /// The photo's own thumbnail can be had now: load it again.
+    pub ended: Vec<PathBuf>,
+    /// Its develop was dropped for newer ones. Nothing will follow, so do not
+    /// keep the stand-in: the photo asks again when it is next shown.
+    pub dropped: Vec<PathBuf>,
+}
+
+static STAND_IN_NEWS: Mutex<StandInNews> = Mutex::new(StandInNews {
+    ended: Vec::new(),
+    dropped: Vec::new(),
+});
+
+/// Every surface that keeps stand-ins hears of these and of
+/// [`take_priority_completions`], where a stored develop is reported.
+pub fn take_stand_in_news() -> StandInNews {
+    STAND_IN_NEWS
+        .lock()
+        .map(|mut news| std::mem::take(&mut *news))
+        .unwrap_or_default()
+}
+
+/// A stand-in was loaded for `path`, and its develop was stored meanwhile.
+pub(crate) fn stand_in_ended(path: &str) {
+    if let Ok(mut news) = STAND_IN_NEWS.lock() {
+        news.ended.push(PathBuf::from(path));
+    }
 }
 
 static SCENE2_QUEUE: OnceLock<Arc<(Mutex<Scene2Queue>, Condvar)>> = OnceLock::new();
@@ -166,13 +200,14 @@ pub(crate) fn edited_source(
     }
     // A RAW that Scene2 cannot develop: the editor, too, starts from its
     // camera JPEG with the whole recipe.
-    let failed = SCENE2_QUEUE.get().is_some_and(|queue| {
+    // Any other failure keeps the stand-in: the RAW stage would blow it out.
+    let undevelopable = SCENE2_QUEUE.get().is_some_and(|queue| {
         queue.0.lock().is_ok_and(|state| {
             let key = destination.to_string_lossy();
-            state.failed.contains(key.as_ref())
+            state.undevelopable.contains(key.as_ref())
         })
     });
-    if failed {
+    if undevelopable {
         return EditedSource::Plain;
     }
     if miss != DevelopMiss::Leave {
@@ -371,7 +406,10 @@ pub(crate) fn request_scene2_thumbnail(
     let Ok(mut state) = queue.0.lock() else {
         return;
     };
-    if state.failed.contains(&key) || !state.queued.insert(key) {
+    if state.failed.contains(&key)
+        || state.undevelopable.contains(&key)
+        || !state.queued.insert(key)
+    {
         return;
     }
     state.jobs.push_front(Scene2ThumbnailJob {
@@ -389,6 +427,9 @@ pub(crate) fn request_scene2_thumbnail(
                 &dropped.settings,
             ) {
                 state.queued.remove(destination.to_string_lossy().as_ref());
+            }
+            if let Ok(mut news) = STAND_IN_NEWS.lock() {
+                news.dropped.push(PathBuf::from(dropped.path));
             }
         }
     }
@@ -422,9 +463,13 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
         };
         let key = destination.to_string_lossy().into_owned();
         let available = crate::source::file_available(&job.path);
+        let mut undevelopable = false;
         let written = destination.is_file()
             || available && match create_scene2_thumbnail(&job.path, &job.settings, &destination, false) {
-                Ok(written) => written,
+                Ok(written) => {
+                    undevelopable = !written;
+                    written
+                }
                 Err(error) => {
                     if std::env::var_os("PICASA_TRACE").is_some() {
                         eprintln!(
@@ -438,9 +483,14 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
         if let Ok(mut state) = queue.0.lock() {
             state.queued.remove(&key);
             // An original that is offline now may develop later.
-            if !written && available {
+            if undevelopable {
+                state.undevelopable.insert(key);
+            } else if !written && available {
                 state.failed.insert(key);
             }
+        }
+        if undevelopable {
+            stand_in_ended(&job.path);
         }
         if written {
             if let Ok(mut completions) = PRIORITY_COMPLETIONS
@@ -572,5 +622,47 @@ mod scene2_thumbnail_tests {
         };
         assert_eq!(file, stored);
         assert_eq!((display.exposure, display.contrast), (0.0, 0.2));
+    }
+
+    #[test]
+    fn a_stand_in_never_waits_for_a_develop_that_will_not_come() {
+        // Hold the worker, as scrolling does.
+        crate::grid::motion::scroll_moved(true);
+        take_stand_in_news();
+        let recipe = crate::edit::EditRecipe {
+            exposure: 1.5,
+            ..Default::default()
+        };
+        let path = |i: usize| format!("/nowhere/paste-{}-{i}.nef", std::process::id());
+        let source = |i: usize, miss| edited_source(&path(i), Some(1), Some(2), &recipe, miss);
+        let asked = SCENE2_QUEUE_LIMIT + 10;
+        for i in 0..asked {
+            assert!(matches!(source(i, DevelopMiss::Queue), EditedSource::StandIn(_)));
+        }
+        let queue = SCENE2_QUEUE.get().unwrap();
+        let waiting = queue.0.lock().unwrap().jobs.len();
+        let dropped = take_stand_in_news().dropped;
+        // The worker may have taken any one of them before it paused.
+        assert_eq!(waiting, SCENE2_QUEUE_LIMIT);
+        assert!((9..=10).contains(&dropped.len()), "{dropped:?}");
+        let oldest: Vec<PathBuf> = (0..=10).map(|i| PathBuf::from(path(i))).collect();
+        assert!(
+            dropped.iter().all(|path| oldest.contains(path)),
+            "{dropped:?}"
+        );
+
+        let settings = scene2_thumbnail_settings(&path(asked), &recipe).unwrap();
+        let key = scene2_cache_path(&path(asked), Some(1), Some(2), &settings).unwrap();
+        let key = key.to_string_lossy().into_owned();
+        queue.0.lock().unwrap().failed.insert(key.clone());
+        assert!(
+            matches!(source(asked, DevelopMiss::Leave), EditedSource::StandIn(_)),
+            "a read error must not put the RAW stage on the camera JPEG"
+        );
+        queue.0.lock().unwrap().undevelopable.insert(key);
+        assert!(matches!(source(asked, DevelopMiss::Leave), EditedSource::Plain));
+
+        queue.0.lock().unwrap().jobs.clear();
+        crate::grid::motion::scroll_settled();
     }
 }

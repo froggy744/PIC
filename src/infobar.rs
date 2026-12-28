@@ -1421,6 +1421,28 @@ impl InfoBar {
         self.dispatch(InfoBarEvent::PhotoUpdated(photo.id()), Some(photo));
     }
 
+    /// New thumbnails of these photos are there: the shown photo's preview may
+    /// have been a stand-in.
+    pub(crate) fn thumbnails_landed(&self, paths: &[PathBuf]) {
+        let shown = self.written.borrow().as_ref().and_then(|written| {
+            let path = written.photo.path();
+            let landed = paths
+                .iter()
+                .any(|landed| landed.as_os_str() == path.as_str());
+            landed.then(|| written.photo.clone())
+        });
+        let Some(photo) = shown else {
+            return;
+        };
+        let preview = PreviewInputs::of(&photo);
+        let mut written = self.written.borrow_mut();
+        let Some(written) = written.as_mut().filter(|w| w.preview != preview) else {
+            return;
+        };
+        self.write_preview(&photo, &preview);
+        written.preview = preview;
+    }
+
     /// No photo to show (library switched, photo trashed).
     pub(crate) fn clear_photo(&self) {
         self.dispatch(InfoBarEvent::PhotoCleared, None);

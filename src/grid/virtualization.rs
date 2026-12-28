@@ -1434,6 +1434,8 @@ impl Gallery {
         if paths.is_empty() {
             return;
         }
+        // Also those no tile shows now: scrolled past, or warmed ahead.
+        self.forget_stand_ins(paths);
         let paths = paths
             .iter()
             .map(|path| path.to_string_lossy().into_owned())

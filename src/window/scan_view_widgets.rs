@@ -280,7 +280,6 @@ impl ScanTimer {
             priority_thumbnail_paths.push(path);
         }
         if !priority_thumbnail_paths.is_empty() {
-            crate::photostrip::thumbnails_landed(&priority_thumbnail_paths);
             self.record_files(
                 priority_thumbnail_paths
                     .iter()
@@ -292,6 +291,20 @@ impl ScanTimer {
                     .collect(),
                 true,
             );
+        }
+        // Also what became of stand-ins without a thumbnail being made.
+        let news = crate::thumbnail::take_stand_in_news();
+        priority_thumbnail_paths.extend(news.ended);
+        if !priority_thumbnail_paths.is_empty() {
+            crate::photostrip::thumbnails_landed(&priority_thumbnail_paths);
+            parts
+                .context
+                .info
+                .thumbnails_landed(&priority_thumbnail_paths);
+        }
+        if !news.dropped.is_empty() {
+            crate::photostrip::thumbnails_landed(&news.dropped);
+            parts.gallery.forget_stand_ins(&news.dropped);
         }
         for (path, reason, kind) in crate::thumbnail::take_priority_failures() {
             let kind = FailureKind::from(kind);

@@ -366,6 +366,10 @@ struct ThumbnailPaintableCache {
     /// Paintable, byte size, the stamp of its most recent use, and the
     /// presentation target it was decoded for (`None` = full size).
     entries: HashMap<String, (gtk::gdk::Paintable, usize, u64, Option<u32>)>,
+    /// The entries that are a RAW edit's stand-in, with their photo's path.
+    /// They count as fresh, or every frame would ask for the develop again,
+    /// so `forget_stand_ins` must drop them.
+    stand_ins: HashMap<String, String>,
     bytes: usize,
     next_stamp: u64,
 }
@@ -375,6 +379,7 @@ impl ThumbnailPaintableCache {
         Self {
             order: VecDeque::new(),
             entries: HashMap::new(),
+            stand_ins: HashMap::new(),
             bytes: 0,
             next_stamp: 0,
         }
@@ -430,6 +435,7 @@ impl ThumbnailPaintableCache {
             * paintable.intrinsic_height().max(0) as usize
             * 4;
         let stamp = self.take_stamp();
+        self.stand_ins.remove(&path);
         if let Some((_, previous, ..)) = self
             .entries
             .insert(path.clone(), (paintable, bytes, stamp, target))
@@ -443,14 +449,35 @@ impl ThumbnailPaintableCache {
     }
 
     fn remove(&mut self, path: &str) {
+        self.stand_ins.remove(path);
         // The recency record becomes stale and is skipped or compacted later.
         if let Some((_, bytes, ..)) = self.entries.remove(path) {
             self.bytes = self.bytes.saturating_sub(bytes);
         }
     }
 
+    fn mark_stand_in(&mut self, key: &str, source_path: String) {
+        if self.entries.contains_key(key) {
+            self.stand_ins.insert(key.to_owned(), source_path);
+        }
+    }
+
+    /// Drop the stand-ins of these photos, whether or not a tile shows them.
+    fn forget_stand_ins(&mut self, source_paths: &HashSet<String>) {
+        let keys: Vec<String> = self
+            .stand_ins
+            .iter()
+            .filter(|(_, path)| source_paths.contains(*path))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            self.remove(&key);
+        }
+    }
+
     fn clear(&mut self) {
         self.order.clear();
+        self.stand_ins.clear();
         self.entries.clear();
         self.bytes = 0;
     }
@@ -506,6 +533,7 @@ impl ThumbnailPaintableCache {
             if !self.is_live(stamp, &oldest) {
                 continue;
             }
+            self.stand_ins.remove(&oldest);
             if let Some((_, bytes, ..)) = self.entries.remove(&oldest) {
                 self.bytes = self.bytes.saturating_sub(bytes);
             }
@@ -636,6 +664,21 @@ fn folder_thumbnail_cache_remove(key: &str) {
 }
 
 impl Gallery {
+    /// Keep no stand-in of these photos: each asks again when next shown. A
+    /// tile showing one now keeps its picture.
+    pub fn forget_stand_ins(&self, paths: &[std::path::PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        // A stand-in already loaded but not taken in yet would come after.
+        self.drain_thumbnail_display_completions();
+        let paths = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<HashSet<_>>();
+        FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow_mut().forget_stand_ins(&paths));
+    }
+
     /// Per-frame entry point of thumbnail presentation, called once per frame
     /// by the gallery tick before painting. It keeps the decode size in step
     /// with the zoom level, then delivers finished thumbnails. The order
@@ -797,8 +840,11 @@ impl Gallery {
                     width,
                     height,
                     pixels,
-                    ..
+                    stand_in,
                 } => {
+                    // A quick preview goes by its target instead.
+                    let stand_in =
+                        stand_in && decoded_for != crate::thumbnail_display::QUICK_PREVIEW_TARGET;
                     let bytes = glib::Bytes::from_owned(pixels);
                     let texture = gtk::gdk::MemoryTexture::new(
                         width,
@@ -815,7 +861,16 @@ impl Gallery {
                         paintable.clone(),
                         decoded_for,
                     );
-                    if cached_mode && width > 0 && height > 0 {
+                    if stand_in {
+                        FOLDER_THUMBNAIL_CACHE.with(|cache| {
+                            cache
+                                .borrow_mut()
+                                .mark_stand_in(&completion.key, completion.source_path.clone())
+                        });
+                    }
+                    // The stored Honeycomb masks have the same key as the
+                    // photo's own thumbnail: none for a stand-in.
+                    if cached_mode && !stand_in && width > 0 && height > 0 {
                         if let Some(indices) = tiles_by_key.get(&completion.key) {
                             for index in indices {
                                 let tile = &tiles[*index];

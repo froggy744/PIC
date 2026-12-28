@@ -4624,3 +4624,75 @@ fn a_photo_whose_size_is_found_late_gets_its_shape_in_both_walls() {
         window.close();
     }
 }
+
+/// A RAW edit's develop is often stored while no tile shows the photo: warmed
+/// ahead, or scrolled past. Its stand-in stayed as the final thumbnail.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_stand_in_gives_way_to_a_develop_stored_off_screen() {
+    gtk::init().unwrap();
+    motion::scroll_settled();
+    let recipe = crate::edit::EditRecipe {
+        exposure: 1.5,
+        ..Default::default()
+    };
+    let source = format!("/virtual/stand-in-{}.nef", std::process::id());
+    let plain = std::env::temp_dir().join(format!("pic-stand-in-{}.png", std::process::id()));
+    let save = |path: &std::path::Path, grey: u8| {
+        image::RgbImage::from_pixel(60, 40, image::Rgb([grey; 3])).save(path).unwrap();
+    };
+    save(&plain, 40);
+    let photo = glib::Object::builder::<PhotoObject>()
+        .property("id", 730_i64)
+        .property("path", &source)
+        .property("mtime", 1_i64)
+        .property("size-bytes", 2_i64)
+        .property("width", 60_i64)
+        .property("height", 40_i64)
+        .property("edit-recipe", recipe.encode())
+        .property("original-available", false)
+        .build();
+    photo.set_cached_thumbnail_path(plain.to_string_lossy().into_owned());
+    let key = photo_presentation_key(&photo).unwrap();
+    let gallery = Gallery::new(&[], 160, |_| {}, |_, _, _| {}, |_, _, _, _| {}, |_, _| {}, |_| {});
+    let loaded = || {
+        wait_for_restore(|| {
+            gallery.drain_thumbnail_display_completions();
+            folder_thumbnail_cache_get(&key).is_some()
+        })
+    };
+    let paths = [std::path::PathBuf::from(&source)];
+
+    assert!(crate::thumbnail_display::submit(photo_presentation_request(&photo, false).unwrap()));
+    assert!(loaded());
+    // Its develop was dropped for newer ones: nothing will follow.
+    gallery.forget_stand_ins(&paths);
+    assert!(folder_thumbnail_cache_get(&key).is_none(), "kept after a drop");
+
+    assert!(wait_for_restore(|| {
+        crate::thumbnail_display::submit(photo_presentation_request(&photo, false).unwrap())
+    }));
+    assert!(loaded());
+    let settings = recipe.scene2_settings(true).unwrap();
+    let stored =
+        crate::thumbnail::scene2_cache_path(&source, Some(1), Some(2), &settings).unwrap();
+    std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
+    save(&stored, 200);
+    gallery.refresh_thumbnails_for_paths(&paths);
+    let picture = gtk::Picture::new();
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&picture));
+    let tile = SquareTile::new(180, 180, &overlay);
+    tile.bind_photo_folder_fast(&photo, 0);
+    let developed = loaded();
+    let shown = folder_thumbnail_cache_get(&key).and_downcast::<gtk::gdk::Texture>();
+    // The photo's own thumbnail is no stand-in: it stays.
+    gallery.forget_stand_ins(&paths);
+    let kept = folder_thumbnail_cache_get(&key).is_some();
+    std::fs::remove_file(&stored).unwrap();
+    std::fs::remove_file(&plain).unwrap();
+    assert!(developed && kept);
+    let mut pixels = vec![0; 60 * 40 * 4];
+    shown.unwrap().download(&mut pixels, 60 * 4);
+    assert!(pixels[0] > 150, "still the stand-in: {}", pixels[0]);
+}

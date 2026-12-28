@@ -617,6 +617,7 @@ fn worker_loop(queue: Arc<Queue>) {
             },
         );
         let outcome = load_display_thumbnail(&request);
+        let loaded_stand_in = matches!(outcome, DisplayOutcome::Loaded { stand_in: true, .. });
         let outcome_name = match &outcome {
             DisplayOutcome::Loaded { .. } => "loaded",
             DisplayOutcome::Missing => "missing",
@@ -646,6 +647,16 @@ fn worker_loop(queue: Arc<Queue>) {
             .lock()
         {
             pending.remove(&request.key);
+        }
+        // The develop may have been stored while this loaded, and the gallery
+        // told before it had the stand-in. Only now can it ask again.
+        if loaded_stand_in
+            && !matches!(
+                edited_source(&request, DevelopMiss::Leave),
+                EditedSource::StandIn(_)
+            )
+        {
+            crate::thumbnail::stand_in_ended(&request.source_path);
         }
     }
 }
@@ -698,7 +709,13 @@ fn load_thumbnail_with_policy(
                 return outcome;
             }
             recipe = display;
-            true
+            // PIC's own file, and unreadable: have it made again.
+            if regenerate && std::fs::remove_file(&stored).is_ok() {
+                edited_source(request, miss);
+                true
+            } else {
+                !regenerate
+            }
         }
         EditedSource::StandIn(display) => {
             recipe = display;

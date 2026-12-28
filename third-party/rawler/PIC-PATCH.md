@@ -14,6 +14,8 @@ The extra entry point lets full-size Nikon scene development consume the
 owned RGB buffer when applying rawler's default crop. Standard rawler
 callers keep the upstream allocating path. The consuming path retains the
 original vector capacity until the caller drops the result.
+`develop_intermediate_owned` also takes the RAW itself, so its photosites are
+not copied twice before the demosaic (about 0.1 s for 24 MP).
 
 When updating rawler, check whether upstream provides an equivalent owned
 crop. Otherwise reapply these two changes and run PIC's

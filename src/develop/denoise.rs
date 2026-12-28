@@ -41,26 +41,39 @@ pub(super) fn denoise(
     if width < 2 * TILE || height < 2 * TILE {
         return true;
     }
-    let root = |p: &[f32; 3], c: usize| (p[c] / neutral[c] + OFFSET).max(0.0).sqrt();
-    let plane = |f: &(dyn Fn([f32; 3]) -> f32 + Sync)| -> Vec<f32> {
-        pixels
-            .par_iter()
-            .map(|p| f([root(p, 0), root(p, 1), root(p, 2)]))
-            .collect()
+    // Brightness and two colour differences. Brightness is only filtered when
+    // the slider asks for it.
+    let split = |p: &[f32; 3]| {
+        let [r, g, b] = [0, 1, 2].map(|c| (p[c] / neutral[c] + OFFSET).max(0.0).sqrt());
+        [(r + 2.0 * g + b) * 0.25, r - g, b - g]
     };
-    let mut spare = vec![0.0f32; pixels.len()];
-    let mut shrunk = |f: &(dyn Fn([f32; 3]) -> f32 + Sync), strength| {
-        shrink(plane(f), &mut spare, width, strength, cancelled)
-    };
-    let (Some(luma), Some(red), Some(blue)) = (
-        shrunk(&|[r, g, b]| (r + 2.0 * g + b) * 0.25, amount * LUMA),
-        shrunk(&|[r, g, _]| r - g, colour),
-        shrunk(&|[_, g, b]| b - g, colour),
-    ) else {
+    let mut red = vec![0.0f32; pixels.len()];
+    let mut blue = vec![0.0f32; pixels.len()];
+    red.par_chunks_mut(width)
+        .zip(blue.par_chunks_mut(width))
+        .zip(pixels.par_chunks(width))
+        .for_each(|((red, blue), row)| {
+            for ((red, blue), p) in red.iter_mut().zip(blue).zip(row) {
+                [_, *red, *blue] = split(p);
+            }
+        });
+    let mut spare = [(); 2].map(|_| vec![0.0f32; pixels.len()]);
+    let mut shrunk = |plane, strength| shrink(plane, &mut spare, width, strength, cancelled);
+    let (Some(red), Some(blue)) = (shrunk(red, colour), shrunk(blue, colour)) else {
         return false;
     };
+    let luma = if amount > 0.0 {
+        let plane = pixels.par_iter().map(|p| split(p)[0]).collect();
+        let Some(luma) = shrunk(plane, amount * LUMA) else {
+            return false;
+        };
+        Some(luma)
+    } else {
+        None
+    };
     pixels.par_iter_mut().enumerate().for_each(|(i, p)| {
-        let g = luma[i] - (red[i] + blue[i]) * 0.25;
+        let luma = luma.as_ref().map_or_else(|| split(p)[0], |luma| luma[i]);
+        let g = luma - (red[i] + blue[i]) * 0.25;
         let shown = [g + red[i], g, g + blue[i]];
         for c in 0..3 {
             p[c] = (shown[c].max(0.0).powi(2) - OFFSET) * neutral[c];
@@ -70,149 +83,209 @@ pub(super) fn denoise(
 }
 
 /// Remove `strength` times the measured noise from every band of `plane`.
-/// `spare` is a buffer of the same size: a new one for every band costs more
-/// time than the arithmetic.
+/// `spare` are buffers of the same size, whatever they hold: a new one for
+/// every band costs more time than the arithmetic. So do trips through memory,
+/// which is why a band (`current` less the coarser `rest`) is never stored.
 fn shrink(
     plane: Vec<f32>,
-    spare: &mut Vec<f32>,
+    spare: &mut [Vec<f32>; 2],
     width: usize,
     strength: f32,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Vec<f32>> {
-    if strength <= 0.0 {
-        return Some(plane);
-    }
-    let mut result = vec![0.0f32; plane.len()];
+    let [mut rest, mut result] = std::mem::take(spare);
     let mut current = plane;
     for band in 0..BANDS {
         if cancelled() {
             return None;
         }
-        separable(
-            &current,
-            width,
-            1 << band,
-            &SPLINE,
-            |v| v,
-            spare,
-            |out, row, _| {
-                out.copy_from_slice(row);
-            },
-        );
-        // `current` becomes this band's detail, `spare` the coarser rest.
-        let noise = split(&mut current, spare, width) * strength;
-        // Mean square over 5×5 pixels against the noise.
-        separable(
-            &current,
-            width,
-            1,
-            &[0.2; 5],
-            |d| d * d,
-            &mut result,
-            |out, energy, d| {
-                for ((out, e), d) in out.iter_mut().zip(energy).zip(d) {
-                    *out += d * ((e - noise * noise) / e.max(1e-12)).clamp(0.0, 1.0);
+        let levels: Vec<f32> = rest
+            .par_chunks_mut(width * ROWS)
+            .enumerate()
+            .flat_map_iter(|(block, rows)| coarser(&current, width, 1 << band, block, rows))
+            .collect();
+        let noise = quietest(levels) * strength;
+        result
+            .par_chunks_mut(width * ROWS)
+            .enumerate()
+            .for_each(|(block, rows)| {
+                if band == 0 {
+                    rows.fill(0.0);
                 }
-            },
-        );
-        std::mem::swap(&mut current, spare);
+                let last = band + 1 == BANDS;
+                add_shrunk(&current, &rest, width, noise, last, block, rows)
+            });
+        std::mem::swap(&mut current, &mut rest);
     }
-    result
-        .par_iter_mut()
-        .zip(&current)
-        .for_each(|(out, rest)| *out += rest);
-    // The next plane needs a buffer, not its content.
-    *spare = current;
+    *spare = [current, rest];
     Some(result)
 }
 
-/// Take `coarse` from `plane`, which leaves the detail, and measure its noise
-/// level: the quietest tiles hold noise and nothing else.
-fn split(plane: &mut [f32], coarse: &[f32], width: usize) -> f32 {
-    let mut levels: Vec<f32> = plane
-        .par_chunks_mut(width * TILE)
-        .zip(coarse.par_chunks(width * TILE))
-        .flat_map_iter(|(rows, coarse)| {
-            let mut sums = vec![0.0f32; width / TILE];
-            for (row, coarse) in rows.chunks_exact_mut(width).zip(coarse.chunks_exact(width)) {
-                for (value, coarse) in row.iter_mut().zip(coarse) {
-                    *value -= coarse;
-                }
-                for (sum, tile) in sums.iter_mut().zip(row.chunks_exact(TILE)) {
-                    *sum += tile.iter().map(|d| d * d).sum::<f32>();
-                }
-            }
-            // A ragged last row of tiles does not count.
-            if rows.len() < width * TILE {
-                sums.clear();
-            }
-            sums.into_iter()
-                .map(|sum| (sum / (TILE * TILE) as f32).sqrt())
-        })
-        .collect();
+/// The noise level of a band: the quietest tiles hold noise and nothing else.
+fn quietest(mut levels: Vec<f32>) -> f32 {
     let at = levels.len() / 5;
     *levels.select_nth_unstable_by(at, f32::total_cmp).1
 }
 
 const SPLINE: [f32; 5] = [1.0 / 16.0, 0.25, 0.375, 0.25, 1.0 / 16.0];
 
-/// Rows one task handles: few enough to stay in the processor's cache.
-const ROWS: usize = 32;
+/// Rows one task handles: few enough to stay in the processor's cache, and
+/// one row of tiles.
+const ROWS: usize = TILE;
 
-/// A 5-tap filter of `map`ped values, down, then across. `write` gets each
-/// output row, its filtered values and the row of `plane` it belongs to.
-/// Whole rows at a time, so the compiler can use the processor's vector
-/// instructions.
-fn separable(
+/// Give `$name` a version for processors with AVX2, chosen while running. The
+/// results are the same to the bit: only the width of a step differs.
+macro_rules! for_this_processor {
+    ($(#[$doc:meta])* fn $name:ident / $body:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?) => {
+        $(#[$doc])*
+        fn $name($($arg: $kind),*) $(-> $out)? {
+            #[cfg(target_arch = "x86_64")]
+            {
+                #[target_feature(enable = "avx2")]
+                unsafe fn wide($($arg: $kind),*) $(-> $out)? {
+                    $body($($arg),*)
+                }
+                if std::arch::is_x86_feature_detected!("avx2") {
+                    // SAFETY: the processor has AVX2.
+                    return unsafe { wide($($arg),*) };
+                }
+            }
+            $body($($arg),*)
+        }
+    };
+}
+
+for_this_processor! {
+    /// Blur `plane` with holes of `step` into `rows`, the `block`th task of
+    /// the result, and return the level of what that takes away in each tile.
+    /// None for a ragged last row of tiles.
+    fn coarser / coarser_in(plane: &[f32], width: usize, step: usize, block: usize, rows: &mut [f32]) -> Vec<f32>
+}
+
+#[inline(always)]
+fn coarser_in(
     plane: &[f32],
     width: usize,
     step: usize,
-    taps: &[f32; 5],
-    map: impl Fn(f32) -> f32 + Sync,
-    result: &mut [f32],
-    write: impl Fn(&mut [f32], &[f32], &[f32]) + Sync,
-) {
+    block: usize,
+    rows: &mut [f32],
+) -> Vec<f32> {
     let height = plane.len() / width;
-    let mirror = |at: isize, length: usize| -> usize {
-        let last = length as isize - 1;
-        let at = at.abs();
-        (if at > last { 2 * last - at } else { at }).clamp(0, last) as usize
-    };
-    let offset = |tap: usize| (tap as isize - 2) * step as isize;
-    let edge = (2 * step).min(width / 2);
-    let inner = width - 2 * edge;
-    result
-        .par_chunks_mut(width * ROWS)
-        .enumerate()
-        .for_each(|(block, rows)| {
-            let mut down = vec![0.0f32; width];
-            let mut across = vec![0.0f32; width];
-            for (y, out) in rows.chunks_exact_mut(width).enumerate() {
-                let y = block * ROWS + y;
-                let from: [&[f32]; 5] = std::array::from_fn(|t| {
-                    &plane[mirror(y as isize + offset(t), height) * width..][..width]
-                });
-                weigh(&mut down, from, taps, &map);
-                let from: [&[f32]; 5] = std::array::from_fn(|t| {
-                    &down[(edge as isize + offset(t)).max(0) as usize..][..inner]
-                });
-                weigh(&mut across[edge..edge + inner], from, taps, |v| v);
-                for x in (0..edge).chain(edge + inner..width) {
-                    across[x] = (0..5)
-                        .map(|t| taps[t] * down[mirror(x as isize + offset(t), width)])
-                        .sum();
-                }
-                write(out, &across, &plane[y * width..][..width]);
-            }
-        });
+    let whole = rows.len() == width * TILE;
+    let mut down = vec![0.0f32; width];
+    let mut sums = vec![0.0f32; if whole { width / TILE } else { 0 }];
+    for (y, out) in rows.chunks_exact_mut(width).enumerate() {
+        let y = block * ROWS + y;
+        let from: [&[f32]; 5] =
+            std::array::from_fn(|t| &plane[mirror(y, t, step, height) * width..][..width]);
+        weigh(&mut down, from, &SPLINE);
+        blur_across(out, &down, step, &SPLINE);
+        let here = &plane[y * width..][..width];
+        for ((sum, fine), coarse) in sums
+            .iter_mut()
+            .zip(here.chunks_exact(TILE))
+            .zip(out.chunks_exact(TILE))
+        {
+            let square = |(fine, coarse): (&f32, &f32)| (fine - coarse) * (fine - coarse);
+            *sum += fine.iter().zip(coarse).map(square).sum::<f32>();
+        }
+    }
+    for sum in &mut sums {
+        *sum = (*sum / (TILE * TILE) as f32).sqrt();
+    }
+    sums
 }
 
-fn weigh(out: &mut [f32], from: [&[f32]; 5], taps: &[f32; 5], map: impl Fn(f32) -> f32) {
+for_this_processor! {
+    /// Add the band `plane - coarse` to `rows`, the `block`th task of the
+    /// result, each value shrunk by how little the mean square of the 5×5
+    /// pixels around it rises above `noise`; after the `last` band `coarse` too.
+    fn add_shrunk / add_shrunk_in(plane: &[f32], coarse: &[f32], width: usize, noise: f32, last: bool, block: usize, rows: &mut [f32])
+}
+
+#[inline(always)]
+fn add_shrunk_in(
+    plane: &[f32],
+    coarse: &[f32],
+    width: usize,
+    noise: f32,
+    last: bool,
+    block: usize,
+    rows: &mut [f32],
+) {
+    let height = plane.len() / width;
+    let row_of = |plane: &'_ [f32], y: usize| -> std::ops::Range<usize> {
+        debug_assert!(y < plane.len() / width);
+        y * width..(y + 1) * width
+    };
+    // The squares of the last five rows: each is needed five times.
+    let mut squares: [(usize, Vec<f32>); 5] =
+        std::array::from_fn(|_| (usize::MAX, vec![0.0f32; width]));
+    let mut down = vec![0.0f32; width];
+    let mut energy = vec![0.0f32; width];
+    for (y, out) in rows.chunks_exact_mut(width).enumerate() {
+        let y = block * ROWS + y;
+        let needed: [usize; 5] = std::array::from_fn(|t| mirror(y, t, 1, height));
+        for at in needed {
+            let (held, square) = &mut squares[at % 5];
+            if *held != at {
+                *held = at;
+                let (fine, coarse) = (&plane[row_of(plane, at)], &coarse[row_of(coarse, at)]);
+                for ((square, fine), coarse) in square.iter_mut().zip(fine).zip(coarse) {
+                    *square = (fine - coarse) * (fine - coarse);
+                }
+            }
+        }
+        weigh(
+            &mut down,
+            needed.map(|at| &squares[at % 5].1[..]),
+            &[0.2; 5],
+        );
+        blur_across(&mut energy, &down, 1, &[0.2; 5]);
+        let (fine, coarse) = (&plane[row_of(plane, y)], &coarse[row_of(coarse, y)]);
+        for (((out, e), fine), coarse) in out.iter_mut().zip(&energy).zip(fine).zip(coarse) {
+            let d = fine - coarse;
+            *out += d * ((e - noise * noise) / e.max(1e-12)).clamp(0.0, 1.0);
+        }
+        if last {
+            for (out, coarse) in out.iter_mut().zip(coarse) {
+                *out += coarse;
+            }
+        }
+    }
+}
+
+/// The line `tap` of a 5-tap filter with holes of `step` reads at `at`:
+/// beyond the edge, the picture is mirrored.
+#[inline(always)]
+fn mirror(at: usize, tap: usize, step: usize, length: usize) -> usize {
+    let last = length as isize - 1;
+    let at = (at as isize + (tap as isize - 2) * step as isize).abs();
+    (if at > last { 2 * last - at } else { at }).clamp(0, last) as usize
+}
+
+/// A 5-tap filter along one row. Whole rows at a time, so the compiler can
+/// use the processor's vector instructions.
+#[inline(always)]
+fn blur_across(out: &mut [f32], row: &[f32], step: usize, taps: &[f32; 5]) {
+    let width = row.len();
+    let edge = (2 * step).min(width / 2);
+    let inner = width - 2 * edge;
+    // `edge` is `2 * step` in the widths `denoise` takes.
+    let from: [&[f32]; 5] = std::array::from_fn(|t| &row[t * step..][..inner]);
+    weigh(&mut out[edge..edge + inner], from, taps);
+    for x in (0..edge).chain(edge + inner..width) {
+        out[x] = (0..5)
+            .map(|t| taps[t] * row[mirror(x, t, step, width)])
+            .sum();
+    }
+}
+
+#[inline(always)]
+fn weigh(out: &mut [f32], from: [&[f32]; 5], taps: &[f32; 5]) {
     let [a, b, c, d, e] = from.map(|row| &row[..out.len()]);
     for i in 0..out.len() {
-        out[i] = (map(a[i]) + map(e[i])) * taps[0]
-            + (map(b[i]) + map(d[i])) * taps[1]
-            + map(c[i]) * taps[2];
+        out[i] = (a[i] + e[i]) * taps[0] + (b[i] + d[i]) * taps[1] + c[i] * taps[2];
     }
 }
 

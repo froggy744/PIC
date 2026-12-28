@@ -17,7 +17,7 @@ use crate::{
     sensor::{Demosaic, SensorType, xtrans::bilinear::XTransBilinearDemosaic},
   },
   pixarray::{Color2D, PixF32},
-  rawimage::RawPhotometricInterpretation,
+  rawimage::{RawImageData, RawPhotometricInterpretation},
   rawsource::RawSource,
   tags::{ExifTag, TiffCommonTag},
 };
@@ -165,22 +165,33 @@ impl RawDevelop {
   /// If demosaic is disabled or camera raw is monochrome, the TIFF
   /// has only one color channel.
   pub fn develop_intermediate(&self, rawimage: &RawImage) -> crate::Result<Intermediate> {
-    self.develop_intermediate_impl(rawimage, false)
+    self.develop_intermediate_impl(rawimage.clone(), false)
   }
 
   /// Develop using the existing RGB allocation for the default crop.
   pub fn develop_intermediate_with_owned_rgb_crop(&self, rawimage: &RawImage) -> crate::Result<Intermediate> {
+    self.develop_intermediate_impl(rawimage.clone(), true)
+  }
+
+  /// [`Self::develop_intermediate_with_owned_rgb_crop`] for a RAW nobody needs
+  /// afterwards: its photosites are not copied.
+  pub fn develop_intermediate_owned(&self, rawimage: RawImage) -> crate::Result<Intermediate> {
     self.develop_intermediate_impl(rawimage, true)
   }
 
-  fn develop_intermediate_impl(&self, rawimage: &RawImage, owned_rgb_crop: bool) -> crate::Result<Intermediate> {
-    let mut rawimage = rawimage.clone();
+  fn develop_intermediate_impl(&self, mut rawimage: RawImage, owned_rgb_crop: bool) -> crate::Result<Intermediate> {
     if self.steps.contains(&ProcessingStep::Rescale) {
       rawimage.apply_scaling()?;
     }
 
     let mut intermediate = match rawimage.cpp {
-      1 => Intermediate::Monochrome(PixF32::new_with(rawimage.data.as_f32().into_owned(), rawimage.width, rawimage.height)),
+      1 => {
+        let pixels = match std::mem::replace(&mut rawimage.data, RawImageData::Float(Vec::new())) {
+          RawImageData::Float(pixels) => pixels,
+          other => other.as_f32().into_owned(),
+        };
+        Intermediate::Monochrome(PixF32::new_with(pixels, rawimage.width, rawimage.height))
+      }
       3 => Intermediate::ThreeColor(Color2D::<f32, 3>::new_with(
         rawimage.data.as_f32().chunks_exact(3).map(|x| [x[0], x[1], x[2]]).collect(),
         rawimage.width,

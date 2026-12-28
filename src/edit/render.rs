@@ -5,6 +5,9 @@ use anyhow::{Context, Result};
 use image::{Rgba, RgbaImage};
 use rayon::prelude::*;
 
+mod measure;
+pub(super) use measure::{can_measure, measure_auto, turned_size, unturned};
+
 mod float_tone;
 pub(crate) use float_tone::{apply_float_tone_scaled, ToneImage, ToneSample};
 
@@ -658,9 +661,15 @@ fn crop_normalized<T: RenderChannel + 'static>(image: &Channels<T>, crop: CropRe
 where
     image::Rgba<T>: image::Pixel<Subpixel = T>,
 {
+    let (x, y, width, height) = crop_bounds(image.width(), image.height(), crop);
+    image::imageops::crop_imm(image, x, y, width, height).to_image()
+}
+
+/// Left, top, width and height of `crop` in pixels.
+fn crop_bounds(width: u32, height: u32, crop: CropRect) -> (u32, u32, u32, u32) {
     let crop = crop.normalized();
-    let width = image.width().max(1);
-    let height = image.height().max(1);
+    let width = width.max(1);
+    let height = height.max(1);
     let x = (crop.left * width as f32).round() as u32;
     let y = (crop.top * height as f32).round() as u32;
     let right = (crop.right * width as f32).round() as u32;
@@ -669,7 +678,7 @@ where
     let y = y.min(height - 1);
     let crop_width = right.saturating_sub(x).clamp(1, width - x);
     let crop_height = bottom.saturating_sub(y).clamp(1, height - y);
-    image::imageops::crop_imm(image, x, y, crop_width, crop_height).to_image()
+    (x, y, crop_width, crop_height)
 }
 
 /// Composite a filter at a configurable intensity before manual tone tools.
@@ -1445,12 +1454,27 @@ fn apply_auto_color<T: ToneSample>(image: &mut ToneImage<T>)
 where
     Rgba<T>: image::Pixel<Subpixel = T>,
 {
+    if let Some(gains) = auto_color_gains(image) {
+        balance_colour(image, gains);
+    }
+}
+
+/// Auto Colour reads every n-th pixel of the photo, row after row.
+fn auto_color_step(width: u32, height: u32) -> usize {
+    ((width as u64 * height as u64) / 200_000).max(1) as usize
+}
+
+/// `None`: leave the photo as it is.
+fn auto_color_gains<T: ToneSample>(image: &ToneImage<T>) -> Option<[f64; 3]>
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     // Estimate a restrained neutral correction from low-chroma midtones only.
     // Sampling saturated scenery/skin would mistake intentional colour for a
     // cast; when the photo has no reliable neutrals, leave it untouched.
     let mut sums = [0.0_f64; 3];
     let mut count = 0.0_f64;
-    let step = ((image.width() as u64 * image.height() as u64) / 200_000).max(1) as usize;
+    let step = auto_color_step(image.width(), image.height());
     for pixel in image.pixels().step_by(step) {
         if pixel[3].byte_scale() < 16.0 {
             continue;
@@ -1478,7 +1502,7 @@ where
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!("PIC_EDIT_AUTO color skipped=no_neutral_samples samples={count:.1}");
         }
-        return;
+        return None;
     }
 
     let means = [sums[0] / count, sums[1] / count, sums[2] / count];
@@ -1494,6 +1518,13 @@ where
             gains[0], gains[1], gains[2],
         );
     }
+    Some(gains)
+}
+
+fn balance_colour<T: ToneSample>(image: &mut ToneImage<T>, gains: [f64; 3])
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         if pixel[3].byte_scale() < 16.0 {
             return;
@@ -1508,8 +1539,19 @@ fn apply_auto_contrast<T: ToneSample>(image: &mut ToneImage<T>)
 where
     Rgba<T>: image::Pixel<Subpixel = T>,
 {
+    if let Some(plan) = auto_contrast_plan(image) {
+        stretch_contrast(image, plan);
+    }
+}
+
+/// The gain and the luminance it turns about, from the pixels Auto
+/// Brightness reads too. `None`: leave the photo as it is.
+fn auto_contrast_plan<T: ToneSample>(image: &ToneImage<T>) -> Option<(f32, f32)>
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let mut histogram = [0u64; 256];
-    let step = ((image.width() as u64 * image.height() as u64) / 250_000).max(1) as usize;
+    let step = auto_brightness_step(image.width(), image.height());
     let mut samples = 0u64;
     for pixel in image.pixels().step_by(step) {
         if pixel[3].byte_scale() < 16.0 {
@@ -1529,7 +1571,7 @@ where
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!("PIC_EDIT_AUTO contrast skipped=too_few_samples samples={samples}");
         }
-        return;
+        return None;
     }
 
     // Robust percentile bounds: small specular reflections and individual
@@ -1561,7 +1603,7 @@ where
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!("PIC_EDIT_AUTO contrast skipped=narrow_range low={low} high={high}");
         }
-        return;
+        return None;
     }
     let low = low as f32 / 255.0;
     let high = high as f32 / 255.0;
@@ -1576,7 +1618,13 @@ where
             "PIC_EDIT_AUTO contrast samples={samples} low={low:.3} high={high:.3} gain={contrast:.3}",
         );
     }
+    Some((contrast, pivot))
+}
 
+fn stretch_contrast<T: ToneSample>(image: &mut ToneImage<T>, (contrast, pivot): (f32, f32))
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         if pixel[3].byte_scale() < 16.0 {
             return;
@@ -1696,12 +1744,27 @@ fn apply_auto_brightness<T: ToneSample>(image: &mut ToneImage<T>) -> Option<Auto
 where
     Rgba<T>: image::Pixel<Subpixel = T>,
 {
+    let plan = auto_brightness_of(image)?;
+    brighten(image, plan);
+    Some(plan)
+}
+
+fn auto_brightness_of<T: ToneSample>(image: &ToneImage<T>) -> Option<AutoBrightness>
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let step = auto_brightness_step(image.width(), image.height());
     let sampled = image
         .pixels()
         .step_by(step)
         .map(|pixel| pixel.0.map(|channel| channel.byte_scale()));
-    let plan = auto_brightness_plan(sampled)?;
+    auto_brightness_plan(sampled)
+}
+
+fn brighten<T: ToneSample>(image: &mut ToneImage<T>, plan: AutoBrightness)
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
     let AutoBrightness {
         gamma,
         shadow_range,
@@ -1740,7 +1803,6 @@ where
             *channel = T::from_byte_scale(channel.byte_scale() * gain);
         }
     });
-    Some(plan)
 }
 
 /// A positive Auto Brightness gain can clip an already-near-white red/blue

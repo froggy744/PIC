@@ -158,6 +158,9 @@ impl PreviewGeometry {
 
 struct PreviewJob {
     gpu_raw: bool,
+    /// The GPU draws this edit, turned by the library rotation, once it is
+    /// told what the automatic corrections find (`render::can_measure`).
+    measure: Option<(EditRecipe, i32)>,
     generation: u64,
     path: String,
     rotation: i32,
@@ -177,7 +180,7 @@ struct PreviewJob {
 
 /// A finished frame for the editor: generation, size, pixels, where they
 /// came from, whether the RAW stage is already in them, whether it is a drag
-/// draft, and what the automatic corrections found.
+/// draft, and what the automatic corrections found if they were measured.
 type PreviewResult = (
     u64,
     u32,
@@ -186,7 +189,7 @@ type PreviewResult = (
     crate::thumbnail::SourceProvenance,
     bool,
     bool,
-    super::render::AutoFindings,
+    Option<super::render::AutoFindings>,
 );
 
 enum PreviewPixels {
@@ -217,6 +220,17 @@ fn preview_worker_result(
             }
             frame.prepare_upload();
             let orientation = crate::thumbnail::exif_orientation(&job.path);
+            let auto = measure_for_gpu(job, |recipe, rotation| {
+                let size = (frame.width, frame.height);
+                let turned = super::render::turned_size(size, orientation, rotation);
+                super::render::measure_auto(turned, recipe, |places| {
+                    let places: Vec<_> = places
+                        .iter()
+                        .map(|at| super::render::unturned(size, orientation, rotation, *at))
+                        .collect();
+                    frame.developed_at(&raw, &places)
+                })
+            })?;
             let (width, height) = if (5..=8).contains(&orientation) {
                 (frame.height, frame.width)
             } else {
@@ -230,11 +244,26 @@ fn preview_worker_result(
                 crate::thumbnail::SourceProvenance::Decoded,
                 true,
                 false,
-                Default::default(),
+                auto,
             ));
         }
     }
     let frame = render_preview_job_sourced(job, base_cache, geometry_cache)?;
+    let auto = if job.gpu_raw {
+        measure_for_gpu(job, |recipe, rotation| {
+            let size = frame.image.dimensions();
+            let turned = super::render::turned_size(size, 1, rotation);
+            super::render::measure_auto(turned, recipe, |places| {
+                let pixel = |at: &(u32, u32)| {
+                    let (x, y) = super::render::unturned(size, 1, rotation, *at);
+                    frame.image.get_pixel(x, y).0
+                };
+                Ok(places.iter().map(pixel).collect())
+            })
+        })?
+    } else {
+        Some(frame.auto)
+    };
     Ok((
         job.generation,
         frame.image.width(),
@@ -243,8 +272,27 @@ fn preview_worker_result(
         frame.provenance,
         frame.raw_stage_applied,
         frame.draft,
-        frame.auto,
+        auto,
     ))
+}
+
+/// What `measure` finds for the edit in `job.measure`, if there is one.
+fn measure_for_gpu(
+    job: &PreviewJob,
+    measure: impl Fn(&EditRecipe, i32) -> anyhow::Result<super::render::AutoFindings>,
+) -> anyhow::Result<Option<super::render::AutoFindings>> {
+    let Some((recipe, rotation)) = &job.measure else {
+        return Ok(None);
+    };
+    let started = std::time::Instant::now();
+    let found = measure(recipe, *rotation)?;
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_EDIT auto_measured elapsed_ms={:.1}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(Some(found))
 }
 
 /// The editor's handle on its preview worker; `None` once the editor closed.
@@ -489,6 +537,72 @@ mod tests {
         assert_eq!(copy(float.clone().into()).into_rgba32f(), float);
     }
 
+    /// Owner, 2026-12-28: an edited NEF took 2 s to open, a third of it to draw
+    /// the first frame on the CPU for these findings.
+    fn assert_the_gpu_is_told_what_the_cpu_finds(path: &str, raw_edit: bool) {
+        let mut recipe = EditRecipe {
+            auto_brightness: true,
+            auto_enhance: true,
+            filter: super::super::filters::FilterPreset::Clarendon,
+            ..EditRecipe::default()
+        };
+        recipe.crop.left = 0.1;
+        for rotation in [0, 90] {
+            let (result_sender, _receiver) = std::sync::mpsc::channel();
+            let mut job = PreviewJob {
+                generation: 1,
+                path: path.to_owned(),
+                rotation,
+                target_width: u32::MAX,
+                target_height: u32::MAX,
+                recipe: recipe.clone(),
+                raw: recipe.scene2_settings(raw_edit),
+                gpu_raw: false,
+                measure: None,
+                draft_step: 1,
+                result_sender,
+            };
+            let auto_of = |job: &PreviewJob| {
+                let result =
+                    preview_worker_result(job, &Default::default(), &mut None).unwrap();
+                assert_eq!(
+                    matches!(result.3, PreviewPixels::Camera(..)),
+                    raw_edit && job.gpu_raw
+                );
+                result.7
+            };
+            let cpu = auto_of(&job);
+            assert!(cpu.is_some_and(|auto| auto.brightness.is_some() && auto.enhance.is_some()));
+            job.gpu_raw = true;
+            job.measure = Some((recipe.clone(), rotation));
+            job.rotation = 0;
+            job.recipe = super::super::live_gpu::gpu_base_recipe(&recipe);
+            assert_eq!(auto_of(&job), cpu, "turned by {rotation}");
+            job.measure = None;
+            assert_eq!(auto_of(&job), None, "nothing to keep");
+        }
+    }
+
+    #[test]
+    fn the_gpu_is_told_what_the_cpu_finds() {
+        let path = std::env::temp_dir().join(format!("pic-measure-{}.png", std::process::id()));
+        image::RgbaImage::from_fn(900, 700, |x, y| {
+            let level = if y < 300 { 190 + (x % 40) as u8 } else { 25 + (x / 8) as u8 };
+            image::Rgba([level, level, level - level / 9, 255])
+        })
+        .save(&path)
+        .unwrap();
+        assert_the_gpu_is_told_what_the_cpu_finds(&path.to_string_lossy(), false);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs a RAW: PIC_TEST_RAW=/path/to/file"]
+    fn the_gpu_is_told_what_the_cpu_finds_in_a_raw() {
+        let path = std::env::var("PIC_TEST_RAW").unwrap();
+        assert_the_gpu_is_told_what_the_cpu_finds(&path, true);
+    }
+
     #[test]
     fn auto_brightness_changes_decoded_preview_pixels() {
         let path = std::env::temp_dir().join(format!(
@@ -517,6 +631,7 @@ mod tests {
             recipe: EditRecipe::default(),
             raw: None,
             gpu_raw: false,
+            measure: None,
             draft_step: 1,
             result_sender,
         };
@@ -562,6 +677,7 @@ mod tests {
                     recipe: recipe.clone(),
                     raw: None,
                     gpu_raw: false,
+            measure: None,
                     draft_step: 1,
                     result_sender: sender.clone(),
                 },
@@ -627,6 +743,7 @@ mod tests {
                 recipe: EditRecipe::default(),
                 raw: None,
                 gpu_raw: false,
+            measure: None,
                 draft_step: 1,
                 result_sender: sender,
             };
@@ -676,6 +793,7 @@ mod tests {
                     recipe,
                     raw: None,
                     gpu_raw: false,
+            measure: None,
                     draft_step: 1,
                     result_sender: sender,
                 };
@@ -751,6 +869,7 @@ mod tests {
                 recipe: recipe.clone(),
                 raw: recipe.scene2_settings(true),
                 gpu_raw: false,
+            measure: None,
                 draft_step,
                 result_sender: sender,
             };
@@ -810,6 +929,7 @@ mod tests {
                         recipe,
                         raw: None,
                         gpu_raw: false,
+            measure: None,
                         draft_step: 1,
                         result_sender: sender,
                     };

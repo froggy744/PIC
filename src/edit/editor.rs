@@ -1697,9 +1697,18 @@ pub fn build(
                     let native = zoom.is_native();
                     // A drag always draws on the GPU, Auto corrections it only
                     // matches closely too: the CPU cannot follow the pointer.
-                    let gpu_base_requested = gpu_canvas.as_ref().is_some_and(|canvas| {
-                        !gpu_failed.get()
-                            && (interactive || canvas.draws(&path, rotation, &recipe, native))
+                    // With Auto corrections it draws the finished frame too,
+                    // once the worker has measured them.
+                    let gpu = gpu_canvas.as_ref().filter(|_| !gpu_failed.get());
+                    let measure = gpu
+                        .filter(|canvas| {
+                            !interactive && canvas.draws_measured(&path, rotation, &recipe, native)
+                        })
+                        .map(|_| (recipe.clone(), rotation));
+                    let gpu_base_requested = gpu.is_some_and(|canvas| {
+                        interactive
+                            || measure.is_some()
+                            || canvas.draws(&path, rotation, &recipe, native)
                     });
                     let keeps_last_frame = gpu_base_requested
                         && !gpu_tone_supported_for_view(&recipe, native, rotation);
@@ -1743,6 +1752,7 @@ pub fn build(
                     let job = PreviewJob {
                         generation: current_generation,
                         gpu_raw: gpu_base_requested,
+                        measure,
                         path,
                         rotation: decode_rotation,
                         target_width,
@@ -1876,6 +1886,14 @@ pub fn build(
                                             }
                                         }
                                         if let Some(gpu_canvas) = &gpu_canvas {
+                                            if let Some(found) = auto {
+                                                gpu_canvas.keep_auto(
+                                                    &gpu_reference,
+                                                    rotation,
+                                                    &gpu_recipe,
+                                                    found,
+                                                );
+                                            }
                                             if gpu_base_requested {
                                                 gpu_canvas.set_raw_stage(raw_stage_applied, draft);
                                                 gpu_dimensions = gpu_canvas
@@ -1890,12 +1908,6 @@ pub fn build(
                                                     );
                                                 }
                                             } else {
-                                                gpu_canvas.keep_auto(
-                                                    &gpu_reference,
-                                                    rotation,
-                                                    &gpu_recipe,
-                                                    auto,
-                                                );
                                                 gpu_canvas.hide();
                                                 if std::env::var_os("PICASA_TRACE").is_some() {
                                                     eprintln!(
@@ -4159,7 +4171,7 @@ mod panel_tests {
         let open = OpenEditor::new("auto-slider", &recipe);
         let gpu = open.editor.gpu_canvas.clone().unwrap();
         let on_gpu = || gpu.widget().is_visible() && open.editor.picture.opacity() == 0.0;
-        assert!(!on_gpu(), "the CPU draws the first frame");
+        assert!(on_gpu(), "the first frame, with the corrections measured");
         let widgets = descendants(&open.editor.root);
         let label = widgets
             .iter()

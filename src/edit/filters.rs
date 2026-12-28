@@ -375,6 +375,90 @@ pub(crate) fn grain_scale(scale: f32) -> f32 {
     }
 }
 
+/// Whether a filter's result at a pixel depends on nothing but that pixel and
+/// its place in the photo: no grain, glow, strokes or halftone.
+pub(crate) fn works_per_pixel(preset: FilterPreset) -> bool {
+    !matches!(
+        preset,
+        FilterPreset::PencilSketch | FilterPreset::Newspaper | FilterPreset::DreamGlow
+    ) && params(preset).grain <= 0.0
+}
+
+/// [`apply_filter_scaled`] for some pixels of a photo of `size`: `image` is
+/// one row, its pixels come from `places`. Only for [`works_per_pixel`].
+pub(crate) fn apply_filter_at<T: ToneSample>(
+    image: &mut ToneImage<T>,
+    preset: FilterPreset,
+    (width, height): (u32, u32),
+    places: &[(u32, u32)],
+) where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+{
+    let p = params(preset);
+    if p.vignette == 0.0 {
+        apply_filter_scaled(image, preset, 1.0);
+        return;
+    }
+    let falloff = vignette(&p, width, height);
+    image
+        .as_mut()
+        .par_chunks_exact_mut(4)
+        .zip(places)
+        .for_each(|(pixel, (x, y))| grade(pixel, &p, falloff(*x as usize, *y as usize)));
+}
+
+/// How much a filter's vignette leaves of a pixel, by its place.
+fn vignette(p: &FilterParams, width: u32, height: u32) -> impl Fn(usize, usize) -> f32 + Sync {
+    let strength = p.vignette;
+    let cx = (width.max(1) - 1) as f32 * 0.5;
+    let cy = (height.max(1) - 1) as f32 * 0.5;
+    let max_dist = (cx * cx + cy * cy).sqrt().max(1.0);
+    move |x, y| {
+        let dx = x as f32 - cx;
+        let dy = y as f32 - cy;
+        1.0 - strength * ((dx * dx + dy * dy).sqrt() / max_dist).powi(2)
+    }
+}
+
+/// One pixel through a filter made from `p`.
+#[inline(always)]
+fn grade<T: ToneSample>(pixel: &mut [T], p: &FilterParams, falloff: f32) {
+    let mut r = pixel[0].unit();
+    let mut g = pixel[1].unit();
+    let mut b = pixel[2].unit();
+    r *= p.exposure;
+    g *= p.exposure;
+    b *= p.exposure;
+    r += p.shadow_lift * (1.0 - r);
+    g += p.shadow_lift * (1.0 - g);
+    b += p.shadow_lift * (1.0 - b);
+    r *= p.tint.0;
+    g *= p.tint.1;
+    b *= p.tint.2;
+    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+    let shadow_weight = (1.0 - luma) * p.split_strength;
+    let highlight_weight = luma * p.split_strength;
+    r = r * (1.0 - shadow_weight) + r * p.shadow_tone.0 * shadow_weight;
+    g = g * (1.0 - shadow_weight) + g * p.shadow_tone.1 * shadow_weight;
+    b = b * (1.0 - shadow_weight) + b * p.shadow_tone.2 * shadow_weight;
+    r = r * (1.0 - highlight_weight) + r * p.highlight_tone.0 * highlight_weight;
+    g = g * (1.0 - highlight_weight) + g * p.highlight_tone.1 * highlight_weight;
+    b = b * (1.0 - highlight_weight) + b * p.highlight_tone.2 * highlight_weight;
+    let gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = gray + (r - gray) * p.saturation;
+    g = gray + (g - gray) * p.saturation;
+    b = gray + (b - gray) * p.saturation;
+    r = contrast_curve(r, p.contrast);
+    g = contrast_curve(g, p.contrast);
+    b = contrast_curve(b, p.contrast);
+    r *= falloff;
+    g *= falloff;
+    b *= falloff;
+    pixel[0] = T::from_unit(r);
+    pixel[1] = T::from_unit(g);
+    pixel[2] = T::from_unit(b);
+}
+
 /// [`apply_filter`] for pixels at `scale` output pixels per source pixel:
 /// the looks' grain and Newspaper's dither are sized in source pixels.
 pub(crate) fn apply_filter_scaled<T: ToneSample>(
@@ -450,9 +534,7 @@ pub(crate) fn apply_filter_scaled<T: ToneSample>(
     }
     let p = params(preset);
     let (width, height) = image.dimensions();
-    let cx = (width.max(1) - 1) as f32 * 0.5;
-    let cy = (height.max(1) - 1) as f32 * 0.5;
-    let max_dist = (cx * cx + cy * cy).sqrt().max(1.0);
+    let falloff = vignette(&p, width, height);
 
     image
         .as_mut()
@@ -460,43 +542,7 @@ pub(crate) fn apply_filter_scaled<T: ToneSample>(
         .enumerate()
         .for_each(|(y, row)| {
             for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
-                let mut r = pixel[0].unit();
-                let mut g = pixel[1].unit();
-                let mut b = pixel[2].unit();
-                r *= p.exposure;
-                g *= p.exposure;
-                b *= p.exposure;
-                r += p.shadow_lift * (1.0 - r);
-                g += p.shadow_lift * (1.0 - g);
-                b += p.shadow_lift * (1.0 - b);
-                r *= p.tint.0;
-                g *= p.tint.1;
-                b *= p.tint.2;
-                let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
-                let shadow_weight = (1.0 - luma) * p.split_strength;
-                let highlight_weight = luma * p.split_strength;
-                r = r * (1.0 - shadow_weight) + r * p.shadow_tone.0 * shadow_weight;
-                g = g * (1.0 - shadow_weight) + g * p.shadow_tone.1 * shadow_weight;
-                b = b * (1.0 - shadow_weight) + b * p.shadow_tone.2 * shadow_weight;
-                r = r * (1.0 - highlight_weight) + r * p.highlight_tone.0 * highlight_weight;
-                g = g * (1.0 - highlight_weight) + g * p.highlight_tone.1 * highlight_weight;
-                b = b * (1.0 - highlight_weight) + b * p.highlight_tone.2 * highlight_weight;
-                let gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                r = gray + (r - gray) * p.saturation;
-                g = gray + (g - gray) * p.saturation;
-                b = gray + (b - gray) * p.saturation;
-                r = contrast_curve(r, p.contrast);
-                g = contrast_curve(g, p.contrast);
-                b = contrast_curve(b, p.contrast);
-                let dx = x as f32 - cx;
-                let dy = y as f32 - cy;
-                let falloff = 1.0 - p.vignette * ((dx * dx + dy * dy).sqrt() / max_dist).powi(2);
-                r *= falloff;
-                g *= falloff;
-                b *= falloff;
-                pixel[0] = T::from_unit(r);
-                pixel[1] = T::from_unit(g);
-                pixel[2] = T::from_unit(b);
+                grade(pixel, &p, falloff(x, y));
             }
         });
     if p.grain > 0.0 {

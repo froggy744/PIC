@@ -230,6 +230,16 @@ pub(crate) struct AreaUniforms {
 }
 
 impl CameraImage {
+    /// The developed pixels at `places` of this frame (not turned upright).
+    pub(crate) fn developed_at(
+        &self,
+        settings: &Scene2Settings,
+        places: &[(u32, u32)],
+    ) -> anyhow::Result<Vec<[f32; 4]>> {
+        let params = pixel::PixelParams::new(self, &settings.raw_params())?;
+        pixel::render_places(self, &params, places)
+    }
+
     pub(crate) fn uniforms(&self, settings: Scene2Settings) -> anyhow::Result<RawUniforms> {
         let params = pixel::PixelParams::new(self, &settings.raw_params())?;
         Ok(RawUniforms {

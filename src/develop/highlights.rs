@@ -49,16 +49,34 @@ pub(super) fn reconstruct(
         area.rows.end <= height && area.cols.end <= width,
         "area inside the sensor"
     );
-    let inside =
-        |index: usize| area.rows.contains(&(index / width)) && area.cols.contains(&(index % width));
-    let clipped: Vec<bool> = cfa
-        .par_iter()
+    let mut clipped = vec![false; cfa.len()];
+    let rows_with_clipped: Vec<bool> = clipped
+        .par_chunks_mut(width.max(1))
+        .zip(cfa.par_chunks(width.max(1)))
         .enumerate()
-        .map(|(index, v)| *v >= CLIP_LEVEL && inside(index))
+        .map(|(row, (clipped, levels))| {
+            if !area.rows.contains(&row) {
+                return false;
+            }
+            let mut any = false;
+            for (clipped, level) in clipped[area.cols.clone()]
+                .iter_mut()
+                .zip(&levels[area.cols.clone()])
+            {
+                *clipped = *level >= CLIP_LEVEL;
+                any |= *clipped;
+            }
+            any
+        })
         .collect();
-    if !clipped.contains(&true) {
+    if !rows_with_clipped.contains(&true) {
         return 0;
     }
+    // Most photos clip in a few rows only: the others have nothing to do.
+    let near_clipped_row = |row: &usize| {
+        rows_with_clipped[row.saturating_sub(RADIUS)..(row + RADIUS + 1).min(height)]
+            .contains(&true)
+    };
     let source: &[f32] = cfa;
     let balanced = |row: usize, col: usize| source[row * width + col] * balance[color_at(row, col)];
     let window = |row: usize, col: usize| {
@@ -100,6 +118,7 @@ pub(super) fn reconstruct(
         .rows
         .clone()
         .into_par_iter()
+        .filter(near_clipped_row)
         .map(|row| {
             let mut sum = [0.0f64; 3];
             let mut count = [0u64; 3];
@@ -139,6 +158,7 @@ pub(super) fn reconstruct(
         .rows
         .clone()
         .into_par_iter()
+        .filter(|row| rows_with_clipped[*row])
         .flat_map_iter(|row| {
             let mut updates = Vec::new();
             for col in area.cols.clone() {

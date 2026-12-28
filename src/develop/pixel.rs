@@ -227,6 +227,23 @@ pub(super) fn render_float(
     Ok(rendered)
 }
 
+/// The pixels of [`render_float`] at `places` of `image`, without the rest.
+pub(super) fn render_places(
+    image: &CameraImage,
+    params: &PixelParams,
+    places: &[(u32, u32)],
+) -> Result<Vec<[f32; 4]>> {
+    let shade = params.on(image)?;
+    Ok(places
+        .par_iter()
+        .map(|&(x, y)| {
+            let camera = image.pixels[y as usize * image.width as usize + x as usize];
+            let [r, g, b] = shade(camera, x as f32 + 0.5, y as f32 + 0.5);
+            [r, g, b, 1.0]
+        })
+        .collect())
+}
+
 /// Half size (gate A8, 2026-12-06): each output pixel is its 2×2 block of
 /// the full-size frame, every photosite rendered through the pixel stages,
 /// then averaged in linear light. The stages are not linear (shadow tone,

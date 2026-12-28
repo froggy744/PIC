@@ -1690,6 +1690,21 @@ impl LiveGpuCanvas {
                 && self.known_auto(reference, rotation, recipe).is_some())
     }
 
+    /// Whether the GPU would draw `recipe` ([`Self::draws`]) if it were told
+    /// what the automatic corrections find, and that can be measured.
+    pub fn draws_measured(
+        &self,
+        reference: &str,
+        rotation: i32,
+        recipe: &EditRecipe,
+        native: bool,
+    ) -> bool {
+        has_auto(recipe)
+            && recipe.filter != FilterPreset::PencilSketch
+            && super::render::can_measure(recipe)
+            && !self.draws(reference, rotation, recipe, native)
+    }
+
     fn known_auto(
         &self,
         reference: &str,

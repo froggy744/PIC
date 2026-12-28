@@ -79,6 +79,7 @@ Export: `export_batch.rs` (batch) or `show_photo_export_dialog` in `window/build
 | `src/edit/curve_ui.rs` | The tone curve at the top of the Light tab (`curve_panel`): the curve over the histogram (one colour chosen: the other two faintly behind it), the RGB/R/G/B choice, its pointer and keyboard gestures. Display test `a_blue_curve_drag_is_one_undo_step`. |
 | `src/edit/export.rs` | Export action hookup. |
 | `src/edit/tone.rs` | **Tone**: rules and constants the CPU and GLSL tone kernels share; the GLSL constants are generated from these. |
+| `src/edit/render/measure.rs` | `measure_auto`: what Auto Brightness and Auto Enhance find, from only the pixels they look at, exactly as `apply_tone_scaled` would. Edit's worker gives it to the GPU with the first frame. `can_measure`: not with Straighten or a filter with grain, glow, strokes or halftone (the CPU draws those first). |
 | `src/edit/render/float_tone.rs` | Float storage for the shared tone pipeline (`apply_float_tone_scaled`). |
 | `src/edit/rotation.rs` | **Rotation**: a quarter turn of the photo carries its recipe along (`rotate_recipe`). |
 | `src/edit/quick_save.rs` | Save a copy beside the original, or copy the edited image to the clipboard, through the export path. |

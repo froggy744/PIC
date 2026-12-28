@@ -272,14 +272,14 @@ pub(super) fn develop_camera(
     );
     check(cancelled, "highlights")?;
 
-    let demosaic = |raw: &rawler::RawImage| -> Result<rawler::pixarray::Color2D<f32, 3>> {
+    let demosaic = |raw: rawler::RawImage| -> Result<rawler::pixarray::Color2D<f32, 3>> {
         let steps = [
             ProcessingStep::Demosaic,
             ProcessingStep::FujiRotate,
             ProcessingStep::CropActiveArea,
             ProcessingStep::CropDefault,
         ];
-        match RawDevelop::new_with(&steps).develop_intermediate_with_owned_rgb_crop(raw)? {
+        match RawDevelop::new_with(&steps).develop_intermediate_owned(raw)? {
             Intermediate::ThreeColor(rgb) => Ok(rgb),
             _ => bail!("demosaic did not return three colours"),
         }
@@ -287,8 +287,7 @@ pub(super) fn develop_camera(
     // Always full size (gate A8, 2026-12-06): a half-size sensor develop
     // (a Bayer superpixel, or 2×2 averages before the nonlinear pixel
     // stages) did not match the full-size develop scaled down.
-    let camera = demosaic(&scaled)?;
-    drop(scaled);
+    let camera = demosaic(scaled)?;
     check(cancelled, "demosaic")?;
     let width = u32::try_from(camera.width).context("RAW image width exceeds u32")?;
     let height = u32::try_from(camera.height).context("RAW image height exceeds u32")?;

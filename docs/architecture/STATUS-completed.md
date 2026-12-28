@@ -23,6 +23,18 @@ Not a bug: a RAW's edit pasted on its JPEG does not look like the RAW, because t
 
 Checked: full suite, RAW golden and gallery/Fit/editor match, CPU against GPU, five real JPEGs, and the owner's own paste. Tests: `negative_highlights_keep_lighter_tones_lighter`, `negative_highlights_match_the_cpu`, `one_thread_at_a_time_makes_a_stored_thumbnail`, `a_raw_edit_stands_in_until_its_develop_is_stored_and_then_loses_the_raw_stage`.
 
+### An edited NEF took 2 seconds to open in Edit (2026-12-28, owner request)
+
+Three 24 MP NEFs with a filter and Auto, opened from the gallery, showed their first frame after 1.9 to 2.2 s. No pixel of the develop changed (old and new code compared bit for bit on two NEFs, a Canon 6D and an X-T3; RAW golden and gallery/Fit/editor match pass).
+
+- **The first frame with Auto** was drawn on the CPU only to learn what Auto Brightness and Auto Enhance find (0.5 to 0.8 s: develop every pixel, turn the portrait, filter, Auto). They look at a few hundred thousand pixels, so `render::measure_auto` computes only those, exactly, in 7 to 21 ms, and the GPU draws the first frame. JPEGs too. The CPU still draws it with Straighten or a filter with grain, glow, strokes or halftone (`render::can_measure`).
+- **Colour noise** 0.56 to 0.38 s: a band is never stored, buffers are reused, AVX2 when the processor has it.
+- **Sensor step** 0.44 to 0.22 s: rows without clipped photosites are skipped (`highlights::reconstruct`), and the photosites are no longer copied twice (`develop_intermediate_owned` in the vendored rawler).
+
+Measured in the owner's session: the viewer's develop ahead of a 24 MP NEF took about 0.78 s (1.2 s before). A cold opening from the gallery was not timed; the parts add up to about 1 s. Left: reading the file (about 0.2 s, one core), and turning a portrait upright on the CPU path (about 0.25 s, one core; `orient_buffer`).
+
+Tests: `a_few_pixels_tell_what_the_whole_frame_does`, `the_gpu_is_told_what_the_cpu_finds` (and `_in_a_raw`), `a_slider_stays_on_the_gpu_once_the_auto_corrections_are_known`.
+
 ### Edit: sliders stay on the graphics card with Auto corrections on (2026-12-28)
 
 With an Auto correction on, every slider release rendered the whole photo on the CPU again (1.3 s at 24 MP after the entry below), because the GPU's own estimate could land on the other side of an on/off threshold after a filter's rounding (the known limit of #307).

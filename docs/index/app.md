@@ -9,7 +9,8 @@ See also: `docs/THEMES.md`, `docs/build/linux.md`, `docs/development/ui-sizing.m
 | I want to change... | Read first | Then edit / rules / tests |
 |---|---|---|
 | Settings window | `src/settings.rs` (`SettingsWindow`), frame and search `src/settings/shell.rs` | `settings/database.rs`, `settings/menus.rs`; Library Manager `settings/library_manager.rs` (pure) + `settings/library_manager_widgets.rs` (GTK); stats `db/library_stats.rs`; metadata CSV `db/metadata_csv.rs`; registry marks `db/libraries.rs`; CSS `css/components/settings.css`; generic store `db/settings.rs` |
-| Theme accent colour (Darkroom, `accent: user`) | `src/css/accent.rs`, `src/window/theme.rs` (`set_accent`), `accent_row` in `src/settings.rs` | named colours above the theme; `docs/THEMES.md#accent-colour`; test `darkroom_takes_the_users_accent_and_other_themes_do_not` |
+| Theme accent colour (Darkroom, `accent: user`) | `src/css/accent.rs`, `src/window/theme.rs` (`set_user_colour`), `user_colour_row` in `src/settings.rs` | named colours above the theme; `docs/THEMES.md#accent-colour`; test `darkroom_takes_the_users_accent_and_other_themes_do_not` |
+| Theme panel and background colour (Studio Colours, `surfaces: user`) | `src/css/surfaces.rs`, `src/window/theme.rs` (`set_user_colour`), `user_colour_row` in `src/settings.rs` | named colours above the theme; `docs/THEMES.md#panel-and-background-colour`; test `studio_colours_takes_the_users_panel_and_background` |
 | Themes (new/edit theme) | `docs/THEMES.md`, `src/css/theme_discovery.rs` | `themes/<id>/` folder (CSS); application logic in `window/theme.rs` |
 | Collage | `src/collage/mod.rs` (exports) | `collage/editor.rs`, `collage/layout.rs`, `collage/model.rs`; CI `collage-sidebar-check.yml` |
 | Screensaver | `src/screensaver/style.rs` (`Style::spec`, `Stage`), `src/screensaver.rs` | `screensaver/gpu.rs` + `gpu/{pile,flying,cinema,coverflow}.rs` |

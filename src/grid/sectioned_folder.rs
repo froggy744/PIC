@@ -496,6 +496,7 @@ impl SectionedFolderView {
 
     fn attach_scroll(self: &Rc<Self>, scrolled: &gtk::ScrolledWindow) {
         self.scroll.replace(Some(scrolled.clone()));
+        self.sync_scroll_class();
 
         let this = self.clone();
         scrolled

@@ -98,6 +98,9 @@ paned.sidebar-section-paned > separator:hover {
 @define-color pic_panel_fg @theme_fg_color;
 @define-color pic_panel_accent @accent_bg_color;       /* Hover, focus, chosen filter */
 @define-color pic_panel_accent_text @accent_color;     /* The open tab, small links */
+@define-color pic_sidebar_divider alpha(@theme_fg_color, 0.22); /* Edge of the narrow sidebar */
+@define-color pic_sidebar_divider_hover alpha(@theme_fg_color, 0.45);
+@define-color pic_photostrip_edge alpha(currentColor, 0.18); /* Line above the photostrip */
 @define-color pic_choice #3584e4;            /* Collage: chosen layout and swatch, focus */
 @define-color pic_drop_target #4d9fdb;       /* Collage: the photo a drag lands on */
 @define-color pic_overlay_frame rgba(64, 158, 255, 0.95); /* Frame round a chosen text or overlay */

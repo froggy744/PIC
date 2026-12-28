@@ -555,6 +555,14 @@ fn immersive_install_chrome_edge(
         Rc::new(move || {
             let entering = !active.get();
             active.set(entering);
+            // Without the bars and panels, photos reach the window's edge.
+            if let Some(window) = column.root() {
+                if entering {
+                    window.add_css_class("immersive");
+                } else {
+                    window.remove_css_class("immersive");
+                }
+            }
             sync_photostrip();
             if entering {
                 right_was_collapsed.set(properties.is_collapsed());

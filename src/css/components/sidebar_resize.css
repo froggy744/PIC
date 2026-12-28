@@ -19,10 +19,10 @@
 /* The compact dock has no native split-view divider, so paint its edge. */
 .compact-resize-handle {
   background: transparent;
-  border-right: 1px solid alpha(@theme_fg_color, 0.22);
+  border-right: 1px solid @pic_sidebar_divider;
 }
 .compact-resize-handle:hover {
-  border-right-color: alpha(@theme_fg_color, 0.45);
+  border-right-color: @pic_sidebar_divider_hover;
 }
 
 /* The navigation-sidebar class supplies theme colours, but its native list
@@ -35,7 +35,7 @@
 /* While the full sidebar and the rail trade places, the divider travels with
    the panel's edge instead of standing at the rail's. */
 .sidebar-row-backdrop {
-  border-right: 1px solid alpha(@theme_fg_color, 0.22);
+  border-right: 1px solid @pic_sidebar_divider;
 }
 .sidebar-row-swapping .compact-resize-handle {
   border-right-color: transparent;

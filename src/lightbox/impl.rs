@@ -8,6 +8,7 @@ impl Lightbox {
         root.set_focusable(true);
         root.set_can_target(true);
         root.set_visible(false);
+        root.add_css_class("lightbox-view");
 
         let backdrop = gtk::Box::new(gtk::Orientation::Vertical, 0);
         backdrop.set_hexpand(true);

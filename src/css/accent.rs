@@ -43,12 +43,12 @@ fn luminance(color: &RGBA) -> f32 {
     0.2126 * linear(color.red()) + 0.7152 * linear(color.green()) + 0.0722 * linear(color.blue())
 }
 
-fn contrast(a: &RGBA, b: &RGBA) -> f32 {
+pub(super) fn contrast(a: &RGBA, b: &RGBA) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-fn mix(from: &RGBA, to: &RGBA, amount: f32) -> RGBA {
+pub(super) fn mix(from: &RGBA, to: &RGBA, amount: f32) -> RGBA {
     let channel = |a: f32, b: f32| a + (b - a) * amount;
     RGBA::new(
         channel(from.red(), to.red()),

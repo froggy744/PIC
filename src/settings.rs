@@ -9,6 +9,7 @@ use libadwaita::prelude::*;
 use rusqlite::Connection;
 
 use crate::delete_setting::Place;
+use crate::window::theme::UserColour;
 
 mod database;
 mod honeycomb;
@@ -2111,11 +2112,12 @@ fn themes_page(
                     }
                     // Always shown under the section heading; picking a colour
                     // there also chooses the theme.
-                    accent_rows.extend(theme.manifest.user_accent.then(|| {
+                    accent_rows.extend(UserColour::offered_by(theme).map(|which| {
                         let engine_for_css = engine.clone();
                         let changed_theme = theme.clone();
                         let check = check.downgrade();
-                        accent_row(&engine, theme, move |picked| {
+                        let (swatch_css, swatch) = (swatch_css.clone(), swatch.clone());
+                        user_colour_row(&engine, theme, which, move |picked| {
                             swatch_css.replace(themed_css(&engine_for_css, &changed_theme));
                             swatch.queue_draw();
                             if let Some(check) = check.upgrade().filter(|_| picked) {
@@ -2170,28 +2172,26 @@ fn themes_page(
     (scroll_page(content), rebuild_appearance)
 }
 
-/// A theme's stylesheet with the user's accent for it, if any, on top.
+/// A theme's stylesheet with the user's colours for it, if any, on top.
 fn themed_css(
     engine: &crate::window::theme::ThemeEngine,
     theme: &crate::css::theme_discovery::DiscoveredTheme,
 ) -> String {
     let mut css = theme.css.clone();
-    if let Some(accent) = engine.accent(theme) {
+    if let Some(picked) = engine.user_colours(theme) {
         css.push('\n');
-        css.push_str(&crate::css::accent::stylesheet(
-            &accent,
-            theme.manifest.dark,
-        ));
+        css.push_str(&picked.stylesheet);
     }
     css
 }
 
-/// The accent colour choice of an `accent: user` theme: its own accent, the
-/// ready-made ones, a custom colour and Reset. `changed` runs after each change, with `false`
-/// for Reset.
-fn accent_row(
+/// One colour choice of a theme that offers it (`accent: user`,
+/// `surfaces: user`): its own colour, the ready-made ones, a custom colour
+/// and Reset. `changed` runs after each change, with `false` for Reset.
+fn user_colour_row(
     engine: &Rc<crate::window::theme::ThemeEngine>,
     theme: &crate::css::theme_discovery::DiscoveredTheme,
+    which: UserColour,
     changed: impl Fn(bool) + 'static,
 ) -> gtk::Box {
     use crate::css::accent;
@@ -2199,23 +2199,31 @@ fn accent_row(
     let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
     row.add_css_class("theme-accent-row");
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let title = gtk::Label::new(Some(&theme.name));
+    let (title, noun) = match which {
+        UserColour::Accent => (theme.name.clone(), "accent"),
+        UserColour::Panel => (format!("{}: panels", theme.name), "panel"),
+        UserColour::Page => (format!("{}: background", theme.name), "background"),
+    };
+    let title = gtk::Label::new(Some(&title));
     title.set_xalign(0.0);
     title.set_hexpand(true);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let custom = gtk::Button::with_label("Custom…");
-    custom.set_tooltip_text(Some("Choose any accent colour"));
+    custom.set_tooltip_text(Some(&format!("Choose any {noun} colour")));
     let reset = gtk::Button::with_label("Reset");
-    reset.set_tooltip_text(Some("Use the theme's own accent colour"));
+    reset.set_tooltip_text(Some(&format!("Use the theme's own {noun} colour")));
     header.append(&title);
     header.append(&custom);
     header.append(&reset);
     row.append(&header);
 
-    // The theme's own accent, the presets, then the custom colour (shown
+    // The theme's own colour, the presets, then the custom colour (shown
     // only while one is in use).
-    let own = theme_swatch_colors(&theme.css, theme.manifest.dark)[0];
-    let presets = accent::PRESETS
+    let own = which
+        .own(theme)
+        .unwrap_or_else(|| theme_swatch_colors(&theme.css, theme.manifest.dark)[0]);
+    let presets = which
+        .presets()
         .iter()
         .map(|(name, hex)| (*name, gtk::gdk::RGBA::parse(*hex).expect("valid preset")));
     let palette: Vec<(&str, gtk::gdk::RGBA)> = std::iter::once(("Theme default", own))
@@ -2254,7 +2262,17 @@ fn accent_row(
                 fill(&colour);
                 let radius = if chosen { 6.5 } else { 9.0 };
                 cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
-                let _ = cr.fill();
+                let _ = cr.fill_preserve();
+                // A thin edge, for a colour like the page under it.
+                let edge = area.color();
+                cr.set_source_rgba(
+                    f64::from(edge.red()),
+                    f64::from(edge.green()),
+                    f64::from(edge.blue()),
+                    0.35,
+                );
+                cr.set_line_width(1.0);
+                let _ = cr.stroke();
                 // A ring marks the choice, so it does not rest on colour alone.
                 if chosen {
                     fill(&area.color());
@@ -2289,7 +2307,7 @@ fn accent_row(
             };
             // The theme's own colour, picked by hand, is the default.
             let picked = engine
-                .accent(&theme)
+                .user_colour(&theme, which)
                 .filter(|picked| accent::to_hex(picked) != accent::to_hex(&own));
             let index = match picked.as_ref() {
                 None => 0,
@@ -2311,9 +2329,9 @@ fn accent_row(
             for (position, button) in buttons.iter().enumerate() {
                 let name = palette[position].0;
                 let label = if position == index {
-                    format!("{name} accent, selected")
+                    format!("{name} {noun}, selected")
                 } else {
-                    format!("{name} accent")
+                    format!("{name} {noun}")
                 };
                 button.update_property(&[gtk::accessible::Property::Label(&label)]);
                 if let Some(dot) = button.child() {
@@ -2326,16 +2344,16 @@ fn accent_row(
 
     let pick: Rc<dyn Fn(Option<gtk::gdk::RGBA>, bool)> = {
         let (engine, theme) = (engine.clone(), theme.clone());
-        Rc::new(move |accent, picked| {
-            engine.set_accent(&theme, accent.as_ref());
+        Rc::new(move |colour, picked| {
+            engine.set_user_colour(&theme, which, colour.as_ref());
             refresh();
             changed(picked);
         })
     };
     for (index, button) in buttons.iter().enumerate().take(custom_index) {
         let pick = pick.clone();
-        let accent = (index > 0).then_some(palette[index].1);
-        button.connect_clicked(move |_| pick(accent, true));
+        let colour = (index > 0).then_some(palette[index].1);
+        button.connect_clicked(move |_| pick(colour, true));
     }
     {
         let pick = pick.clone();
@@ -2346,12 +2364,16 @@ fn accent_row(
         let (engine, theme, pick) = (engine.clone(), theme.clone(), pick.clone());
         button.connect_clicked(move |button| {
             let dialog = gtk::ColorDialog::new();
-            dialog.set_title("Accent Colour");
+            dialog.set_title(match which {
+                UserColour::Accent => "Accent Colour",
+                UserColour::Panel => "Panel Colour",
+                UserColour::Page => "Background Colour",
+            });
             dialog.set_with_alpha(false);
             let parent = button
                 .root()
                 .and_then(|root| root.downcast::<gtk::Window>().ok());
-            let initial = engine.accent(&theme).unwrap_or(own);
+            let initial = engine.user_colour(&theme, which).unwrap_or(own);
             let pick = pick.clone();
             dialog.choose_rgba(
                 parent.as_ref(),
@@ -2372,38 +2394,23 @@ fn accent_row(
 /// header bar and window background. Neutral defaults stand in for any the
 /// theme leaves to GTK.
 fn theme_swatch_colors(css: &str, dark: bool) -> [gtk::gdk::RGBA; 3] {
-    let mut defined = std::collections::HashMap::new();
-    for line in css.lines() {
-        let Some(rest) = line.trim().strip_prefix("@define-color ") else {
-            continue;
-        };
-        let mut parts = rest.splitn(2, char::is_whitespace);
-        if let (Some(name), Some(value)) = (parts.next(), parts.next()) {
-            defined.insert(name, value.split(';').next().unwrap_or_default().trim());
-        }
-    }
-    let resolve = |names: &[&str]| {
-        names.iter().find_map(|name| {
-            let mut value = *defined.get(name)?;
-            for _ in 0..6 {
-                match value.strip_prefix('@') {
-                    Some(next) => value = defined.get(next)?,
-                    None => return gtk::gdk::RGBA::parse(value).ok(),
-                }
-            }
-            None
-        })
-    };
+    use crate::css::theme_discovery::defined_color;
     let fallback = |light: &str, dark_value: &str| {
         gtk::gdk::RGBA::parse(if dark { dark_value } else { light }).expect("valid colour")
     };
     [
-        resolve(&["accent_bg_color", "pic_button_color", "accent_color"])
-            .unwrap_or_else(|| fallback("#3584e4", "#3584e4")),
-        resolve(&["headerbar_bg_color", "pic_bar_color"])
+        defined_color(
+            css,
+            &["accent_bg_color", "pic_button_color", "accent_color"],
+        )
+        .unwrap_or_else(|| fallback("#3584e4", "#3584e4")),
+        defined_color(css, &["headerbar_bg_color", "pic_bar_color"])
             .unwrap_or_else(|| fallback("#ebebeb", "#303030")),
-        resolve(&["window_bg_color", "pic_background_color", "view_bg_color"])
-            .unwrap_or_else(|| fallback("#fafafa", "#242424")),
+        defined_color(
+            css,
+            &["window_bg_color", "pic_background_color", "view_bg_color"],
+        )
+        .unwrap_or_else(|| fallback("#fafafa", "#242424")),
     ]
 }
 

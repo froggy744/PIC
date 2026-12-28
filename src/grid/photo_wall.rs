@@ -23,6 +23,29 @@ struct PhotoWallState {
 }
 
 impl SectionedFolderView {
+    /// Tell themes which layout the scroller shows, so one with floating
+    /// panels can keep photos that reach the edge clear of them.
+    fn sync_scroll_class(&self) {
+        let scroll = self.scroll.borrow();
+        let Some(scroll) = scroll.as_ref() else {
+            return;
+        };
+        let layout = self.layout_mode.get();
+        for (class, on) in [
+            (
+                "photos-to-edge",
+                matches!(layout, PhotoLayout::PhotoWall | PhotoLayout::Honeycomb),
+            ),
+            ("photos-masonry", layout == PhotoLayout::Masonry),
+        ] {
+            if on {
+                scroll.add_css_class(class);
+            } else {
+                scroll.remove_css_class(class);
+            }
+        }
+    }
+
     fn is_wall(&self) -> bool {
         // Aspect-based views share the virtual tile surface and interactions.
         self.layout_mode.get() != PhotoLayout::Grid
@@ -633,6 +656,7 @@ impl Gallery {
         self.sectioned_folder.cancel_zoom_settle();
         self.sectioned_folder.cancel_scroll_animation();
         self.sectioned_folder.layout_mode.set(layout);
+        self.sectioned_folder.sync_scroll_class();
         self.group_header.set_visible(
             self.group_mode.get() != GroupMode::None
                 && !self.section_headings_in_flow()

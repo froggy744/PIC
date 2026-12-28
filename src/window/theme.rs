@@ -9,7 +9,8 @@
 //!    priority, added after the foundation so it wins for equal specificity.
 //! 3. The selected overlay theme at `APPLICATION + 1`, `+ 3` or `+ 7`, as its
 //!    manifest's `layer` asks ([`activation_plan`]).
-//! 4. The user's accent colour at `+ 8`, for themes with `accent: user`.
+//! 4. The user's own colours at `+ 8`, for themes with `accent: user` or
+//!    `surfaces: user`.
 //!
 //! The Themes page in Settings is the single picker; the header-bar button
 //! opens it and doubles as the sun/moon appearance indicator.
@@ -122,9 +123,63 @@ const DEFAULT_THEME_ID: &str = "standard";
 /// redefine it (Terminal).
 const DARK_BRAND_DOT_CSS: &str = ".brand-dot { background-color: @pic_brand_dot_dark; }";
 
-/// Where the user's accent for a theme is saved: each theme keeps its own.
-fn accent_setting_key(theme_id: &str) -> String {
-    format!("theme-accent-{theme_id}")
+/// A colour of a theme that the user may pick in Settings > Themes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UserColour {
+    /// `accent: user`
+    Accent,
+    /// `surfaces: user`: sidebar, tools panel, bottom bar and Properties.
+    Panel,
+    /// `surfaces: user`: everything between the panels.
+    Page,
+}
+
+impl UserColour {
+    /// The colours `theme` lets the user pick, in the order Settings shows.
+    pub(crate) fn offered_by(theme: &DiscoveredTheme) -> impl Iterator<Item = Self> {
+        let (accent, surfaces) = (theme.manifest.user_accent, theme.manifest.user_surfaces);
+        [Self::Accent, Self::Panel, Self::Page]
+            .into_iter()
+            .filter(move |which| match which {
+                Self::Accent => accent,
+                Self::Panel | Self::Page => surfaces,
+            })
+    }
+
+    pub(crate) fn presets(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Accent => &crate::css::accent::PRESETS,
+            Self::Panel => &crate::css::surfaces::PANEL_PRESETS,
+            Self::Page => &crate::css::surfaces::PAGE_PRESETS,
+        }
+    }
+
+    /// The theme's own colour, from its stylesheet.
+    pub(crate) fn own(self, theme: &DiscoveredTheme) -> Option<gdk::RGBA> {
+        let name = match self {
+            Self::Accent => "accent_bg_color",
+            Self::Panel => "panel_bg",
+            Self::Page => "page_bg",
+        };
+        theme_discovery::defined_color(&theme.css, &[name])
+    }
+
+    /// Where the pick is saved: each theme keeps its own.
+    fn setting_key(self, theme_id: &str) -> String {
+        let kind = match self {
+            Self::Accent => "accent",
+            Self::Panel => "panel-colour",
+            Self::Page => "background-colour",
+        };
+        format!("theme-{kind}-{theme_id}")
+    }
+}
+
+/// What the user's colours for a theme come to.
+pub(crate) struct PickedColours {
+    pub(crate) stylesheet: String,
+    /// Set when they decide whether the theme is a dark one.
+    dark: Option<bool>,
 }
 
 pub(crate) struct ThemeEngine {
@@ -138,8 +193,8 @@ pub(crate) struct ThemeEngine {
     base_provider: RefCell<Option<gtk::CssProvider>>,
     base_id: RefCell<Option<String>>,
     overlay_provider: RefCell<Option<gtk::CssProvider>>,
-    /// The user's accent colour for the active theme, above every theme.
-    accent_provider: RefCell<Option<gtk::CssProvider>>,
+    /// The user's colours for the active theme, above every theme.
+    user_colour_provider: RefCell<Option<gtk::CssProvider>>,
     dark_brand_dot_provider: RefCell<Option<gtk::CssProvider>>,
     active_id: RefCell<String>,
     /// The active theme's plan, kept so checks do not rescan the theme folder.
@@ -170,7 +225,7 @@ impl ThemeEngine {
             base_provider: RefCell::new(None),
             base_id: RefCell::new(None),
             overlay_provider: RefCell::new(None),
-            accent_provider: RefCell::new(None),
+            user_colour_provider: RefCell::new(None),
             dark_brand_dot_provider: RefCell::new(None),
             active_id: RefCell::new(String::new()),
             active_plan: Cell::new(None),
@@ -343,59 +398,105 @@ impl ThemeEngine {
         }
     }
 
-    /// The accent the user picked for `theme`; `None` means the theme's own.
-    pub(crate) fn accent(&self, theme: &DiscoveredTheme) -> Option<gdk::RGBA> {
-        if !theme.manifest.user_accent {
+    /// The colour the user picked for `theme`; `None` means the theme's own.
+    pub(crate) fn user_colour(
+        &self,
+        theme: &DiscoveredTheme,
+        which: UserColour,
+    ) -> Option<gdk::RGBA> {
+        if !UserColour::offered_by(theme).any(|offered| offered == which) {
             return None;
         }
-        crate::db::setting(&self.connection.borrow(), &accent_setting_key(&theme.id))
+        crate::db::setting(&self.connection.borrow(), &which.setting_key(&theme.id))
             .ok()
             .flatten()
             .and_then(|value| gdk::RGBA::parse(value).ok())
     }
 
-    /// Save the user's accent for `theme` (`None` restores the theme's own)
+    /// Everything the user picked for `theme`, or `None` for nothing.
+    pub(crate) fn user_colours(&self, theme: &DiscoveredTheme) -> Option<PickedColours> {
+        let accent = self.user_colour(theme, UserColour::Accent);
+        let panel = self.user_colour(theme, UserColour::Panel);
+        let page = self.user_colour(theme, UserColour::Page);
+        let mut picked = PickedColours {
+            stylesheet: String::new(),
+            dark: None,
+        };
+        if let Some(accent) = accent {
+            picked.stylesheet = crate::css::accent::stylesheet(&accent, theme.manifest.dark);
+        }
+        if panel.is_some() || page.is_some() {
+            let surfaces = crate::css::surfaces::Surfaces::new(
+                &panel.or_else(|| UserColour::Panel.own(theme))?,
+                &page.or_else(|| UserColour::Page.own(theme))?,
+            );
+            picked.stylesheet.push_str(&surfaces.stylesheet());
+            picked.dark = Some(surfaces.dark);
+        }
+        (!picked.stylesheet.is_empty()).then_some(picked)
+    }
+
+    /// Save the user's colour for `theme` (`None` restores the theme's own)
     /// and show it at once when the theme is active.
-    pub(crate) fn set_accent(&self, theme: &DiscoveredTheme, accent: Option<&gdk::RGBA>) {
-        let key = accent_setting_key(&theme.id);
-        let saved = match accent {
-            Some(color) => crate::db::set_setting(
+    pub(crate) fn set_user_colour(
+        &self,
+        theme: &DiscoveredTheme,
+        which: UserColour,
+        colour: Option<&gdk::RGBA>,
+    ) {
+        let key = which.setting_key(&theme.id);
+        let saved = match colour {
+            Some(colour) => crate::db::set_setting(
                 &self.connection.borrow(),
                 &key,
-                &crate::css::accent::to_hex(color),
+                &crate::css::accent::to_hex(colour),
             ),
             None => crate::db::delete_setting(&self.connection.borrow(), &key),
         };
         if let Err(error) = saved {
-            eprintln!("Could not save the accent colour: {error}");
+            eprintln!("Could not save the theme colour: {error}");
         }
         if theme.id != self.active_id() {
             return;
         }
-        self.apply_accent(theme);
+        let plan = self.apply_user_colours(
+            theme,
+            activation_plan(theme, self.base_id.borrow().as_deref()),
+        );
+        if self.active_plan.replace(Some(plan)) != Some(plan) {
+            self.apply_chrome(plan);
+        }
         notify_theme_applied();
         if let Some(hook) = self.post_apply.borrow().as_ref() {
             hook();
         }
     }
 
-    fn apply_accent(&self, theme: &DiscoveredTheme) {
-        if let Some(old) = self.accent_provider.borrow_mut().take() {
+    /// Install the user's colours for `theme`. Returns `plan`, made light or
+    /// dark by the picked background where there is one.
+    fn apply_user_colours(
+        &self,
+        theme: &DiscoveredTheme,
+        mut plan: ActivationPlan,
+    ) -> ActivationPlan {
+        if let Some(old) = self.user_colour_provider.borrow_mut().take() {
             gtk::style_context_remove_provider_for_display(&self.display, &old);
         }
-        if let Some(accent) = self.accent(theme) {
+        if let Some(picked) = self.user_colours(theme) {
             let provider = gtk::CssProvider::new();
-            provider.load_from_string(&crate::css::accent::stylesheet(
-                &accent,
-                theme.manifest.dark,
-            ));
+            provider.load_from_string(&picked.stylesheet);
             gtk::style_context_add_provider_for_display(
                 &self.display,
                 &provider,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
             );
-            self.accent_provider.borrow_mut().replace(provider);
+            self.user_colour_provider.borrow_mut().replace(provider);
+            if let Some(dark) = picked.dark {
+                plan.dark = dark;
+                plan.chrome = if dark { Chrome::Dark } else { Chrome::Light };
+            }
         }
+        plan
     }
 
     fn activate(&self, theme: &DiscoveredTheme) {
@@ -421,7 +522,7 @@ impl ThemeEngine {
             );
             self.overlay_provider.borrow_mut().replace(provider);
         }
-        self.apply_accent(theme);
+        let plan = self.apply_user_colours(theme, plan);
         *self.active_id.borrow_mut() = theme.id.clone();
         self.active_plan.set(Some(plan));
         let corner_style = self.effective_corner_style();
@@ -431,6 +532,16 @@ impl ThemeEngine {
         if let Some(hook) = self.window_controls_hook.borrow().as_ref() {
             hook(plan.window_controls);
         }
+        self.apply_chrome(plan);
+        // These extra labels are genuinely decorative, never active hit targets
+        // or replacement UI. Keep them hidden for every other PIC skin.
+        SCRAPBOOK_ACTIVE.store(plan.features.scrapbook, Ordering::Relaxed);
+        Self::sync_scrapbook_decorations(plan.features.scrapbook);
+        notify_theme_applied();
+    }
+
+    /// Light or dark: GTK's own widgets, the viewer and the header icon.
+    fn apply_chrome(&self, plan: ActivationPlan) {
         match plan.chrome {
             Chrome::Dark => {
                 self.style_manager
@@ -450,11 +561,6 @@ impl ThemeEngine {
             }
         }
         self.update_appearance_icon(plan.dark);
-        // These extra labels are genuinely decorative, never active hit targets
-        // or replacement UI. Keep them hidden for every other PIC skin.
-        SCRAPBOOK_ACTIVE.store(plan.features.scrapbook, Ordering::Relaxed);
-        Self::sync_scrapbook_decorations(plan.features.scrapbook);
-        notify_theme_applied();
     }
 
     fn sync_scrapbook_decorations(enabled: bool) {
@@ -528,6 +634,7 @@ mod tests {
                     | "four-colour-test"
                     | "four-colour-dark"
                     | "studio-panels"
+                    | "studio-colours"
             ) {
                 3
             } else {
@@ -561,7 +668,7 @@ mod tests {
     #[test]
     fn every_shipped_theme_activates_as_before_theme_manifests() {
         let themes = shipped_themes();
-        assert_eq!(themes.len(), 37);
+        assert_eq!(themes.len(), 38);
         let base = themes.iter().find(|theme| theme.manifest.is_base).unwrap();
         assert_eq!(base.id, "iDark");
         for theme in &themes {
@@ -1126,16 +1233,16 @@ mod tests {
 
         engine.select(theme("darkroom"));
         assert_eq!(accent_now(), "#9A103E");
-        engine.set_accent(theme("darkroom"), Some(&blue));
+        engine.set_user_colour(theme("darkroom"), UserColour::Accent, Some(&blue));
         assert_eq!(accent_now(), "#3584E4");
         engine.select(theme("nord"));
         let nord = accent_now();
         assert_ne!(nord, "#3584E4");
-        engine.set_accent(theme("nord"), Some(&blue));
+        engine.set_user_colour(theme("nord"), UserColour::Accent, Some(&blue));
         assert_eq!(accent_now(), nord, "nord does not offer an accent");
         engine.select(theme("darkroom"));
         assert_eq!(accent_now(), "#3584E4");
-        engine.set_accent(theme("darkroom"), None);
+        engine.set_user_colour(theme("darkroom"), UserColour::Accent, None);
         assert_eq!(accent_now(), "#9A103E");
 
         // A new engine on the same library starts with the saved accent.
@@ -1143,6 +1250,60 @@ mod tests {
         let restarted = ThemeEngine::new(display, connection, lightbox);
         restarted.startup();
         assert_eq!(accent_now(), "#4CA65B");
+    }
+
+    /// Picked surfaces recolour Studio Colours, a dark background makes the
+    /// whole app dark, and Reset brings the theme's own colours back.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn studio_colours_takes_the_users_panel_and_background() {
+        gtk::init().unwrap();
+        adw::init().unwrap();
+        let display = gtk::gdk::Display::default().unwrap();
+        let connection = memory_db();
+        let lightbox = Rc::new(crate::lightbox::Lightbox::new());
+        let engine = ThemeEngine::new(display.clone(), connection.clone(), lightbox.clone());
+        let themes = shipped_themes();
+        let theme = themes.iter().find(|t| t.id == "studio-colours").unwrap();
+        let studio = themes.iter().find(|t| t.id == "studio").unwrap();
+        let now = |name: &str| {
+            #[allow(deprecated)] // Named-colour lookup has no GTK 4.12 replacement.
+            let colour = gtk::Label::new(None).style_context().lookup_color(name);
+            crate::css::accent::to_hex(&colour.unwrap())
+        };
+        let navy = gdk::RGBA::parse("#16243D").unwrap();
+        let charcoal = gdk::RGBA::parse("#26272A").unwrap();
+
+        engine.select(theme);
+        assert_eq!(now("pic_panel_bg"), "#151414");
+        engine.set_user_colour(theme, UserColour::Panel, Some(&navy));
+        assert_eq!(now("pic_panel_bg"), "#16243D");
+        assert_eq!(now("window_bg_color"), "#C9BEB5", "the other colour stays");
+        assert!(!engine.active_is_dark());
+        engine.set_user_colour(theme, UserColour::Page, Some(&charcoal));
+        assert_eq!(now("window_bg_color"), "#26272A");
+        assert_eq!(now("window_fg_color"), "#FFFFFF");
+        assert!(engine.active_is_dark() && adw::StyleManager::default().is_dark());
+
+        engine.select(studio);
+        assert_eq!(now("window_bg_color"), "#C9BEB5");
+        assert!(!engine.active_is_dark());
+
+        // A new engine on the same library starts with the saved colours.
+        let restarted = ThemeEngine::new(display, connection, lightbox);
+        crate::db::set_setting(
+            &restarted.connection.borrow(),
+            THEME_SETTING_KEY,
+            "studio-colours",
+        )
+        .unwrap();
+        restarted.startup();
+        assert_eq!(now("pic_panel_bg"), "#16243D");
+        assert!(restarted.active_is_dark());
+        restarted.set_user_colour(theme, UserColour::Panel, None);
+        restarted.set_user_colour(theme, UserColour::Page, None);
+        assert_eq!(now("pic_panel_bg"), "#151414");
+        assert!(!restarted.active_is_dark());
     }
 
     /// An empty or missing themes folder must leave the engine inert (stock

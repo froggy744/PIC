@@ -13,6 +13,7 @@ pub(crate) const PHOTO_CONTEXT_MENU: &str = include_str!("components/photo_conte
 pub(crate) const SCREENSAVER: &str = include_str!("screensaver.css");
 
 pub(crate) mod accent;
+pub(crate) mod surfaces;
 pub(crate) mod theme_discovery;
 
 #[cfg(target_os = "windows")]

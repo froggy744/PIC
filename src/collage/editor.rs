@@ -983,6 +983,7 @@ pub fn build(
     controls_scroll.set_min_content_width(320);
     controls_scroll.set_child(Some(&controls));
     let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    sidebar.add_css_class("collage-panel");
     sidebar.append(&controls_scroll);
     sidebar.append(&footer);
     // Same adjustable split pane as the edit mode tools panel: users can

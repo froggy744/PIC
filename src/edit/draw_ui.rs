@@ -67,7 +67,6 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
     let update_icon: Rc<dyn Fn()> = {
         let button = button.downgrade();
         let icon = icon.downgrade();
-        let style_manager = style_manager.clone();
         Rc::new(move || {
             let (Some(button), Some(icon)) = (button.upgrade(), icon.upgrade()) else {
                 return;
@@ -106,7 +105,7 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
                 let blue = selected.blue() * alpha + panel.blue() * (1.0 - alpha);
                 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
             };
-            let variant = if style_manager.is_dark() || background_is_dark {
+            let variant = if background_is_dark {
                 "dark"
             } else {
                 "light"

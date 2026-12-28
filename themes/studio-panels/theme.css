@@ -97,6 +97,9 @@
 @define-color pic_format_button_edge @panel_edge;
 @define-color pic_selected_focus @studio_black;
 @define-color pic_slider_handle @studio_white;
+@define-color pic_photostrip_edge transparent;
+@define-color pic_sidebar_divider transparent;
+@define-color pic_sidebar_divider_hover transparent;
 @define-color pic_auto #DDB27E;
 /* On the black panels */
 @define-color pic_panel_bg @studio_black;
@@ -1007,7 +1010,7 @@ window.background {
    window with a 313 px sidebar, 46 px header, 57 px InfoBar and 78 px strip;
    at other sizes the parts meet a little less exactly. */
 /* Viewer (the editor stands on it) and Compare. */
-.lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view {
+.lightbox-view, .lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view {
     background-color: @studio_beige;
     background-image:
         radial-gradient(ellipse 55.0% 68.5% at -14.8% -11.3%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
@@ -1018,7 +1021,9 @@ window.background {
         radial-gradient(ellipse 38.3% 48.6% at -26.8% 114.7%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
         radial-gradient(ellipse 35.9% 44.2% at 33.0% -2.5%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
 }
-.compare-view .lightbox-backdrop, .compare-view .lightbox-picture.photo-grid {
+/* The viewer paints the light once, on its outermost part. */
+.lightbox-view .lightbox-backdrop, .lightbox-view .lightbox-picture.photo-grid,
+.compare-view .lightbox-view, .compare-view .lightbox-backdrop, .compare-view .lightbox-picture.photo-grid {
     background-color: transparent;
     background-image: none;
 }
@@ -1075,7 +1080,7 @@ revealer > .photo-info-bar:not(.photostrip) {
    Sidebar, tools panel, bottom bar and Properties: white on black (18:1),
    beige for whatever is chosen. The light shows in the gaps between them. */
 .sidebar-pane .layout-left-column, .layout-left-column,
-.compact-sidebar-dock > box,
+.compact-sidebar-dock > box:not(.compact-resize-handle),
 .edit-panel-pages,
 .photo-info-bar:not(.photostrip), revealer > .photo-info-bar:not(.photostrip),
 .scrapbook-inspector.background {
@@ -1089,10 +1094,16 @@ revealer > .photo-info-bar:not(.photostrip) {
 .layout-left-column { margin: 12px 0 12px 12px; }
 .photo-info-bar:not(.photostrip) { margin: 0 12px 12px 12px; padding-left: 6px; padding-right: 6px; }
 .edit-panel-pages { margin: 12px 0 12px 12px; }
-.scrapbook-inspector.background { margin: 12px 12px 12px 0; }
+.scrapbook-inspector.background { margin: 0 12px 12px 0; }
 .compact-sidebar-dock { background: transparent; }
-.compact-sidebar-dock > box { margin: 12px 0; border-radius: 0 16px 16px 0; }
-.compact-resize-handle, .sidebar-row-backdrop { border-right-color: transparent; }
+.compact-sidebar-dock > box:not(.compact-resize-handle) { margin: 12px 0 12px 12px; min-width: 44px; }
+.compact-sidebar-dock .compact-sidebar-button:hover, .compact-sidebar-dock .compact-sidebar-option:hover {
+    color: @studio_white;
+    background-color: alpha(@studio_white, 0.12);
+}
+.compact-sidebar-dock .compact-sidebar-button { border-radius: 9px; margin: 0 5px; }
+/* The one panel while the full and the narrow sidebar trade places. */
+.sidebar-row-backdrop { background-color: @studio_black; border-radius: 16px; margin: 12px 0 12px 12px; }
 paned.edit-body-paned > separator { border-left-color: transparent; }
 
 /* Sidebar */
@@ -1174,6 +1185,9 @@ paned.edit-body-paned > separator { border-left-color: transparent; }
     background: transparent;
     box-shadow: inset 0 0 0 1px @panel_edge;
 }
+.edit-panel-pages .pic-text-editor-surface { background: transparent; box-shadow: inset 0 0 0 1px @panel_edge; }
+.edit-panel-pages .pic-text-editor-surface textview,
+.edit-panel-pages .pic-text-editor-surface textview > text { background: transparent; color: @studio_white; caret-color: @studio_white; }
 .edit-panel-pages switch { box-shadow: inset 0 0 0 1px alpha(@studio_white, 0.6); }
 .edit-panel-pages switch slider { background: @studio_white; }
 .edit-panel-pages switch:checked { background: @studio_beige; box-shadow: none; }
@@ -1210,6 +1224,70 @@ paned.edit-body-paned > separator { border-left-color: transparent; }
 /* The panels' own edges part the areas; no lines between them. */
 .layout-right-header, .edit-mode-toolbar { box-shadow: none; border-color: transparent; }
 .photo-info-bar.photostrip { border-top-color: transparent; }
+
+/* ---- Even gaps ----
+   12px between every panel, the photos and the window's edge. Photo Wall and
+   Honeycomb fill their area to its edge, so the area itself keeps clear and
+   takes the panels' corners; Masonry has 8px of its own, the Grid enough. */
+.sidebar-pane, .content-pane { border: none; box-shadow: none; }
+.pic-gallery-scroller { margin-bottom: 12px; }
+.pic-gallery-scroller.photos-masonry { margin: 0 4px 12px 4px; }
+.pic-gallery-scroller.photos-to-edge { margin: 0 12px 12px 12px; }
+.pic-gallery-scroller.photos-to-edge > viewport { border-radius: 16px; }
+.photostrip scrolledwindow { margin: 0 12px; }
+.compare-view { padding: 0 4px; }
+.lightbox-view { padding: 0 12px 12px 12px; }
+.compare-view .lightbox-view { padding: 0; }
+/* Full screen without bars: photos to the very edge. */
+window.immersive .pic-gallery-scroller { margin: 0; }
+window.immersive .pic-gallery-scroller > viewport { border-radius: 0; }
+window.immersive .lightbox-view { padding: 0; }
+
+/* ---- Collage panel ---- */
+.collage-panel {
+    background-color: @studio_black;
+    background-image: none;
+    color: @studio_white;
+    border-radius: 16px;
+    margin: 12px 0 12px 12px;
+}
+.collage-panel .collage-footer { background: transparent; color: @studio_white; }
+.collage-panel .dim-label, .collage-panel .edit-section-label { color: @studio_beige; opacity: 1; }
+.collage-panel button.flat:not(:checked),
+.collage-panel button.collage-layout-tile:not(:checked),
+.collage-panel button.collage-compact-choice:not(:checked),
+.collage-panel dropdown > button,
+.collage-panel .collage-footer button:not(.suggested-action) {
+    color: @studio_white;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: inset 0 0 0 1px @panel_edge;
+}
+.collage-panel button.flat:not(:checked):hover,
+.collage-panel button.collage-layout-tile:not(:checked):hover,
+.collage-panel button.collage-compact-choice:not(:checked):hover,
+.collage-panel dropdown > button:hover,
+.collage-panel .collage-footer button:not(.suggested-action):hover { background-color: alpha(@studio_white, 0.12); }
+.collage-panel button.collage-layout-tile:checked, .collage-panel button.collage-layout-tile:checked:hover,
+.collage-panel button.collage-compact-choice:checked, .collage-panel button.collage-compact-choice:checked:hover {
+    color: @studio_black;
+    background-color: @studio_beige;
+}
+.collage-panel button:focus-visible { outline-color: @studio_white; }
+.collage-panel button.collage-color-swatch,
+.collage-panel button.collage-color-swatch:hover { box-shadow: inset 0 0 0 1px @panel_edge; }
+.collage-panel button.collage-color-swatch, .collage-panel button.collage-color-swatch:checked { color: @studio_white; }
+.collage-panel button.collage-color-swatch:checked { box-shadow: 0 0 0 2px @studio_black, 0 0 0 4px @studio_white; }
+.collage-panel .collage-footer button { border-radius: 999px; }
+.collage-panel .collage-footer button.suggested-action { color: @studio_black; background-color: @studio_white; box-shadow: none; }
+.collage-panel .collage-footer button.suggested-action:hover { color: @studio_black; background-color: @studio_beige; }
+.collage-panel scale trough { background-color: alpha(@studio_white, 0.28); }
+.collage-panel scale highlight, .collage-panel scale slider, .collage-panel scale slider:hover { background-color: @studio_white; }
+.collage-panel scale:focus-visible slider { box-shadow: 0 0 0 2px @studio_black, 0 0 0 4px @studio_beige; }
+.collage-panel scale > trough { color: @studio_white; }
+.collage-panel scrollbar slider { background: alpha(@studio_white, 0.30); background-clip: padding-box; outline-color: transparent; }
+.collage-panel popover { color: @studio_black; }
 
 /* Menus opened from a panel are menus, not panels. */
 .layout-left-column popover .dim-label, .photo-info-bar popover .dim-label,

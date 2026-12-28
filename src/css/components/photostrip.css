@@ -6,7 +6,7 @@
   margin: 0;
   padding: 0;
   border: none;
-  border-top: 1px solid alpha(currentColor, 0.18);
+  border-top: 1px solid @pic_photostrip_edge;
   border-radius: 0;
   box-shadow: none;
 }

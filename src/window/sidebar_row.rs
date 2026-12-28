@@ -175,18 +175,26 @@ mod imp {
                 height,
             ));
             let page = self.full_page.get().expect("built");
+            // Where the page rests in the panel: a theme may give it a margin.
+            let rest = page
+                .widget()
+                .and_then(|page| page.compute_bounds(&page.parent()?))
+                .unwrap_or_else(|| graphene::Rect::new(0.0, 0.0, width, height));
             let corner = self.corner.borrow();
             let corner = corner.as_ref().and_then(|corner| {
                 let bounds = corner.buttons.compute_bounds(&page.widget()?)?;
-                Some((corner, bounds))
+                Some((corner, bounds.offset_r(rest.x(), rest.y())))
             });
             let paint_page = |area: graphene::Rect| {
                 snapshot.push_clip(&area);
+                snapshot.save();
+                snapshot.translate(&rest.top_left());
                 page.snapshot(
                     snapshot,
                     f64::from(page.intrinsic_width()),
-                    f64::from(height),
+                    f64::from(rest.height()),
                 );
+                snapshot.restore();
                 snapshot.pop();
             };
             if full > 0.0 {

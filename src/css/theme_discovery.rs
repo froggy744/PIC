@@ -122,6 +122,9 @@ pub(crate) struct ThemeManifest {
     pub(crate) corner_style: Option<ThemeCornerStyle>,
     /// `accent: user`: Settings > Themes offers an accent colour for it.
     pub(crate) user_accent: bool,
+    /// `surfaces: user`: Settings > Themes offers a panel and a background
+    /// colour for it.
+    pub(crate) user_surfaces: bool,
     pub(crate) layer: ThemeLayer,
     pub(crate) features: ThemeFeatures,
     pub(crate) picker: PickerPlacement,
@@ -268,6 +271,7 @@ struct ThemeMetadata {
     window_controls: WindowControls,
     corner_style: Option<ThemeCornerStyle>,
     user_accent: bool,
+    user_surfaces: bool,
     layer: Option<ThemeLayer>,
     features: Option<ThemeFeatures>,
     picker_group: Option<PickerGroup>,
@@ -297,11 +301,37 @@ impl ThemeMetadata {
             window_controls: self.window_controls,
             corner_style: self.corner_style,
             user_accent: self.user_accent,
+            user_surfaces: self.user_surfaces,
             layer: self.layer.unwrap_or(layer),
             features: self.features.unwrap_or(features),
             picker,
         }
     }
+}
+
+/// The first of `names` that `css` defines with `@define-color`, followed
+/// through other names to a plain colour.
+pub(crate) fn defined_color(css: &str, names: &[&str]) -> Option<gtk4::gdk::RGBA> {
+    let mut defined = std::collections::HashMap::new();
+    for line in css.lines() {
+        let Some(rest) = line.trim().strip_prefix("@define-color ") else {
+            continue;
+        };
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        if let (Some(name), Some(value)) = (parts.next(), parts.next()) {
+            defined.insert(name, value.split(';').next().unwrap_or_default().trim());
+        }
+    }
+    names.iter().find_map(|name| {
+        let mut value = *defined.get(name)?;
+        for _ in 0..6 {
+            match value.strip_prefix('@') {
+                Some(next) => value = defined.get(next)?,
+                None => return gtk4::gdk::RGBA::parse(value).ok(),
+            }
+        }
+        None
+    })
 }
 
 /// Parse the `picasa-theme` metadata comment. The first comment block in the
@@ -396,6 +426,16 @@ fn metadata_from_css(css: &str) -> ThemeMetadata {
                     "" | "theme" => false,
                     other => {
                         eprintln!("Theme metadata: ignoring unrecognized accent value '{other}' (expected theme or user)");
+                        false
+                    }
+                }
+            }
+            "surfaces" => {
+                metadata.user_surfaces = match value.to_ascii_lowercase().as_str() {
+                    "user" => true,
+                    "" | "theme" => false,
+                    other => {
+                        eprintln!("Theme metadata: ignoring unrecognized surfaces value '{other}' (expected theme or user)");
                         false
                     }
                 }
@@ -603,7 +643,7 @@ mod tests {
     fn shipped_themes_state_their_manifest() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
         let themes = discover(&root);
-        assert_eq!(themes.len(), 37);
+        assert_eq!(themes.len(), 38);
         for theme in &themes {
             let header = metadata_from_css(&theme.css);
             assert!(header.layer.is_some(), "{}: no layer", theme.id);
@@ -624,6 +664,7 @@ mod tests {
                 "four-colour-test" => Some(5),
                 "four-colour-dark" => Some(6),
                 "studio-panels" => Some(7),
+                "studio-colours" => Some(8),
                 _ => None,
             };
             if new_order.is_some() {
@@ -657,7 +698,8 @@ mod tests {
                 "studio",
                 "four-colour-test",
                 "four-colour-dark",
-                "studio-panels"
+                "studio-panels",
+                "studio-colours"
             ]
         );
         assert_eq!(

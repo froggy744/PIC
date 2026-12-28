@@ -4,7 +4,7 @@
  * rules (+1/+3/+7) so a theme's generic box, button or label rules cannot
  * hide the active pane header. */
 .compare-view {
-  background-color: @window_bg_color;
+  background-color: @pic_compare_bg;
 }
 
 .compare-bar {

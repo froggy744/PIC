@@ -8,12 +8,12 @@
    layer: above-editor
    features: none
    picker-group: main
-   picker-order: 8
+   picker-order: 5
    surfaces: user
    corner-style: rounded
 */
 
-/* Studio Panels in the user's own two colours (surfaces: user). PIC works out
+/* Studio with floating panels, in the user's own two colours (surfaces: user). PIC works out
    every colour in this first block from the picked panel and background colour
    (src/css/surfaces.rs) and redefines it above the theme; the values here are
    the theme's own. Rules below use only these names, never a colour of their
@@ -31,11 +31,14 @@
 @define-color solid_hover #3D3732;
 @define-color solid_fg #FFFFFF;
 @define-color panel_bg #151414;        /* sidebar, tools, bottom bar, Properties */
+@define-color panel_paint @panel_bg;   /* the same, or transparent if so picked */
 @define-color panel_fg #FFFFFF;
 @define-color panel_soft #C9BEB5;      /* counts and small labels */
 @define-color panel_chosen #C9BEB5;    /* what is chosen on a panel */
 @define-color panel_chosen_fg #151414;
 @define-color panel_auto #DDB27E;      /* what RAW Auto chose */
+@define-color page_brand #0C0EED;      /* the blue dot of the PIC logo */
+@define-color panel_brand #6465FF;
 
 /* What each one is for */
 @define-color pic_edge alpha(@page_fg, 0.25);   /* outline of an ordinary button */
@@ -91,8 +94,8 @@
 @define-color pic_thumb_warning_hover_bg #3D3732;
 @define-color pic_thumb_warning_fg #FFFFFF;
 @define-color pic_brand_logo_fg @page_fg;
-@define-color pic_brand_logo_dot @page_fg;
-@define-color pic_brand_dot_dark @panel_soft;
+@define-color pic_brand_logo_dot @page_brand;
+@define-color pic_brand_dot_dark @panel_brand;
 @define-color pic_rubberband_color @page_fg;
 @define-color pic_page_fill transparent;
 @define-color pic_choice @solid_bg;
@@ -106,6 +109,8 @@
 @define-color pic_format_button_edge @panel_edge;
 @define-color pic_selected_focus @panel_chosen_fg;
 @define-color pic_slider_handle @panel_fg;
+@define-color pic_page_light transparent; /* paint the window's background behind the viewer */
+@define-color pic_compare_bg transparent;
 @define-color pic_photostrip_edge transparent;
 @define-color pic_sidebar_divider transparent;
 @define-color pic_sidebar_divider_hover transparent;
@@ -116,7 +121,7 @@
 @define-color pic_panel_accent @panel_chosen;
 @define-color pic_panel_accent_text @panel_fg;
 @define-color panel_edge alpha(@panel_fg, 0.26);
-.brand-dot { background-color: @solid_bg; }
+.brand-dot { background-color: @page_brand; }
 
 window { background-color: @page_bg; color: @page_fg; }
 
@@ -1014,38 +1019,12 @@ window.background {
     background-color: transparent;
     background-image: none;
 }
-/* What lies over the photo grid paints its own part of the same daylight. The
-   numbers are the window's, converted to the part's place in a 1911 x 1080
-   window with a 313 px sidebar, 46 px header, 57 px InfoBar and 78 px strip;
-   at other sizes the parts meet a little less exactly. */
-/* Viewer (the editor stands on it) and Compare. */
-.lightbox-view, .lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view {
-    background-color: @page_bg;
-    background-image:
-        radial-gradient(ellipse 55.0% 68.5% at -14.8% -11.3%, alpha(@page_sun, 1.00) 0%, alpha(@page_sun, 0.80) 25%, alpha(@page_sun, 0.42) 50%, alpha(@page_sun, 0.11) 76%, alpha(@page_sun, 0.00) 100%),
-        radial-gradient(ellipse 40.7% 50.8% at 52.2% 32.9%, alpha(@page_sun, 0.85) 0%, alpha(@page_sun, 0.68) 25%, alpha(@page_sun, 0.36) 50%, alpha(@page_sun, 0.09) 76%, alpha(@page_sun, 0.00) 100%),
-        radial-gradient(ellipse 50.2% 57.5% at 16.3% 74.9%, alpha(@page_glow, 0.85) 0%, alpha(@page_glow, 0.68) 25%, alpha(@page_glow, 0.36) 50%, alpha(@page_glow, 0.09) 76%, alpha(@page_glow, 0.00) 100%),
-        radial-gradient(ellipse 40.7% 50.8% at 95.2% -0.3%, alpha(@page_glow, 0.60) 0%, alpha(@page_glow, 0.48) 25%, alpha(@page_glow, 0.25) 50%, alpha(@page_glow, 0.07) 76%, alpha(@page_glow, 0.00) 100%),
-        radial-gradient(ellipse 57.4% 64.1% at 104.8% 110.3%, alpha(@page_shade, 0.80) 0%, alpha(@page_shade, 0.64) 25%, alpha(@page_shade, 0.34) 50%, alpha(@page_shade, 0.09) 76%, alpha(@page_shade, 0.00) 100%),
-        radial-gradient(ellipse 38.3% 48.6% at -26.8% 114.7%, alpha(@page_shade, 0.40) 0%, alpha(@page_shade, 0.32) 25%, alpha(@page_shade, 0.17) 50%, alpha(@page_shade, 0.04) 76%, alpha(@page_shade, 0.00) 100%),
-        radial-gradient(ellipse 35.9% 44.2% at 33.0% -2.5%, alpha(@page_shade, 0.40) 0%, alpha(@page_shade, 0.32) 25%, alpha(@page_shade, 0.17) 50%, alpha(@page_shade, 0.04) 76%, alpha(@page_shade, 0.00) 100%);
-}
-/* The viewer paints the light once, on its outermost part. */
-.lightbox-view .lightbox-backdrop, .lightbox-view .lightbox-picture.photo-grid,
-.compare-view .lightbox-view, .compare-view .lightbox-backdrop, .compare-view .lightbox-picture.photo-grid {
+/* The viewer (the editor stands on it), its photostrip and Compare are clear:
+   PIC paints the window's own light behind them (pic_page_light). */
+.lightbox-view, .lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view,
+.photo-info-bar.photostrip {
     background-color: transparent;
     background-image: none;
-}
-.photo-info-bar.photostrip {
-    background-color: @page_bg;
-    background-image:
-        radial-gradient(ellipse 55.0% 858.5% at -14.8% -1294.6%, alpha(@page_sun, 1.00) 0%, alpha(@page_sun, 0.80) 25%, alpha(@page_sun, 0.42) 50%, alpha(@page_sun, 0.11) 76%, alpha(@page_sun, 0.00) 100%),
-        radial-gradient(ellipse 40.7% 636.9% at 52.2% -740.8%, alpha(@page_sun, 0.85) 0%, alpha(@page_sun, 0.68) 25%, alpha(@page_sun, 0.36) 50%, alpha(@page_sun, 0.09) 76%, alpha(@page_sun, 0.00) 100%),
-        radial-gradient(ellipse 50.2% 720.0% at 16.3% -214.6%, alpha(@page_glow, 0.85) 0%, alpha(@page_glow, 0.68) 25%, alpha(@page_glow, 0.36) 50%, alpha(@page_glow, 0.09) 76%, alpha(@page_glow, 0.00) 100%),
-        radial-gradient(ellipse 40.7% 636.9% at 95.2% -1156.2%, alpha(@page_glow, 0.60) 0%, alpha(@page_glow, 0.48) 25%, alpha(@page_glow, 0.25) 50%, alpha(@page_glow, 0.07) 76%, alpha(@page_glow, 0.00) 100%),
-        radial-gradient(ellipse 57.4% 803.1% at 104.8% 228.5%, alpha(@page_shade, 0.80) 0%, alpha(@page_shade, 0.64) 25%, alpha(@page_shade, 0.34) 50%, alpha(@page_shade, 0.09) 76%, alpha(@page_shade, 0.00) 100%),
-        radial-gradient(ellipse 38.3% 609.2% at -26.8% 283.8%, alpha(@page_shade, 0.40) 0%, alpha(@page_shade, 0.32) 25%, alpha(@page_shade, 0.17) 50%, alpha(@page_shade, 0.04) 76%, alpha(@page_shade, 0.00) 100%),
-        radial-gradient(ellipse 35.9% 553.8% at 33.0% -1183.8%, alpha(@page_shade, 0.40) 0%, alpha(@page_shade, 0.32) 25%, alpha(@page_shade, 0.17) 50%, alpha(@page_shade, 0.04) 76%, alpha(@page_shade, 0.00) 100%);
 }
 /* Immersive Mode slides the sidebar and the bars in over the photos. */
 .layout-left-column {
@@ -1093,13 +1072,20 @@ revealer > .photo-info-bar:not(.photostrip) {
 .edit-panel-pages,
 .photo-info-bar:not(.photostrip), revealer > .photo-info-bar:not(.photostrip),
 .scrapbook-inspector.background {
-    background-color: @panel_bg;
+    background-color: @panel_paint;
     background-image: none;
     color: @panel_fg;
     border: none;
     border-radius: 16px;
     box-shadow: none;
 }
+/* Over a photo a panel is never see-through: the sidebar as a drawer, the
+   bars of Immersive Mode, and Properties in the viewer. */
+.layout-left-column,
+window.immersive .sidebar-pane .layout-left-column,
+window.immersive .compact-sidebar-dock > box:not(.compact-resize-handle),
+window.immersive .photo-info-bar:not(.photostrip),
+.scrapbook-inspector.background.over-photo { background-color: @panel_bg; }
 .layout-left-column { margin: 12px 0 12px 12px; }
 .photo-info-bar:not(.photostrip) { margin: 0 12px 12px 12px; padding-left: 6px; padding-right: 6px; }
 .edit-panel-pages { margin: 12px 0 12px 12px; }
@@ -1112,7 +1098,7 @@ revealer > .photo-info-bar:not(.photostrip) {
 }
 .compact-sidebar-dock .compact-sidebar-button { border-radius: 9px; margin: 0 5px; }
 /* The one panel while the full and the narrow sidebar trade places. */
-.sidebar-row-backdrop { background-color: @panel_bg; border-radius: 16px; margin: 12px 0 12px 12px; }
+.sidebar-row-backdrop { background-color: @panel_paint; border-radius: 16px; margin: 12px 0 12px 12px; }
 paned.edit-body-paned > separator { border-left-color: transparent; }
 
 /* Sidebar */
@@ -1126,7 +1112,7 @@ paned.edit-body-paned > separator { border-left-color: transparent; }
 .layout-left-column .layout-left-header button:hover,
 .compact-sidebar-dock .layout-left-header button:hover { background: alpha(@panel_fg, 0.12); }
 .navigation-sidebar.compact-sidebar-dock .heading { color: @panel_fg; }
-.layout-left-column .brand-dot, .compact-sidebar-dock .brand-dot { background-color: @panel_soft; }
+.layout-left-column .brand-dot, .compact-sidebar-dock .brand-dot { background-color: @panel_brand; }
 .layout-left-column .navigation-sidebar, .navigation-sidebar.compact-sidebar-dock { color: @panel_fg; }
 .layout-left-column .navigation-sidebar row,
 .compact-sidebar-dock .compact-sidebar-button,
@@ -1254,7 +1240,7 @@ window.immersive .lightbox-view { padding: 0; }
 
 /* ---- Collage panel ---- */
 .collage-panel {
-    background-color: @panel_bg;
+    background-color: @panel_paint;
     background-image: none;
     color: @panel_fg;
     border-radius: 16px;

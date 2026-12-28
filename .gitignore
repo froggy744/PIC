@@ -21,3 +21,6 @@ __pycache__/
 /reports/
 
 /examples/
+
+# Retired themes, kept on this computer only
+/themes.old/

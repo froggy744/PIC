@@ -89,7 +89,20 @@ fn readable(color: &RGBA, dark_theme: bool, target: f32) -> RGBA {
         .unwrap_or(grey(if dark_theme { 1.0 } else { 0.0 }))
 }
 
+/// A colour from a stylesheet or a setting. GDK's own parser does not know
+/// `transparent`.
+pub(crate) fn parse(value: &str) -> Option<RGBA> {
+    if value == "transparent" {
+        return Some(RGBA::new(0.0, 0.0, 0.0, 0.0));
+    }
+    RGBA::parse(value).ok()
+}
+
+/// `color` for a stylesheet or a setting: `#RRGGBB`, or `transparent`.
 pub(crate) fn to_hex(color: &RGBA) -> String {
+    if color.alpha() == 0.0 {
+        return "transparent".to_owned();
+    }
     let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!(
         "#{:02X}{:02X}{:02X}",

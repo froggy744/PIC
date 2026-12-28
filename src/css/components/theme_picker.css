@@ -23,15 +23,36 @@
     margin: 8px 2px 0 2px;
 }
 
-/* Accent colour of a theme with `accent: user`, under its section heading. */
-.theme-accent-row {
-    padding: 8px 12px;
-    border-radius: 8px;
+/* "Design your own": a picture of PIC beside the colour choices. */
+.theme-design {
+    padding: 14px;
+    border-radius: 10px;
     background-color: alpha(currentColor, 0.05);
 }
-.theme-accent-row button.theme-accent-swatch {
-    min-width: 28px;
-    min-height: 28px;
+.theme-design button.theme-design-swatch {
+    min-width: 32px;
+    min-height: 32px;
     padding: 0;
     border-radius: 9999px;
+}
+.theme-design-switch {
+    padding: 2px;
+    border-radius: 8px;
+    background-color: alpha(currentColor, 0.09);
+}
+.theme-design-switch > button {
+    min-height: 26px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+}
+.theme-design-switch > button:hover {
+    background-color: alpha(currentColor, 0.08);
+}
+.theme-design-switch > button:checked {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
 }

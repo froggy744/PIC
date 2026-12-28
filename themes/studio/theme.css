@@ -79,8 +79,8 @@
 @define-color pic_thumb_warning_hover_bg @studio_soft_black;
 @define-color pic_thumb_warning_fg @studio_white;
 @define-color pic_brand_logo_fg @studio_black;
-@define-color pic_brand_logo_dot @studio_black;
-@define-color pic_brand_dot_dark @studio_black;
+@define-color pic_brand_logo_dot #0C0EED; /* the logo's own blue */
+@define-color pic_brand_dot_dark #0C0EED;
 @define-color pic_rubberband_color @studio_black;
 @define-color pic_page_fill transparent;
 @define-color pic_choice @studio_black;
@@ -95,7 +95,7 @@
 @define-color pic_selected_focus @studio_white;
 @define-color pic_slider_handle @studio_black;
 @define-color pic_auto #7A6F66;
-.brand-dot { background-color: @studio_black; }
+.brand-dot { background-color: #0C0EED; }
 
 window { background-color: @studio_beige; color: @studio_black; }
 

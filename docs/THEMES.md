@@ -58,7 +58,7 @@ the stylesheet:
 | `surfaces` | `theme` or `user` | `theme` | `user` adds two panels to Settings → Themes where the user picks the colour of the panels and of the background. See Panel and background colour below. |
 | `layer` | `overlay`, `above-editor` or `above-library` | `overlay` | Where the stylesheet sits among PIC's own CSS (see Layering): `overlay` +1; `above-editor` +3, above the shared editor defaults, for themes that style the edit toolbar and panels; `above-library` +7, above the Library home layout. |
 | `features` | comma list of `scrapbook`, `own-screensaver-style`, or `none` | `none` | `scrapbook` shows the paper decorations, the scrapbook Library home and inspector actions. `own-screensaver-style` makes the screensaver remember a style of its own for this theme. |
-| `picker-group` | `main`, `christmas` or `auto` | `auto` | Section of Settings → Themes. `auto` lists the theme under Light or Dark by its `dark` flag. |
+| `picker-group` | `main`, `christmas` or `auto` | `auto` | Section of Settings → Themes. `auto` lists the theme under Light or Dark by its `dark` flag. A theme with `accent: user` or `surfaces: user` is shown in "Design your own" instead, in the order of the sections. |
 | `picker-order` | whole number | none | Position within the Main or Christmas section; themes without one follow. |
 
 A theme folder that leaves out `layer`, `features` or `picker-group` gets the
@@ -87,10 +87,10 @@ Display providers use the following priorities relative to GTK's
 | Offset | Providers |
 | --- | --- |
 | -1 | Named-colour defaults: quick filters (`pic_filter_*`), toolbar actions (`pic_toolbar_*`), thumbnail marks (`pic_thumb_*`) |
-| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_panel_*` (surface, text and accent of the sidebar, tools panel and Properties), `pic_sidebar_divider`, `pic_sidebar_divider_hover`, `pic_photostrip_edge`, `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, listed in `src/css/base.css`); the discovered base theme, installed afterwards |
+| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_panel_*` (surface, text and accent of the sidebar, tools panel and Properties), `pic_sidebar_divider`, `pic_sidebar_divider_hover`, `pic_photostrip_edge`, `pic_compare_bg`, `pic_page_light` (define it, in any colour, to have the window's own background painted behind the viewer and Compare, and leave those clear), `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, listed in `src/css/base.css`); the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
-| +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom, Studio, Studio Light, Studio Dark, Studio Panels, Studio Colours); album components |
+| +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom, Studio, Studio Colours); album components |
 | +4 | Legacy square-corner rules |
 | +5 | Photo Wall, sidebar resize, header round buttons, gallery scrollbar, editor sliders and Library home |
 | +6 | Search status and theme picker |
@@ -140,14 +140,16 @@ GTK's own widgets and the viewer dark too.
 | `page_fg`, `page_soft`, `page_line` | text, secondary text and thin lines on it |
 | `solid_bg`, `solid_hover`, `solid_fg` | main buttons and what is chosen on the background |
 | `panel_bg`, `panel_fg`, `panel_soft` | the panels, their text and secondary text |
+| `panel_paint` | what the panels are painted with: `panel_bg`, or `transparent` if the user picked that; then `panel_bg` is the background's colour, for panels that lie over a photo |
 | `panel_chosen`, `panel_chosen_fg`, `panel_auto` | what is chosen on a panel, its text, and what RAW Auto chose |
+| `page_brand`, `panel_brand` | the blue dot of the PIC logo on the page and on a panel |
 
 The picks are saved per theme as `theme-panel-colour-<id>` and
 `theme-background-colour-<id>`; the colour maths is in `src/css/surfaces.rs`.
 
 ### Themes with floating panels
 
-Studio Panels and Studio Colours leave a gap round every panel. These style
+Studio Colours leaves a gap round every panel. These style
 names let a theme keep photos and pages clear of its panels; PIC sets no rule
 of its own on them:
 
@@ -156,6 +158,7 @@ of its own on them:
 | `.pic-gallery-scroller.photos-to-edge` | the photo area in Photo Wall and Honeycomb, whose photos fill it to the edge |
 | `.pic-gallery-scroller.photos-masonry` | the photo area in Masonry, which has 8px of its own |
 | `.lightbox-view` | the viewer; padding keeps the photo clear of the panels, so give it the page's background too |
+| `.scrapbook-inspector.over-photo` | Properties in the viewer, which lies over the photo |
 | `.collage-panel` | the Collage editor's side panel |
 | `window.immersive` | set in Immersive Mode, where photos reach the window's edge |
 
@@ -214,7 +217,7 @@ are not toolbar actions and stay theme/native owned. Check a theme with
 
 Theme folder names are stable saved ids. The current shipped folders are
 `standard`, `iDark` (base), `PIC-Default`, `PIC-Dark`, `scrapbook`, `studio`,
-`four-colour-test` (Studio Light), `four-colour-dark` (Studio Dark), `studio-panels` (Studio Panels), `studio-colours` (Studio Colours),
+`studio-colours` (Studio Colours),
 `christmas-evergreen`, `christmas-cranberry`, `christmas-frost`, `Picasa-3`,
 `apperture`, `aqua`, `archive ledger`, `aurora`, `darkroom`, `frappe`, `gallery-white`, `GbandV2`, `glass`,
 `grey`, `lars`, `latte`, `Monochrome-Studio`, `neomorphism`, `nord`, `purple`,

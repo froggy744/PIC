@@ -2619,6 +2619,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     lightbox_properties_panel.set_overflow(gtk::Overflow::Hidden);
     lightbox_properties_panel.add_css_class("background");
     lightbox_properties_panel.add_css_class("scrapbook-inspector");
+    // It lies over the photo, unlike the gallery's (Studio Colours).
+    lightbox_properties_panel.add_css_class("over-photo");
     lightbox_properties_panel.set_visible(false);
     properties.attach_lightbox(&lightbox_properties_panel);
 
@@ -4757,6 +4759,8 @@ fn start_photo_export_single(
     gallery_stack.append(&metadata_panel.root);
     gallery_stack.append(&content);
     gallery_surface.set_child(Some(&gallery_stack));
+    let covers = [compare.root().upcast_ref(), lightbox.root.upcast_ref()];
+    gallery_surface.add_overlay(&page_light::PageLight::behind(covers));
     // Compare sits under the viewer and its Properties panel, which serve it
     // too (the panel shows Compare's active photo).
     gallery_surface.add_overlay(compare.root());

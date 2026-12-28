@@ -30,6 +30,7 @@ use workspace_session_widgets::{Workspace, WorkspaceParts};
 mod date_browser;
 mod local_import;
 use local_import::ImportSource;
+mod page_light;
 mod photo_layout;
 #[cfg(target_os = "linux")]
 mod screenshot;

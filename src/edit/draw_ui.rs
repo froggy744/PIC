@@ -85,7 +85,7 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
                 return;
             }
             // The original SVGs keep their outlined strokes. Choose by the
-            // surface under them: the panel, which is black in Studio Panels,
+            // surface under them: the panel, which is black in Studio Colours,
             // and on it the selection. Teal has white text on a pale
             // translucent selection, PIC Default an opaque dark one.
             #[allow(deprecated)]
@@ -1500,7 +1500,7 @@ mod draw_ui_tests {
             ),
             // Black panel, beige selection.
             (
-                include_str!("../../themes/studio-panels/theme.css"),
+                include_str!("../../themes/studio-colours/theme.css"),
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
                 "light",
                 "dark",

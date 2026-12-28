@@ -410,7 +410,7 @@ impl ThemeEngine {
         crate::db::setting(&self.connection.borrow(), &which.setting_key(&theme.id))
             .ok()
             .flatten()
-            .and_then(|value| gdk::RGBA::parse(value).ok())
+            .and_then(|value| crate::css::accent::parse(&value))
     }
 
     /// Everything the user picked for `theme`, or `None` for nothing.
@@ -631,9 +631,6 @@ mod tests {
                     | "darkroom"
                     // New in December 2026.
                     | "studio"
-                    | "four-colour-test"
-                    | "four-colour-dark"
-                    | "studio-panels"
                     | "studio-colours"
             ) {
                 3
@@ -668,7 +665,7 @@ mod tests {
     #[test]
     fn every_shipped_theme_activates_as_before_theme_manifests() {
         let themes = shipped_themes();
-        assert_eq!(themes.len(), 38);
+        assert_eq!(themes.len(), 35);
         let base = themes.iter().find(|theme| theme.manifest.is_base).unwrap();
         assert_eq!(base.id, "iDark");
         for theme in &themes {
@@ -1300,6 +1297,14 @@ mod tests {
         restarted.startup();
         assert_eq!(now("pic_panel_bg"), "#16243D");
         assert!(restarted.active_is_dark());
+        // See-through panels: saved as such, with the page's colour kept for
+        // panels over a photo.
+        let clear = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+        restarted.set_user_colour(theme, UserColour::Panel, Some(&clear));
+        assert_eq!(restarted.user_colour(theme, UserColour::Panel), Some(clear));
+        assert_eq!(now("panel_paint"), "transparent");
+        assert_eq!(now("pic_panel_bg"), "#26272A");
+        assert_eq!(now("pic_panel_fg"), "#FFFFFF");
         restarted.set_user_colour(theme, UserColour::Panel, None);
         restarted.set_user_colour(theme, UserColour::Page, None);
         assert_eq!(now("pic_panel_bg"), "#151414");

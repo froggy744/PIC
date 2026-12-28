@@ -5,7 +5,7 @@
 //! is painted with: the light over the page, text, buttons and what is
 //! chosen, each readable on the surface it stands on.
 
-use super::accent::{contrast, mix, to_hex};
+use super::accent::{contrast, mix, parse, to_hex};
 use gtk4::gdk::RGBA;
 
 /// Contrast text needs on its surface (WCAG 1.4.3).
@@ -14,8 +14,12 @@ const TEXT_CONTRAST: f32 = 4.5;
 /// surface under it.
 const FILL_CONTRAST: f32 = 1.8;
 
+/// The blue of the dot in the PIC logo: the artwork's own, the one PIC uses
+/// in dark mode, and a pale one for the blues and greys that hide both.
+const BRAND_BLUES: [&str; 3] = ["#0C0EED", "#6465FF", "#B4B5FF"];
+
 /// Ready-made panel colours in Settings > Themes. The theme's own comes first.
-pub(crate) const PANEL_PRESETS: [(&str, &str); 9] = [
+pub(crate) const PANEL_PRESETS: [(&str, &str); 10] = [
     ("Graphite", "#34373C"),
     ("Navy", "#16243D"),
     ("Petrol", "#12383D"),
@@ -25,11 +29,12 @@ pub(crate) const PANEL_PRESETS: [(&str, &str); 9] = [
     ("Burgundy", "#451A25"),
     ("Plum", "#33203F"),
     ("White", "#F7F5F2"),
+    ("Transparent", "transparent"),
 ];
 
 /// Ready-made background colours in Settings > Themes.
 pub(crate) const PAGE_PRESETS: [(&str, &str); 9] = [
-    ("Pearl", "#DEDBD6"),
+    ("Stone", "#DEDBD6"),
     ("Sand", "#DCC7A3"),
     ("Clay", "#D2A78F"),
     ("Rose", "#D9B9B8"),
@@ -41,7 +46,7 @@ pub(crate) const PAGE_PRESETS: [(&str, &str); 9] = [
 ];
 
 fn hex(value: &str) -> RGBA {
-    RGBA::parse(value).expect("valid colour")
+    parse(value).expect("valid colour")
 }
 
 /// Near-black or white, whichever reads better on `surface`; pure black for
@@ -58,6 +63,15 @@ fn text_on(surface: &RGBA) -> RGBA {
     } else {
         hex("#000000")
     }
+}
+
+/// The first logo blue that shows on `surface`.
+fn brand_on(surface: &RGBA) -> RGBA {
+    let [own, dark_mode, pale] = BRAND_BLUES.map(hex);
+    [own, dark_mode]
+        .into_iter()
+        .find(|blue| contrast(blue, surface) >= FILL_CONTRAST)
+        .unwrap_or(pale)
 }
 
 /// `from` moved towards `to`, as far as `readable` allows.
@@ -91,8 +105,15 @@ pub(crate) struct Surfaces {
 }
 
 impl Surfaces {
+    /// A see-through `panel` (alpha 0) shows the page: what stands on it is
+    /// made for the page and its light, and `panel_bg` is the page's colour,
+    /// for the panels that lie over a photo.
     pub(crate) fn new(panel: &RGBA, page: &RGBA) -> Self {
         let (white, black, warm) = (hex("#FFFFFF"), hex("#000000"), hex("#FFF7E1"));
+
+        let paint = *panel;
+        let see_through = panel.alpha() == 0.0;
+        let panel = if see_through { page } else { panel };
 
         // The page and the pools of light on it.
         let text = text_on(page);
@@ -134,7 +155,13 @@ impl Surfaces {
 
         // The panels, with the page's colour for what is chosen on them.
         let on_panel = text_on(panel);
-        let reads = |colour: &RGBA| contrast(colour, panel) >= TEXT_CONTRAST;
+        let reads = |colour: &RGBA| {
+            contrast(colour, panel) >= TEXT_CONTRAST
+                && (!see_through
+                    || lights
+                        .iter()
+                        .all(|light| contrast(colour, light) >= TEXT_CONTRAST))
+        };
         let panel_soft = if reads(page) {
             *page
         } else {
@@ -157,15 +184,18 @@ impl Surfaces {
                 ("page_raised", raised),
                 ("page_fg", text),
                 ("page_soft", soft_text),
+                ("page_brand", brand_on(page)),
                 ("solid_bg", solid),
                 ("solid_hover", solid_hover),
                 ("solid_fg", on_solid),
                 ("panel_bg", *panel),
+                ("panel_paint", paint),
                 ("panel_fg", on_panel),
                 ("panel_soft", panel_soft),
                 ("panel_chosen", chosen),
                 ("panel_chosen_fg", text_on(&chosen)),
                 ("panel_auto", auto),
+                ("panel_brand", brand_on(panel)),
             ],
             line: if dark { 0.16 } else { 0.55 },
             dark,
@@ -202,13 +232,23 @@ mod tests {
             .chain(PAGE_PRESETS.iter().map(|(_, hex)| *hex))
             .collect();
         for panel in &picks {
-            for page in &picks {
+            for page in picks.iter().filter(|page| **page != "transparent") {
                 let surfaces = Surfaces::new(&hex(panel), &hex(page));
                 let get = |name: &str| {
                     let found = surfaces.colours.iter().find(|(key, _)| *key == name);
                     hex(&to_hex(&found.unwrap().1))
                 };
                 // A little slack: the colours are rounded to 8 bits.
+                if hex(panel).alpha() == 0.0 {
+                    for light in ["page_sun", "page_glow", "page_shade", "page_raised"] {
+                        for text in ["panel_fg", "panel_soft", "panel_auto"] {
+                            assert!(
+                                contrast(&get(text), &get(light)) > TEXT_CONTRAST - 0.1,
+                                "see-through panel on {page}: {text} on {light}"
+                            );
+                        }
+                    }
+                }
                 let check = |front: &str, back: &str, least: f32| {
                     let found = contrast(&get(front), &get(back));
                     assert!(
@@ -233,8 +273,10 @@ mod tests {
                     check(text, "panel_bg", TEXT_CONTRAST);
                 }
                 check("panel_chosen", "panel_bg", FILL_CONTRAST);
+                check("page_brand", "page_bg", FILL_CONTRAST);
+                check("panel_brand", "panel_bg", FILL_CONTRAST);
                 check("panel_chosen_fg", "panel_chosen", TEXT_CONTRAST);
-                assert_eq!(get("panel_bg"), hex(panel), "used exactly as picked");
+                assert_eq!(get("panel_paint"), hex(panel), "used exactly as picked");
                 assert_eq!(get("page_bg"), hex(page), "used exactly as picked");
             }
         }

@@ -81,6 +81,7 @@ Owner rules: an adapter is the only writer of its widgets. `scripts/check-presen
 | `src/operation_outcome.rs` | `FileOutcome`: the stored meaning of one file's result in an operation. |
 | `src/window/viewer_return.rs` | **Viewer return** (candidate 86, pure): where the gallery lands when the viewer closes. |
 | `src/window/viewer_return_widgets.rs` | GTK adapter of the viewer return: the lightbox's close hooks and the delayed restore. |
+| `src/window/page_light.rs` | **Page light**: paints the window's own background behind the viewer and Compare, for themes that define `pic_page_light` (Studio Colours). |
 | `src/window/brand_heading.rs` | The "PIC" wordmark in the header, with its round dot (`.brand-dot`). |
 | `src/window/open_files.rs` | **Files from outside** (Open With, command line, drop on the window): opened in the viewer without a library row. |
 | `src/photo_capabilities.rs` | **Photo capabilities**: what a library photo and an outside photo may do, in one table. |

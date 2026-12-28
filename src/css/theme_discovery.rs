@@ -327,7 +327,7 @@ pub(crate) fn defined_color(css: &str, names: &[&str]) -> Option<gtk4::gdk::RGBA
         for _ in 0..6 {
             match value.strip_prefix('@') {
                 Some(next) => value = defined.get(next)?,
-                None => return gtk4::gdk::RGBA::parse(value).ok(),
+                None => return super::accent::parse(value),
             }
         }
         None
@@ -643,7 +643,7 @@ mod tests {
     fn shipped_themes_state_their_manifest() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
         let themes = discover(&root);
-        assert_eq!(themes.len(), 38);
+        assert_eq!(themes.len(), 35);
         for theme in &themes {
             let header = metadata_from_css(&theme.css);
             assert!(header.layer.is_some(), "{}: no layer", theme.id);
@@ -661,10 +661,7 @@ mod tests {
             // New in December 2026, so there is no older behaviour to keep.
             let new_order = match theme.id.as_str() {
                 "studio" => Some(4),
-                "four-colour-test" => Some(5),
-                "four-colour-dark" => Some(6),
-                "studio-panels" => Some(7),
-                "studio-colours" => Some(8),
+                "studio-colours" => Some(5),
                 _ => None,
             };
             if new_order.is_some() {
@@ -696,9 +693,6 @@ mod tests {
                 "PIC-Dark",
                 "scrapbook",
                 "studio",
-                "four-colour-test",
-                "four-colour-dark",
-                "studio-panels",
                 "studio-colours"
             ]
         );

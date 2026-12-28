@@ -430,6 +430,36 @@ fn pin_button_exits_immersive_and_restores_the_saved_pin_state() {
 
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn leaving_immersive_keeps_a_hidden_sidebar_hidden() {
+    let (window, _database) = immersive_window(false, "grid");
+    let root = window.clone().upcast::<gtk::Widget>();
+    let split = main_split(&root).unwrap();
+    pin_button(&root).unwrap().emit_clicked();
+    settle();
+    assert!(!split.shows_sidebar(), "unpin hides the sidebar");
+    enter_immersive(&window);
+
+    // Leaving used to switch the sidebar on and off forever. Fail instead of
+    // hanging the test.
+    let changes = Rc::new(Cell::new(0));
+    let counter = changes.clone();
+    split.connect_show_sidebar_notify(move |_| {
+        counter.set(counter.get() + 1);
+        if counter.get() > 50 {
+            eprintln!("the sidebar keeps switching on and off");
+            std::process::abort();
+        }
+    });
+    // The same action leaves the mode again.
+    enter_immersive(&window);
+    assert!(!split.is_collapsed(), "the windowed layout is back");
+    assert!(!split.shows_sidebar(), "the sidebar stays hidden");
+    assert_eq!(changes.get(), 0, "the sidebar must not flash");
+    window.close();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn immersive_sidebar_slides_without_moving_the_gallery() {
     for layout in ["grid", "photo_wall", "masonry", "honeycomb"] {
         let (window, _database) = immersive_window(false, layout);

@@ -216,11 +216,17 @@ impl SidebarWidgets {
         self.applying.set(false);
     }
 
-    fn handle_and_apply(self: &Rc<Self>, event: SidebarEvent) {
+    fn handle_and_apply(self: &Rc<Self>, mut event: SidebarEvent) {
         // The split's swipe gestures change it without an event. Take its
         // windowed state as the truth before deciding.
         if !self.is_immersive() {
             let split = &self.parts.split;
+            // A queued notify may be out of date by now. Acting on its old
+            // value would write the split again and queue the next one: two
+            // opposite notifies then chase each other forever.
+            if let SidebarEvent::SplitShowChanged(open) = &mut event {
+                *open = split.shows_sidebar();
+            }
             self.state
                 .borrow_mut()
                 .observe_windowed(split.is_collapsed(), split.shows_sidebar());
@@ -631,8 +637,10 @@ impl SidebarWidgets {
         split.set_sidebar(Some(shell));
         crate::sidebar::clear_hover_open(&parts.sidebar);
         crate::sidebar::set_pinned(&parts.sidebar, scene.pinned);
-        self.set_split_collapsed(scene.split_collapsed);
+        // Pin before uncollapsing: uncollapsing an unpinned split shows its
+        // sidebar, also one that was hidden before the session.
         split.set_pin_sidebar(scene.split_pin);
+        self.set_split_collapsed(scene.split_collapsed);
         split.set_enable_show_gesture(scene.layout.split_gestures);
         split.set_enable_hide_gesture(scene.layout.split_gestures);
         // Restore the exact windowed configuration: the compact rail in

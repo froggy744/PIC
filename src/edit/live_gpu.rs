@@ -2087,6 +2087,15 @@ vec3 autoCorrected(vec4 px, int steps) {
         corrected = autoEnhanced(corrected);
     return corrected;
 }
+// `tone::recovered_highlights`.
+float recoveredHighlights(float y, float amount, float exposure) {
+    float knee = TONE_HIGHLIGHTS_MASK_LOW;
+    float white = 1.0 + amount * (clamp(exposure, 1.0, TONE_RECOVERY_LIMIT) - 1.0);
+    if (y <= knee) return y;
+    if (y >= white) return 1.0 + (y - white);
+    float above = (y - knee) / (white - knee);
+    return knee + (1.0 - knee) * above / (1.0 + amount * (1.0 - above));
+}
 vec4 tonePixel(vec4 px) {
     vec3 corrected = autoCorrected(px, 4);
     // Partial strength blends all corrections together, in byte space like
@@ -2100,17 +2109,21 @@ vec4 tonePixel(vec4 px) {
     if (abs(uFillLight) > 0.0001 || abs(uShadows) > 0.0001 ||
         abs(uHighlights) > 0.0001) {
         float y = luma(c);
-        if (y > 0.001 && y < 1.0) {
+        if (y > 0.001 && (y < 1.0 || uHighlights < 0.0)) {
+            float lit = y;
+            y = min(y, 1.0);
             float fill = pow(y, pow(2.0, -uFillLight * TONE_FILL_GAIN));
             float shadows = pow(y, pow(2.0, -uShadows * TONE_SHADOWS_GAIN));
-            float highlights = 1.0 - pow(1.0 - y, pow(2.0, uHighlights * TONE_HIGHLIGHTS_GAIN));
+            float highlights = 1.0 - pow(1.0 - y, pow(2.0, max(uHighlights, 0.0) * TONE_HIGHLIGHTS_GAIN));
             float fillMask = 1.0 - smoothMask(TONE_FILL_MASK_LOW, TONE_FILL_MASK_HIGH, y);
             float shadowMask = 1.0 - smoothMask(TONE_SHADOWS_MASK_LOW, TONE_SHADOWS_MASK_HIGH, y);
             float highlightMask = smoothMask(TONE_HIGHLIGHTS_MASK_LOW, TONE_HIGHLIGHTS_MASK_HIGH, y);
             float target = clamp(y + (fill-y)*fillMask*TONE_FILL_WEIGHT +
                                  (shadows-y)*shadowMask*TONE_SHADOWS_WEIGHT +
                                  (highlights-y)*highlightMask*TONE_HIGHLIGHTS_WEIGHT, 0.0, 1.0);
-            c *= clamp(target / y, 0.12, 5.0);
+            if (uHighlights < 0.0)
+                target = recoveredHighlights(target + (lit - y), -uHighlights, exp2(uExposure));
+            c *= clamp(target / lit, 0.12, 5.0);
         }
     }
     if (abs(uBlacks) > 0.0001 || abs(uWhites) > 0.0001) {
@@ -4922,6 +4935,33 @@ mod tests {
             ),
         ];
         check_against_cpu(&[("detail", textured_photo(240, 160, 40.0, 210.0))], &cases);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and working OpenGL; run under xvfb-run"]
+    fn negative_highlights_match_the_cpu() {
+        let recipe = |exposure: f32, highlights: f32| EditRecipe {
+            exposure,
+            highlights,
+            ..Default::default()
+        };
+        let cases = [
+            ("highlights -1", recipe(0.0, -1.0)),
+            ("exposure and highlights -1", recipe(0.35, -1.0)),
+            ("strong exposure, half highlights", recipe(1.5, -0.5)),
+            (
+                "with fill, shadows, whites, blacks and warmth",
+                EditRecipe {
+                    fill_light: 0.6,
+                    shadows: 0.4,
+                    whites: -0.37,
+                    blacks: -0.26,
+                    temperature: -0.17,
+                    ..recipe(0.35, -1.0)
+                },
+            ),
+        ];
+        check_against_cpu(&[("tones", textured_photo(240, 160, 60.0, 250.0))], &cases);
     }
 
     #[test]

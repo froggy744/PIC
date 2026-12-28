@@ -22,12 +22,33 @@ pub const HIGHLIGHTS_MASK: (f32, f32) = (0.48, 0.87);
 pub const FILL_WEIGHT: f32 = 0.95;
 pub const SHADOWS_WEIGHT: f32 = 0.95;
 pub const HIGHLIGHTS_WEIGHT: f32 = 0.92;
+/// How far past white negative Highlights bring back what Exposure pushed
+/// there. Further would leave the tones below it too flat.
+pub const RECOVERY_LIMIT: f32 = 1.6;
 /// Contrast S-curve strength at slider ±1.
 pub const CONTRAST_STRENGTH: f32 = 0.55;
 /// Auto Colour's per-channel gain limits (the CPU computes them in f64).
 pub const AUTO_COLOR_GAIN: (f64, f64) = (0.75, 1.35);
 /// Auto Contrast keeps the stretched luminance inside this range.
 pub const AUTO_CONTRAST_RANGE: (f32, f32) = (0.012, 0.988);
+
+/// Luminance `y` under negative Highlights of strength `amount` (0 to 1),
+/// after Exposure multiplied it by `exposure`. Lighter always stays lighter:
+/// tones above the knee are drawn down, most in the middle, and what Exposure
+/// pushed past white comes back below it. Not for a RAW's Scene2 develop,
+/// which recovers from the sensor data. GLSL: `recoveredHighlights`.
+pub fn recovered_highlights(y: f32, amount: f32, exposure: f32) -> f32 {
+    let knee = HIGHLIGHTS_MASK.0;
+    let white = 1.0 + amount * (exposure.clamp(1.0, RECOVERY_LIMIT) - 1.0);
+    if y <= knee {
+        y
+    } else if y < white {
+        let above = (y - knee) / (white - knee);
+        knee + (1.0 - knee) * above / (1.0 + amount * (1.0 - above))
+    } else {
+        1.0 + (y - white)
+    }
+}
 
 fn off(value: f32) -> bool {
     value.abs() < NEUTRAL_EPSILON
@@ -120,6 +141,7 @@ pub fn with_glsl_constants(source: &str) -> String {
         ("TONE_FILL_WEIGHT", FILL_WEIGHT),
         ("TONE_SHADOWS_WEIGHT", SHADOWS_WEIGHT),
         ("TONE_HIGHLIGHTS_WEIGHT", HIGHLIGHTS_WEIGHT),
+        ("TONE_RECOVERY_LIMIT", RECOVERY_LIMIT),
         ("TONE_CONTRAST_STRENGTH", CONTRAST_STRENGTH),
         ("TONE_AUTO_COLOR_GAIN_LOW", AUTO_COLOR_GAIN.0 as f32),
         ("TONE_AUTO_COLOR_GAIN_HIGH", AUTO_COLOR_GAIN.1 as f32),

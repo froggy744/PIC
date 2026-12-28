@@ -825,8 +825,8 @@ where
             || recipe.highlights.abs() > 0.0001
         {
             let luma = rgb_luma(r, g, b);
-            if luma > 0.001 && luma < 1.0 {
-                let target = map_tone_regions(luma, recipe);
+            if luma > 0.001 && (luma < 1.0 || recipe.highlights < 0.0) {
+                let target = map_tone_regions(luma, recipe, exposure);
                 let gain = (target / luma).clamp(0.12, 5.0);
                 r *= gain;
                 g *= gain;
@@ -1024,20 +1024,28 @@ fn smoothstep(low: f32, high: f32, y: f32) -> f32 {
 
 /// Parametric masked gamma curves preserve black/white anchors and keep
 /// exposure/fill/shadows/highlights distinct; no broad additive RGB wash.
-fn map_tone_regions(y: f32, recipe: &EditRecipe) -> f32 {
-    let y = y.clamp(0.0, 1.0);
+fn map_tone_regions(luma: f32, recipe: &EditRecipe, exposure: f32) -> f32 {
+    let y = luma.clamp(0.0, 1.0);
     use super::tone::*;
     let fill = y.powf(2.0_f32.powf(-recipe.fill_light * FILL_GAIN));
     let shadows = y.powf(2.0_f32.powf(-recipe.shadows * SHADOWS_GAIN));
-    let highlights = 1.0 - (1.0 - y).powf(2.0_f32.powf(recipe.highlights * HIGHLIGHTS_GAIN));
+    let highlights =
+        1.0 - (1.0 - y).powf(2.0_f32.powf(recipe.highlights.max(0.0) * HIGHLIGHTS_GAIN));
 
     let fill_mask = 1.0 - smoothstep(FILL_MASK.0, FILL_MASK.1, y);
     let shadow_mask = 1.0 - smoothstep(SHADOWS_MASK.0, SHADOWS_MASK.1, y);
     let highlight_mask = smoothstep(HIGHLIGHTS_MASK.0, HIGHLIGHTS_MASK.1, y);
-    (y + (fill - y) * fill_mask * FILL_WEIGHT
+    let lifted = (y
+        + (fill - y) * fill_mask * FILL_WEIGHT
         + (shadows - y) * shadow_mask * SHADOWS_WEIGHT
         + (highlights - y) * highlight_mask * HIGHLIGHTS_WEIGHT)
-        .clamp(0.0, 1.0)
+        .clamp(0.0, 1.0);
+    if recipe.highlights < 0.0 {
+        // After the lifts, or a lifted midtone would pass the lowered tones.
+        recovered_highlights(lifted + (luma - y), -recipe.highlights, exposure)
+    } else {
+        lifted
+    }
 }
 
 /// Normalised 1-D Gaussian taps (radius = ceil(3 sigma)).
@@ -3210,6 +3218,60 @@ mod tests {
         );
         assert!(c.get_pixel(3, 0)[0] < source.get_pixel(3, 0)[0]);
         assert!((c.get_pixel(0, 0)[0] as i16 - 30).abs() <= 2);
+    }
+
+    #[test]
+    fn negative_highlights_keep_lighter_tones_lighter() {
+        // Grey 100 to 255: on a JPEG the old rule turned skin into flat
+        // patches, because lighter tones came out darker than their neighbours.
+        let ramp = RgbaImage::from_fn(156, 1, |x, _| {
+            let y = 100 + x as u8;
+            Rgba([y, y, y, 255])
+        });
+        for (exposure, fill_light) in [-0.5, 0.0, 0.35, 1.0, 2.0]
+            .into_iter()
+            .flat_map(|exposure| [(exposure, 0.0), (exposure, 1.0)])
+        {
+            let brightened = EditRecipe {
+                exposure,
+                fill_light,
+                ..Default::default()
+            };
+            let without = apply_recipe(ramp.clone(), &brightened);
+            for highlights in [-0.25, -0.5, -0.75, -1.0] {
+                let recipe = EditRecipe {
+                    highlights,
+                    ..brightened.clone()
+                };
+                let row: Vec<u8> = apply_recipe(ramp.clone(), &recipe)
+                    .pixels()
+                    .map(|p| p[0])
+                    .collect();
+                assert!(
+                    row.windows(2).all(|pair| pair[0] <= pair[1]),
+                    "exposure {exposure}, fill {fill_light}, highlights {highlights}: {row:?}"
+                );
+                assert!(
+                    row.iter().zip(without.pixels()).all(|(y, p)| *y <= p[0]),
+                    "exposure {exposure}, highlights {highlights} brightened a tone"
+                );
+            }
+        }
+        // What Exposure pushed past white has tones again.
+        let pushed = EditRecipe {
+            exposure: 0.35,
+            ..Default::default()
+        };
+        let recovered = EditRecipe {
+            highlights: -1.0,
+            ..pushed.clone()
+        };
+        let white = |recipe: &EditRecipe| {
+            let image = apply_recipe(ramp.clone(), recipe);
+            image.pixels().filter(|p| p[0] == 255).count()
+        };
+        assert!(white(&pushed) > 50, "{}", white(&pushed));
+        assert!(white(&recovered) < 5, "{}", white(&recovered));
     }
 
     #[test]

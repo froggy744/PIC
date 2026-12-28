@@ -21,7 +21,7 @@ See also: how tiles request thumbnails in [gallery](gallery.md#gallery-thumbnail
 | File | What it owns |
 |---|---|
 | `src/image_format.rs` | Format registry (JPEG/HEIC/RAW/SVG...), per-format enable settings, RAW+JPEG pair mode. **With:** `scanner`, `thumbnail`, `db` settings |
-| `src/photo_texture.rs` | Edited-thumbnail paintable helper (`edited_thumbnail`, path+rotation+recipe keyed). **With:** `edit::render`, `thumbnail` |
+| `src/photo_texture.rs` | Edited-thumbnail paintable helper (`edited_thumbnail`, path+rotation+recipe+photo size keyed; the size sets the strength of Sharpen, Noise and Grain). **With:** `edit::render`, `thumbnail` |
 | `src/thumbnail_display.rs` | Display-worker pool: decodes thumbnails on background threads, hands paintables to GTK (`DisplayRequest`/`DisplayCompletion`). **With:** `thumbnail`, `grid` |
 | `src/thumbnail_trace.rs` | `PICASA_TRACE` thumbnail markers. |
 | `src/window/raw_auto.rs` | RAW Auto selection job, progress, Stop and guarded undo for the last batch. **With:** `photo_actions`, `develop::raw_auto`, `db/history.rs`, `photo_changed` |

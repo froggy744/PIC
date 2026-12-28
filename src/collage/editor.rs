@@ -1571,6 +1571,7 @@ fn rebuild_preview(
                     &path.to_string_lossy(),
                     item.photo.library_rotation,
                     &recipe.encode(),
+                    item.photo.source_long_edge,
                 )
                 .or_else(|| {
                     gtk::gdk::Texture::from_filename(&path)
@@ -1589,6 +1590,7 @@ fn rebuild_preview(
                 path,
                 item.photo.library_rotation,
                 &cached_recipe,
+                item.photo.source_long_edge,
             ) {
                 picture.set_paintable(Some(&rotated));
             } else {
@@ -2008,6 +2010,7 @@ mod sizing_tests {
                     edit_recipe: String::new(),
                     aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.65 },
                     visual_weight: 0.5,
+                    source_long_edge: 0,
                 },
                 x: 0.0,
                 y: 0.0,
@@ -2859,6 +2862,7 @@ mod command_display_tests {
                     edit_recipe: String::new(),
                     aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.66 },
                     visual_weight: 0.5,
+                    source_long_edge: 0,
                 },
                 x: 0.0,
                 y: 0.0,
@@ -2957,6 +2961,7 @@ mod command_display_tests {
                         edit_recipe: String::new(),
                         aspect_ratio: if i % 2 == 0 { 1.5 } else { 0.66 },
                         visual_weight: 0.5,
+                        source_long_edge: 0,
                     },
                     x: 0.0,
                     y: 0.0,

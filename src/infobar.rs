@@ -2279,6 +2279,7 @@ struct PreviewInputs {
     thumbnail: Option<PathBuf>,
     rotation: i32,
     edit_recipe: String,
+    source_long_edge: u32,
 }
 
 impl PreviewInputs {
@@ -2301,6 +2302,7 @@ impl PreviewInputs {
                         thumbnail: Some(path),
                         rotation: photo.rotation(),
                         edit_recipe: recipe.encode(),
+                        source_long_edge: photo.long_edge(),
                     };
                 }
                 crate::thumbnail::EditedSource::StandIn(display) => edit_recipe = display.encode(),
@@ -2311,6 +2313,7 @@ impl PreviewInputs {
             thumbnail: existing_info_thumbnail(photo),
             rotation: photo.rotation(),
             edit_recipe,
+            source_long_edge: photo.long_edge(),
         }
     }
 }
@@ -2715,9 +2718,12 @@ fn set_metric_values<const N: usize>(details: &gtk::Box, values: [impl AsRef<str
 }
 
 fn set_info_preview(preview: &gtk::Image, path: &str, inputs: &PreviewInputs) {
-    if let Some(rotated) =
-        crate::photo_texture::edited_thumbnail(path, inputs.rotation, &inputs.edit_recipe)
-    {
+    if let Some(rotated) = crate::photo_texture::edited_thumbnail(
+        path,
+        inputs.rotation,
+        &inputs.edit_recipe,
+        inputs.source_long_edge,
+    ) {
         preview.set_paintable(Some(&rotated));
     } else {
         preview.set_from_file(Some(path));

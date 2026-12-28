@@ -585,9 +585,12 @@ fn album_card(
         if let Some(cropped) = crate::grid::raw_cached_thumbnail(&photo_object) {
             picture.set_paintable(Some(&cropped));
         // Respect user rotation without regenerating the cached thumbnail.
-        } else if let Some(rotated) =
-            crate::photo_texture::edited_thumbnail(&path_string, photo.rotation, &photo.edit_recipe)
-        {
+        } else if let Some(rotated) = crate::photo_texture::edited_thumbnail(
+            &path_string,
+            photo.rotation,
+            &photo.edit_recipe,
+            photo.long_edge(),
+        ) {
             picture.set_paintable(Some(&rotated));
         } else {
             picture.set_filename(Some(path_string.as_ref()));

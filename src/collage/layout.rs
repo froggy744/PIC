@@ -233,6 +233,7 @@ mod tests {
                         edit_recipe: String::new(),
                         aspect_ratio: 1.5,
                         visual_weight: 0.5,
+                        source_long_edge: 0,
                     },
                     x: 0.0,
                     y: 0.0,

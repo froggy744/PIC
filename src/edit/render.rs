@@ -274,11 +274,23 @@ pub fn estimated_output_dimensions(width: u32, height: u32, recipe: &EditRecipe)
     )
 }
 
-pub fn render_thumbnail(path: &str, rotation: i32, recipe: &EditRecipe) -> Result<RgbaImage> {
+/// A cached thumbnail with the photo's edit. `source_long_edge` is the
+/// original's ([`RenderSize`]): without it Sharpen, Noise and Grain act on
+/// thumbnail pixels as if those were the photo's, many times too strongly.
+pub fn render_thumbnail(
+    path: &str,
+    rotation: i32,
+    recipe: &EditRecipe,
+    source_long_edge: u32,
+) -> Result<RgbaImage> {
     let image = image::open(path)
         .with_context(|| format!("could not open cached thumbnail {path}"))?
         .to_rgba8();
-    Ok(render_decoded(image, rotation, recipe, &mut NoObserver)
+    let size = RenderSize {
+        source_long_edge,
+        max_edge: 0,
+    };
+    Ok(render_sized(image, rotation, recipe, size, &mut NoObserver)
         .expect("a render nobody cancels always completes"))
 }
 
@@ -2546,6 +2558,58 @@ mod tests {
         );
         assert_eq!(icc, export_srgb_profile().unwrap());
         assert!(lcms2::Profile::new_icc(&icc).is_ok());
+    }
+
+    #[test]
+    fn a_thumbnail_shows_detail_effects_as_the_full_size_photo_does() {
+        // Fine texture on broad shapes, in one brightness per 4-pixel cell.
+        let photo = RgbaImage::from_fn(2400, 1600, |x, y| {
+            let shape = if (x / 300 + y / 300) % 2 == 0 {
+                90
+            } else {
+                160
+            };
+            let texture = ((x / 4 * 7 + y / 4 * 13) % 23) as u8;
+            Rgba([shape + texture, shape + texture, shape + texture, 255])
+        });
+        let small = |image: RgbaImage| crate::edit::export_batch::fit_max_edge(image, 300).unwrap();
+        let difference = |a: &RgbaImage, b: &RgbaImage| {
+            assert_eq!(a.dimensions(), b.dimensions());
+            let sum: u64 = a
+                .iter()
+                .zip(b.iter())
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
+            sum as f64 / a.len() as f64
+        };
+        let path = std::env::temp_dir().join(format!("pic-thumb-size-{}.png", std::process::id()));
+        small(photo.clone()).save(&path).unwrap();
+        for recipe in [
+            EditRecipe {
+                sharpen: 1.0,
+                ..Default::default()
+            },
+            EditRecipe {
+                grain: 0.5,
+                ..Default::default()
+            },
+        ] {
+            let wanted = small(apply_recipe(photo.clone(), &recipe));
+            let thumbnail = |long_edge| {
+                render_thumbnail(path.to_str().unwrap(), 0, &recipe, long_edge).unwrap()
+            };
+            let (right, too_strong) = (
+                difference(&thumbnail(2400), &wanted),
+                difference(&thumbnail(0), &wanted),
+            );
+            assert!(
+                right * 2.0 < too_strong,
+                "sharpen {} grain {}: {right:.2} with the photo's size, {too_strong:.2} without",
+                recipe.sharpen,
+                recipe.grain
+            );
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

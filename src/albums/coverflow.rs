@@ -105,6 +105,7 @@ fn album_flow_node(state: &AlbumFlowState, album: &Album) -> gsk::RenderNode {
                     &path_text,
                     photo.rotation,
                     &photo.edit_recipe,
+                    photo.long_edge(),
                 )
             })
             .or_else(|| {

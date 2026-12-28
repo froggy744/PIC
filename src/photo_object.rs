@@ -126,6 +126,11 @@ glib::wrapper! {
 }
 
 impl PhotoObject {
+    /// Long edge of the original in pixels, 0 while unknown.
+    pub fn long_edge(&self) -> u32 {
+        self.width().max(self.height()).max(0) as u32
+    }
+
     /// `id()` without the GObject property lookup, for walks over a whole
     /// library.
     pub(crate) fn id_direct(&self) -> i64 {

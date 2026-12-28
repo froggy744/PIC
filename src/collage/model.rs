@@ -20,6 +20,8 @@ pub struct CollagePhoto {
     /// Smart layout uses this to give the clearest, most visually distinctive
     /// selections the strongest positions instead of trusting selection order.
     pub visual_weight: f32,
+    /// Long edge of the original in pixels, 0 while unknown.
+    pub source_long_edge: u32,
 }
 
 fn photo_aspect_ratio(photo: &PhotoObject) -> f32 {
@@ -401,6 +403,7 @@ mod tile_geometry_tests {
                 edit_recipe: String::new(),
                 aspect_ratio: 1.5,
                 visual_weight: 0.5,
+                source_long_edge: 0,
             },
             x: 0.125,
             y: 0.25,
@@ -440,6 +443,7 @@ mod tile_geometry_tests {
                 edit_recipe: String::new(),
                 aspect_ratio: 1.5,
                 visual_weight: 0.5,
+                source_long_edge: 0,
             },
             x: 0.2,
             y: 0.1,
@@ -953,6 +957,7 @@ fn collage_photo_from_object(photo: &PhotoObject) -> CollagePhoto {
         edit_recipe: photo.edit_recipe(),
         aspect_ratio: photo_aspect_ratio(photo),
         visual_weight: visual_interest(photo),
+        source_long_edge: photo.long_edge(),
     }
 }
 
@@ -1060,6 +1065,7 @@ mod draft_tests {
                     edit_recipe: String::new(),
                     aspect_ratio: 1.5,
                     visual_weight: 0.5,
+                    source_long_edge: 0,
                 },
                 x: 0.25,
                 y: 0.5,

@@ -308,6 +308,11 @@ pub struct Photo {
 }
 
 impl Photo {
+    /// Long edge of the original in pixels, 0 while unknown.
+    pub fn long_edge(&self) -> u32 {
+        self.width.max(self.height).unwrap_or(0).max(0) as u32
+    }
+
     /// Whether the History query marked this row as a collage.
     pub fn is_history_collage(&self) -> bool {
         self.history_caption

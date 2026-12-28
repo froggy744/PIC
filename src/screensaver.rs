@@ -315,6 +315,7 @@ struct Slide {
     size_bytes: Option<i64>,
     rotation: i32,
     edit_recipe: String,
+    source_long_edge: u32,
     caption: String,
 }
 impl From<db::Photo> for Slide {
@@ -328,6 +329,7 @@ impl From<db::Photo> for Slide {
             format!("{filename}  ·  {date}")
         };
         Self {
+            source_long_edge: photo.long_edge(),
             path: photo.path,
             mtime: photo.mtime,
             size_bytes: photo.size_bytes,
@@ -1350,9 +1352,14 @@ fn decode_cached_preview(slide: &Slide) -> Option<Pixels> {
             },
         ),
     };
-    edit::render::render_thumbnail(path.to_str()?, slide.rotation, &recipe)
-        .ok()
-        .map(texture_pixels)
+    edit::render::render_thumbnail(
+        path.to_str()?,
+        slide.rotation,
+        &recipe,
+        slide.source_long_edge,
+    )
+    .ok()
+    .map(texture_pixels)
 }
 
 fn decode_original(

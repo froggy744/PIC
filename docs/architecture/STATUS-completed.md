@@ -10,6 +10,19 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### Mass paste: white, slow thumbnails and patchy JPEGs (2026-12-28, owner report, `d1a4db2e`, `f04fffbc`)
+
+Reported after pasting one RAW's edit on a whole folder: the thumbnails turned white and changed slowly, and the JPEGs showed grey and red patches.
+
+- **White stand-ins** (`f04fffbc`). Until a RAW's small develop is stored, its camera JPEG stands in. It got the whole edit, so Exposure acted on an already developed picture. It now gets only the display stage (`EditedSource::StandIn`), in the gallery, Info bar, screensaver and collage, as the viewer already did.
+- **Slow thumbnails** (`f04fffbc`). At the normal size (320 px) `scene2_thumbnail_float` skips automatic colour noise removal and RAW Noise Reduction. With RAW Noise 0.62 on a 24 MP NEF: 2.0 s before, 0.9 s alone, 1.2 s median in a 53-photo paste. The difference is 0.6-2.9 of 255 on average, hard to see side by side. High quality (640 px) shows more, so it keeps both and still takes about 2.6 s.
+- **The same thumbnail made four times at once** (`f04fffbc`): `Making` in `scene2.rs` lets one thread make it while the others wait.
+- **Patchy JPEGs** (`d1a4db2e`). The old negative Highlights rule (October) was not monotonic: near -1, luminance 0.63-0.73 came out darker than the tones below it, and what Exposure pushed past white was not recovered at all. `tone::recovered_highlights` replaces it, after Fill Light and Shadows, on the CPU and in GLSL. Scene2 RAWs never reach it; JPEGs and Legacy1 RAWs with negative Highlights look different from before.
+
+Not a bug: a RAW's edit pasted on its JPEG does not look like the RAW, because the camera already developed the JPEG. The red skin the owner then saw came from the edit's own Colour Mixer (Red saturation +19).
+
+Checked: full suite, RAW golden and gallery/Fit/editor match, CPU against GPU, five real JPEGs, and the owner's own paste. Tests: `negative_highlights_keep_lighter_tones_lighter`, `negative_highlights_match_the_cpu`, `one_thread_at_a_time_makes_a_stored_thumbnail`, `a_raw_edit_stands_in_until_its_develop_is_stored_and_then_loses_the_raw_stage`.
+
 ### Edited RAWs in the viewer: scrolling no longer waits (2026-12-28, owner report, `22aa6fb0`)
 
 Reported: open a photo, scroll, and the viewer stops on an edited NEF. Since candidate 46 an edited RAW developed its whole sensor at Fit (1.9-2.4 s measured, about 3 s at worst), and the wheel and arrow keys wait for the photo. Area tone and automatic colour noise removal had made that develop heavier.

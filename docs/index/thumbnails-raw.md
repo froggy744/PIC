@@ -49,7 +49,7 @@ See also: how tiles request thumbnails in [gallery](gallery.md#gallery-thumbnail
 | `src/develop/pixel.rs` | **Scene2 pixel stages**: `RawParams` (EV, `WhiteBalance::{AsShot, Kelvin}`, recovery), `PixelParams` (WB + profile + exposure folded into one camera→linear-sRGB matrix; automatic anchor from the frame summary under the as-shot white), `render_float` by row band, cancellable; `render_float_half` (Half: each 2×2 block rendered, then averaged in linear light, gate A8); `render_float_draft` (drag draft). |
 | `src/develop/look.rs` | **Scene2 look**: chroma, gamut compression (Rec.2020 → sRGB), luminance shoulder with recovery knee, S curve, roll to white, sRGB encode; pure per pixel (GPU-ready constants). Legacy1's look stays in `legacy.rs`. |
 | `src/develop/frame.rs` | `DisplayImage` (f32 sRGB-encoded, before quantisation). |
-| `src/thumbnail/scene2.rs` | Stored thumbnails of RAW photos edited under Scene2 (candidate 46), and when a stored one is stale. |
+| `src/thumbnail/scene2.rs` | Stored thumbnails of RAW photos edited under Scene2 (candidate 46), when a stored one is stale, and what stands in until it is there (`EditedSource`). One thread makes each (`Making`). |
 | `src/thumbnail/recolour.rs` | **Fit of an edited RAW**: the camera JPEG in the colours of the small stored develop (`recolour_camera_jpeg` in `scene2.rs`), so scrolling never waits for a develop. |
 | `src/full_resolution.rs` | **Full-resolution use**: panes and the editor hold a `FullResolutionUse`; the big RAW buffers are freed when the last one closes. |
 | `src/background_compute.rs` | **Background compute**: the one Rayon pool for export, print and Scene2 thumbnails, so they leave cores for the window. |

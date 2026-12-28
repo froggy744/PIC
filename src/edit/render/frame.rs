@@ -78,6 +78,24 @@ impl RenderFrame {
             Self::Float(i) => apply_float_tone_scaled(i, recipe, scale, cancelled).map(Self::Float),
         }
     }
+    /// [`Self::tone`], also telling what the automatic corrections found.
+    pub(in crate::edit) fn tone_measured(
+        self,
+        recipe: &EditRecipe,
+        scale: f32,
+        findings: &mut AutoFindings,
+    ) -> Self {
+        let never = || false;
+        match self {
+            Self::Bytes(i) => {
+                apply_tone_measured(i, recipe, scale, never, findings).map(Self::Bytes)
+            }
+            Self::Float(i) => {
+                apply_tone_measured(i, recipe, scale, never, findings).map(Self::Float)
+            }
+        }
+        .expect("tone rendering with a non-cancelled request always completes")
+    }
     pub(super) fn fit(self, edge: u32) -> Self {
         match self {
             Self::Bytes(i) => super::super::export_batch::fit_max_edge(i, edge)

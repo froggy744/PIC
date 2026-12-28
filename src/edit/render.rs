@@ -719,10 +719,40 @@ where
 /// looks like the full-size render shrunk. At 1.0 the result is exactly the
 /// full-size tone.
 pub(crate) fn apply_tone_scaled<T: ToneSample, F>(
+    image: ToneImage<T>,
+    recipe: &EditRecipe,
+    scale: f32,
+    cancelled: F,
+) -> Option<ToneImage<T>>
+where
+    Rgba<T>: image::Pixel<Subpixel = T>,
+    F: Fn() -> bool,
+{
+    apply_tone_measured(
+        image,
+        recipe,
+        scale,
+        cancelled,
+        &mut AutoFindings::default(),
+    )
+}
+
+/// What Auto Brightness and Auto Enhance measured in a photo and so do to it
+/// (`None`: they leave it alone). The manual settings come after them and
+/// change nothing here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct AutoFindings {
+    pub(super) brightness: Option<AutoBrightness>,
+    pub(super) enhance: Option<super::auto_develop::Plan>,
+}
+
+/// [`apply_tone_scaled`], also telling what the automatic corrections found.
+fn apply_tone_measured<T: ToneSample, F>(
     mut image: ToneImage<T>,
     recipe: &EditRecipe,
     scale: f32,
     cancelled: F,
+    findings: &mut AutoFindings,
 ) -> Option<ToneImage<T>>
 where
     Rgba<T>: image::Pixel<Subpixel = T>,
@@ -785,10 +815,10 @@ where
             apply_auto_contrast(&mut image);
         }
         if recipe.auto_brightness {
-            apply_auto_brightness(&mut image);
+            findings.brightness = apply_auto_brightness(&mut image);
         }
         if recipe.auto_enhance {
-            super::auto_develop::enhance(&mut image, recipe.legacy_auto_enhance);
+            findings.enhance = super::auto_develop::enhance(&mut image, recipe.legacy_auto_enhance);
         }
         if let Some(original) = before_auto {
             blend_filter_amount(&mut image, &original, filter_amount);
@@ -1661,7 +1691,8 @@ pub(super) fn auto_brightness_plan(
 /// already bright. The lower decile finds dark detail and the median decides
 /// whether the rest of the frame needs brightening too.
 /// `autoBrightened` in `live_gpu` is the shader's copy of the pixel part.
-fn apply_auto_brightness<T: ToneSample>(image: &mut ToneImage<T>)
+/// Returns what it did.
+fn apply_auto_brightness<T: ToneSample>(image: &mut ToneImage<T>) -> Option<AutoBrightness>
 where
     Rgba<T>: image::Pixel<Subpixel = T>,
 {
@@ -1670,13 +1701,11 @@ where
         .pixels()
         .step_by(step)
         .map(|pixel| pixel.0.map(|channel| channel.byte_scale()));
-    let Some(AutoBrightness {
+    let plan = auto_brightness_plan(sampled)?;
+    let AutoBrightness {
         gamma,
         shadow_range,
-    }) = auto_brightness_plan(sampled)
-    else {
-        return;
-    };
+    } = plan;
     image.as_mut().par_chunks_mut(4).for_each(|pixel| {
         if pixel[3].byte_scale() < 16.0 {
             return;
@@ -1711,6 +1740,7 @@ where
             *channel = T::from_byte_scale(channel.byte_scale() * gain);
         }
     });
+    Some(plan)
 }
 
 /// A positive Auto Brightness gain can clip an already-near-white red/blue

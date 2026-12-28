@@ -176,8 +176,8 @@ struct PreviewJob {
 }
 
 /// A finished frame for the editor: generation, size, pixels, where they
-/// came from, whether the RAW stage is already in them, and whether it is a
-/// drag draft.
+/// came from, whether the RAW stage is already in them, whether it is a drag
+/// draft, and what the automatic corrections found.
 type PreviewResult = (
     u64,
     u32,
@@ -186,6 +186,7 @@ type PreviewResult = (
     crate::thumbnail::SourceProvenance,
     bool,
     bool,
+    super::render::AutoFindings,
 );
 
 enum PreviewPixels {
@@ -199,6 +200,7 @@ struct PreviewFrame {
     provenance: crate::thumbnail::SourceProvenance,
     raw_stage_applied: bool,
     draft: bool,
+    auto: super::render::AutoFindings,
 }
 
 fn preview_worker_result(
@@ -228,6 +230,7 @@ fn preview_worker_result(
                 crate::thumbnail::SourceProvenance::Decoded,
                 true,
                 false,
+                Default::default(),
             ));
         }
     }
@@ -240,6 +243,7 @@ fn preview_worker_result(
         frame.provenance,
         frame.raw_stage_applied,
         frame.draft,
+        frame.auto,
     ))
 }
 
@@ -438,9 +442,8 @@ fn render_preview_job_sourced(
     } else {
         job.recipe.clone()
     };
-    let rendered = geometry
-        .tone(&recipe, effect_scale, || false)
-        .expect("tone rendering with a non-cancelled request always completes");
+    let mut auto = Default::default();
+    let rendered = geometry.tone_measured(&recipe, effect_scale, &mut auto);
     let tone_elapsed_ms = tone_started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
@@ -466,6 +469,7 @@ fn render_preview_job_sourced(
         provenance,
         raw_stage_applied,
         draft,
+        auto,
     })
 }
 

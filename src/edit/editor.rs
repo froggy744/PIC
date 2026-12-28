@@ -13,8 +13,8 @@ use super::colour_loupe::ColourLoupe;
 use super::edit_change::{EditChange, EditChanges, Follow};
 use super::frame_colours::{set_source, FrameColours};
 use super::live_gpu::{
-    drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported_for_view,
-    EditRendererMode, LiveGpuCanvas,
+    drag_shows_drafts, gpu_base_recipe, gpu_tone_supported_for_view, EditRendererMode,
+    LiveGpuCanvas,
 };
 use super::look::Look;
 use super::model::{
@@ -1695,10 +1695,13 @@ pub fn build(
                     let gpu_reference = path.clone();
                     let rotation = active_rotation.get();
                     let native = zoom.is_native();
-                    let gpu_base_requested = gpu_canvas.is_some()
-                        && !gpu_failed.get()
-                        && gpu_draws_preview(&recipe, native, rotation, interactive);
-                    let gpu_draft = gpu_base_requested
+                    // A drag always draws on the GPU, Auto corrections it only
+                    // matches closely too: the CPU cannot follow the pointer.
+                    let gpu_base_requested = gpu_canvas.as_ref().is_some_and(|canvas| {
+                        !gpu_failed.get()
+                            && (interactive || canvas.draws(&path, rotation, &recipe, native))
+                    });
+                    let keeps_last_frame = gpu_base_requested
                         && !gpu_tone_supported_for_view(&recipe, native, rotation);
                     // Retain the last sharp frame while unsupported CPU effects
                     // render. Never magnify an interactive draft at any zoom.
@@ -1819,6 +1822,7 @@ pub fn build(
                                         provenance,
                                         raw_stage_applied,
                                         draft,
+                                        auto,
                                     )) => {
                                         if result_generation != current_generation {
                                             return glib::ControlFlow::Break;
@@ -1886,6 +1890,12 @@ pub fn build(
                                                     );
                                                 }
                                             } else {
+                                                gpu_canvas.keep_auto(
+                                                    &gpu_reference,
+                                                    rotation,
+                                                    &gpu_recipe,
+                                                    auto,
+                                                );
                                                 gpu_canvas.hide();
                                                 if std::env::var_os("PICASA_TRACE").is_some() {
                                                     eprintln!(
@@ -1928,11 +1938,11 @@ pub fn build(
                                             );
                                         }
                                         // Under a stand-in the unadjusted GPU base is never
-                                        // seen; skip its (large) texture upload. During a
-                                        // drag the last exact frame stays instead.
+                                        // seen; skip its (large) texture upload. With Auto
+                                        // corrections the last CPU frame stays instead.
                                         if let Some(texture) = texture.filter(|_| {
                                             !(gpu_base_requested
-                                                && (gpu_draft || placeholder_active.get()))
+                                                && (keeps_last_frame || placeholder_active.get()))
                                         }) {
                                             picture.set_paintable(Some(&texture));
                                             // Keep the CPU preview visible until the first
@@ -2058,12 +2068,13 @@ pub fn build(
                     recipe.raw_noise = gpu_canvas.raw_noise().unwrap_or(recipe.raw_noise);
                 }
                 if !gpu_failed.get()
-                    && gpu_draws_preview(
-                        &recipe,
-                        zoom.is_native(),
-                        active_rotation.get(),
-                        session.borrow().action_active(),
-                    )
+                    && (session.borrow().action_active()
+                        || gpu_canvas.draws(
+                            &photo.path(),
+                            active_rotation.get(),
+                            &recipe,
+                            zoom.is_native(),
+                        ))
                 {
                     if gpu_canvas.has_source_for(&photo.path(), active_rotation.get(), &recipe) {
                         cancel_render();
@@ -4126,6 +4137,46 @@ mod panel_tests {
         open.editor.set_one_to_one(true);
         open.pump(400);
         assert_eq!(shown(), finished);
+    }
+
+    /// With Auto Brightness every slider release rendered the whole photo on
+    /// the CPU again, over a second for 24 MP.
+    #[test]
+    #[ignore = "requires a display"]
+    fn a_slider_stays_on_the_gpu_once_the_auto_corrections_are_known() {
+        // This process runs this test alone; under Xvfb Auto picks the CPU.
+        std::env::set_var("PIC_EDIT_RENDERER", "gpu");
+        let recipe = EditRecipe {
+            auto_brightness: true,
+            auto_enhance: true,
+            filter: crate::edit::filters::FilterPreset::Clarendon,
+            ..EditRecipe::default()
+        };
+        let open = OpenEditor::new("auto-slider", &recipe);
+        let gpu = open.editor.gpu_canvas.clone().unwrap();
+        let on_gpu = || gpu.widget().is_visible() && open.editor.picture.opacity() == 0.0;
+        assert!(!on_gpu(), "the CPU draws the first frame");
+        let widgets = descendants(&open.editor.root);
+        let label = widgets
+            .iter()
+            .filter_map(|widget| widget.downcast_ref::<gtk::Label>())
+            .find(|label| label.text() == "Sharpen")
+            .unwrap();
+        let sharpen = std::iter::successors(label.parent(), |widget| widget.parent())
+            .find_map(|row| {
+                descendants(&row)
+                    .into_iter()
+                    .find_map(|child| child.downcast::<gtk::Scale>().ok())
+            })
+            .unwrap();
+        for value in [0.3, 0.6] {
+            sharpen.set_value(value * sharpen.adjustment().upper());
+            open.pump(900);
+            assert!(on_gpu(), "Sharpen {value}");
+        }
+        open.tab("1:1").set_active(true);
+        open.pump(300);
+        assert!(on_gpu(), "at 1:1");
     }
 
     #[test]

@@ -96,7 +96,7 @@ struct Analysis {
     portrait_signal: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Plan {
     pub(super) wb: [f32; 3],
     pub(super) exposure: f32,
@@ -405,11 +405,12 @@ fn map_luminance(y: f32, plan: Plan) -> f32 {
 /// Apply all enabled automatic edits together from one set of source statistics.
 /// Auto adjustments are always recomputed from the *unedited* decoded frame;
 /// they are not baked into the photo, and toggles preserve alpha and dimensions.
-pub(super) fn enhance<T: ToneSample>(image: &mut ToneImage<T>, legacy: bool)
+/// Returns what it did.
+pub(super) fn enhance<T: ToneSample>(image: &mut ToneImage<T>, legacy: bool) -> Option<Plan>
 where
     Rgba<T>: image::Pixel<Subpixel = T>,
 {
-    apply_version(image, true, true, true, !legacy);
+    apply_version(image, true, true, true, !legacy)
 }
 
 fn apply_version<T: ToneSample>(
@@ -418,18 +419,18 @@ fn apply_version<T: ToneSample>(
     contrast: bool,
     brightness: bool,
     recover_backlight: bool,
-) where
+) -> Option<Plan>
+where
     Rgba<T>: image::Pixel<Subpixel = T>,
 {
     if !(color || contrast || brightness) {
-        return;
+        return None;
     }
     let size = (image.width() as usize, image.height() as usize);
     let at = pixel_reader(image);
-    let Some(plan) = plan_version(size, at, color, contrast, brightness, recover_backlight) else {
-        return;
-    };
+    let plan = plan_version(size, at, color, contrast, brightness, recover_backlight)?;
     apply_plan(image, plan);
+    Some(plan)
 }
 
 /// The `at` of [`Analysis::measure`] for an image in memory.

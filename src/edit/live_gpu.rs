@@ -445,10 +445,46 @@ struct GpuTone {
     auto_brightness: bool,
     auto_enhance: bool,
     legacy_auto_enhance: bool,
+    /// What the CPU found for this photo and these corrections.
+    known_auto: Option<super::render::AutoFindings>,
 }
 
-/// Auto Brightness and Auto Enhance for the photo on screen, estimated by the
-/// CPU kernel's own code from a small sample of it (`sample_before_auto`).
+/// Everything Auto Brightness and Auto Enhance depend on. Every other setting
+/// is applied after them.
+#[derive(Clone, PartialEq)]
+struct AutoKey {
+    reference: String,
+    rotation: i32,
+    raw: Option<crate::develop::Scene2Settings>,
+    /// Only the settings applied before or by them.
+    recipe: EditRecipe,
+}
+
+impl AutoKey {
+    fn new(reference: &str, rotation: i32, recipe: &EditRecipe) -> Self {
+        let raw = recipe.scene2_settings(is_raw_reference(reference));
+        let mut recipe = recipe.clone();
+        recipe.clear(&[
+            Part::Layers,
+            Part::Drawings,
+            Part::Light,
+            Part::Tools,
+            Part::AreaTone,
+        ]);
+        recipe.black_white = false;
+        recipe.sepia = false;
+        Self {
+            reference: reference.to_owned(),
+            rotation: rotation.rem_euclid(360),
+            raw,
+            recipe,
+        }
+    }
+}
+
+/// Auto Brightness and Auto Enhance for the photo on screen: the CPU's own
+/// findings once it has drawn the photo, until then estimated by its code
+/// from a small sample of the GPU's picture (`sample_before_auto`).
 #[derive(Clone, Copy, Default)]
 struct AutoPlans {
     /// Statistics revision and the corrections it was estimated with.
@@ -483,6 +519,7 @@ struct GpuGeometry {
     straight_height: f32,
     oriented_width: f32,
     oriented_height: f32,
+    /// In quarter turns.
     library_rotation: i32,
     crop_x: f32,
     crop_y: f32,
@@ -681,6 +718,7 @@ struct GpuState {
     stats_revision: u64,
     tone: GpuTone,
     tone_revision: u64,
+    known_auto: Option<(AutoKey, super::render::AutoFindings)>,
     geometry: Option<GpuGeometry>,
     overlay_key: Option<GpuOverlayKey>,
     overlays: Vec<GpuOverlayLayer>,
@@ -743,6 +781,7 @@ impl LiveGpuCanvas {
             source_revision: 0,
             stats_revision: 0,
             tone: GpuTone::default(),
+            known_auto: None,
             tone_revision: 0,
             geometry: None,
             overlay_key: None,
@@ -1625,7 +1664,54 @@ impl LiveGpuCanvas {
         }
     }
 
+    /// The CPU finished a frame of this edit: keep what its automatic
+    /// corrections found. A filter's rounding can otherwise put the GPU's
+    /// own estimate on the other side of one of their on/off thresholds.
+    pub(super) fn keep_auto(
+        &self,
+        reference: &str,
+        rotation: i32,
+        recipe: &EditRecipe,
+        findings: super::render::AutoFindings,
+    ) {
+        if has_auto(recipe) {
+            self.state.borrow_mut().known_auto =
+                Some((AutoKey::new(reference, rotation, recipe), findings));
+        }
+    }
+
+    /// Whether the GPU draws the finished frame of `recipe`, not only a draft
+    /// for a drag. With automatic corrections that takes the CPU's findings,
+    /// or a view where the GPU's own statistics are approved.
+    pub fn draws(&self, reference: &str, rotation: i32, recipe: &EditRecipe, native: bool) -> bool {
+        // Pencil Sketch differs by itself; Auto Brightness doubles that.
+        gpu_tone_supported_for_view(recipe, native, rotation)
+            || (recipe.filter != FilterPreset::PencilSketch
+                && self.known_auto(reference, rotation, recipe).is_some())
+    }
+
+    fn known_auto(
+        &self,
+        reference: &str,
+        rotation: i32,
+        recipe: &EditRecipe,
+    ) -> Option<super::render::AutoFindings> {
+        let state = self.state.borrow();
+        let (key, findings) = state.known_auto.as_ref().filter(|_| has_auto(recipe))?;
+        (*key == AutoKey::new(reference, rotation, recipe)).then_some(*findings)
+    }
+
+    /// Set the geometry first: the automatic corrections depend on it.
     pub fn set_recipe(&self, recipe: &EditRecipe) {
+        let shown = {
+            let state = self.state.borrow();
+            state.key.as_ref().map(|key| {
+                let turned = state.geometry.map(|geometry| geometry.library_rotation * 90);
+                (key.reference.clone(), turned.unwrap_or(key.rotation))
+            })
+        };
+        let known_auto =
+            shown.and_then(|(reference, rotation)| self.known_auto(&reference, rotation, recipe));
         {
             let mut state = self.state.borrow_mut();
             if let Some((_, _, SourcePixels::Camera(raw))) = state.source.as_mut() {
@@ -1680,6 +1766,7 @@ impl LiveGpuCanvas {
             auto_brightness: recipe.auto_brightness,
             auto_enhance: recipe.auto_enhance,
             legacy_auto_enhance: recipe.legacy_auto_enhance,
+            known_auto,
         };
         let mut state = self.state.borrow_mut();
         if state.tone == next {
@@ -1847,18 +1934,6 @@ pub fn gpu_tone_supported_for_view(
         return false;
     }
     !has_auto(recipe) || (native_one_to_one && rotation.rem_euclid(360) == 0)
-}
-
-/// Whether the GPU draws the next preview. While a control is dragged it also
-/// draws Auto corrections it only matches closely: the CPU needs far too long
-/// per frame to follow the pointer. The exact CPU frame follows on release.
-pub fn gpu_draws_preview(
-    recipe: &EditRecipe,
-    native_one_to_one: bool,
-    rotation: i32,
-    dragging: bool,
-) -> bool {
-    gpu_tone_supported_for_view(recipe, native_one_to_one, rotation) || dragging
 }
 
 /// Whether a drag may have shown a draft, so its end must queue a preview.
@@ -3213,8 +3288,14 @@ unsafe fn apply_auto_plans(
             tone.legacy_auto_enhance,
         ],
     ));
-    let stale = objects.auto_plans.key != key;
-    if stale {
+    let stale = tone.known_auto.is_none() && objects.auto_plans.key != key;
+    if let Some(known) = tone.known_auto {
+        objects.auto_plans = AutoPlans {
+            key: None,
+            brightness: known.brightness,
+            enhance: known.enhance,
+        };
+    } else if stale {
         objects.auto_plans = AutoPlans {
             key,
             ..Default::default()
@@ -4686,7 +4767,7 @@ mod tests {
         ];
         for (name, recipe) in cases {
             assert!(
-                gpu_draws_preview(&recipe, true, 0, name.starts_with("drag draft")),
+                name.starts_with("drag draft") || canvas.draws("fixture.nef", 0, &recipe, true),
                 "{name} must run on the GPU"
             );
             assert!(canvas.has_source_for("fixture.nef", 0, &recipe), "{name}");
@@ -5348,25 +5429,72 @@ mod tests {
         );
     }
 
+    /// Auto Brightness and Auto Enhance depend on the photo and on what is
+    /// applied before them. No other slider needs the CPU again.
     #[test]
-    fn a_drag_draws_auto_corrections_on_the_gpu() {
-        let mut recipe = EditRecipe::default();
-        recipe.auto_color = true;
-        recipe.filter = FilterPreset::Clarendon;
-        recipe.crop.left = 0.1;
-        assert!(gpu_draws_preview(&recipe, false, 90, true));
+    #[ignore = "requires a GTK display"]
+    fn the_cpus_auto_findings_serve_every_later_slider() {
+        gtk::init().unwrap();
+        let canvas = LiveGpuCanvas::new();
+        let mut recipe = EditRecipe {
+            auto_brightness: true,
+            auto_enhance: true,
+            filter: FilterPreset::Clarendon,
+            ..EditRecipe::default()
+        };
+        let draws = |recipe: &EditRecipe| canvas.draws("a.jpg", 90, recipe, false);
+        assert!(!draws(&recipe), "the CPU measures first");
         assert!(
-            !gpu_draws_preview(&recipe, false, 90, false),
-            "exact on release"
+            drag_shows_drafts(&super::super::model::EditSession::new(recipe.clone())),
+            "the end of a drag must ask for the finished frame"
         );
-        recipe = EditRecipe::default();
-        recipe.auto_enhance = true;
-        assert!(gpu_draws_preview(&recipe, false, 90, true));
-        assert!(!gpu_draws_preview(&recipe, false, 90, false));
-        assert!(
-            drag_shows_drafts(&super::super::model::EditSession::new(recipe)),
-            "the release must queue the exact frame"
-        );
+        canvas.keep_auto("a.jpg", 90, &recipe, Default::default());
+        // Looking at the original in between forgets nothing.
+        canvas.keep_auto("a.jpg", 90, &EditRecipe::default(), Default::default());
+        recipe.exposure = 0.3;
+        recipe.sharpen = 0.4;
+        recipe.texture = 0.4;
+        recipe.black_white = true;
+        recipe.text_layers = vec![super::super::model::TextLayerSpec::new_default()];
+        assert!(draws(&recipe));
+        assert!(canvas.draws("a.jpg", 90, &recipe, true), "at 1:1");
+        assert!(!canvas.draws("a.jpg", 0, &recipe, false), "turned");
+        assert!(!canvas.draws("b.jpg", 90, &recipe, false), "another photo");
+        let changed = |change: &dyn Fn(&mut EditRecipe)| {
+            let mut other = recipe.clone();
+            change(&mut other);
+            draws(&other)
+        };
+        assert!(!changed(&|recipe| recipe.crop.left = 0.1));
+        assert!(!changed(&|recipe| recipe.straighten = 2.0));
+        assert!(!changed(&|recipe| recipe.filter = FilterPreset::Juno));
+        assert!(!changed(&|recipe| recipe.filter_amount = 0.5));
+        assert!(!changed(&|recipe| recipe.auto_contrast = true));
+
+        // The shader gets them with the recipe, on a turned photo too.
+        let bytes = glib::Bytes::from_owned(vec![128u8; 40 * 20 * 4]);
+        canvas.set_source("a.jpg", 90, &recipe, 40, 20, bytes);
+        let uses_them = |recipe: &EditRecipe| {
+            canvas.set_untransformed_geometry_for_rotation(90, recipe);
+            canvas.set_recipe(recipe);
+            let used = canvas.state.borrow().tone.known_auto.is_some();
+            used
+        };
+        assert!(uses_them(&recipe));
+        let mut cropped = recipe.clone();
+        cropped.crop.left = 0.1;
+        assert!(!uses_them(&cropped));
+
+        // A RAW's Exposure is in the pixels the corrections measure.
+        canvas.keep_auto("a.nef", 0, &recipe, Default::default());
+        assert!(canvas.draws("a.nef", 0, &recipe, false));
+        recipe.exposure = 0.5;
+        assert!(!canvas.draws("a.nef", 0, &recipe, false));
+
+        // Pencil Sketch differs too much by itself.
+        recipe.filter = FilterPreset::PencilSketch;
+        canvas.keep_auto("a.jpg", 90, &recipe, Default::default());
+        assert!(!draws(&recipe));
     }
 
     #[test]

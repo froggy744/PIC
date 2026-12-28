@@ -126,8 +126,9 @@ pub(crate) enum EditedSource {
     /// The stored develop, which has the RAW stage, and the recipe without it.
     Developed(PathBuf, crate::edit::EditRecipe),
     /// A Scene2 edit whose develop is not stored yet: the regular thumbnail
-    /// with the whole recipe stands in. Never keep it as the final image.
-    StandIn,
+    /// stands in, with the recipe without its RAW stage, which would blow it
+    /// out. Never keep it as the final image.
+    StandIn(crate::edit::EditRecipe),
     /// The regular thumbnail with the whole recipe.
     Plain,
 }
@@ -177,7 +178,7 @@ pub(crate) fn edited_source(
     if miss != DevelopMiss::Leave {
         request_scene2_thumbnail(path.to_owned(), mtime, size_bytes, settings);
     }
-    EditedSource::StandIn
+    EditedSource::StandIn(recipe.display_stage())
 }
 
 /// Fit's picture of an edited RAW from its camera JPEG, without developing.
@@ -195,7 +196,7 @@ pub(crate) fn recolour_is_ready(path: &str, mtime: i64, size_bytes: i64, recipe:
     let recipe = crate::edit::EditRecipe::decode(recipe);
     !matches!(
         edited_source(path, Some(mtime), Some(size_bytes), &recipe, DevelopMiss::Leave),
-        EditedSource::StandIn
+        EditedSource::StandIn(_)
     )
 }
 
@@ -218,7 +219,7 @@ pub(crate) fn recolour_camera_jpeg(
                     .unwrap_or(camera);
                 (image, display, false)
             }
-            EditedSource::StandIn => (camera, recipe.display_stage(), true),
+            EditedSource::StandIn(display) => (camera, display, true),
             EditedSource::Plain => (camera, recipe, false),
         };
     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -236,6 +237,31 @@ pub(crate) fn recolour_camera_jpeg(
     }
 }
 
+static MAKING: (Mutex<BTreeSet<PathBuf>>, Condvar) = (Mutex::new(BTreeSet::new()), Condvar::new());
+
+/// The one maker of a stored thumbnail, until dropped.
+struct Making(PathBuf);
+
+impl Making {
+    /// Waits while another thread makes the same one.
+    fn start(destination: &Path) -> Self {
+        let mut making = MAKING.0.lock().unwrap_or_else(|e| e.into_inner());
+        while making.contains(destination) {
+            making = MAKING.1.wait(making).unwrap_or_else(|e| e.into_inner());
+        }
+        making.insert(destination.to_path_buf());
+        Self(destination.to_path_buf())
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let mut making = MAKING.0.lock().unwrap_or_else(|e| e.into_inner());
+        making.remove(&self.0);
+        MAKING.1.notify_all();
+    }
+}
+
 /// The stored thumbnail, creating it from a frame already in memory when
 /// there is one. `None`: not stored yet and no frame to make it from.
 pub(crate) fn scene2_thumbnail_ready(
@@ -245,6 +271,12 @@ pub(crate) fn scene2_thumbnail_ready(
     settings: &crate::develop::Scene2Settings,
 ) -> Option<PathBuf> {
     let destination = scene2_cache_path(path, mtime, size_bytes, settings).ok()?;
+    if destination.is_file() {
+        return Some(destination);
+    }
+    // Right after an edit the gallery, the photostrip and the viewer all ask
+    // for the same one: the first makes it, the others wait for it.
+    let _making = Making::start(&destination);
     if destination.is_file() {
         return Some(destination);
     }
@@ -477,6 +509,23 @@ mod scene2_thumbnail_tests {
     }
 
     #[test]
+    fn one_thread_at_a_time_makes_a_stored_thumbnail() {
+        let (same, other) = (Path::new("/t/making-a.png"), Path::new("/t/making-b.png"));
+        let first = Making::start(same);
+        drop(Making::start(other)); // another photo does not wait
+        let (sent, started) = std::sync::mpsc::channel();
+        let second = std::thread::spawn(move || {
+            let _making = Making::start(same);
+            sent.send(()).unwrap();
+        });
+        let wait = std::time::Duration::from_millis(100);
+        assert!(started.recv_timeout(wait).is_err(), "it did not wait");
+        drop(first);
+        started.recv_timeout(wait * 50).unwrap();
+        second.join().unwrap();
+    }
+
+    #[test]
     fn only_scene2_edits_of_raw_photos_get_a_stored_thumbnail() {
         let edited = crate::edit::EditRecipe {
             exposure: 0.5,
@@ -505,7 +554,10 @@ mod scene2_thumbnail_tests {
         let source =
             |path: &str| edited_source(path, Some(1), Some(2), &recipe, DevelopMiss::Leave);
         assert!(matches!(source("/p/a.jpg"), EditedSource::Plain));
-        assert!(matches!(source(&path), EditedSource::StandIn));
+        let EditedSource::StandIn(meanwhile) = source(&path) else {
+            panic!("nothing is stored yet");
+        };
+        assert_eq!((meanwhile.exposure, meanwhile.contrast), (0.0, 0.2));
 
         let settings = scene2_thumbnail_settings(&path, &recipe).unwrap();
         let stored = scene2_cache_path(&path, Some(1), Some(2), &settings).unwrap();

@@ -1340,11 +1340,14 @@ fn decode_cached_preview(slide: &Slide) -> Option<Pixels> {
         thumbnail::DevelopMiss::Leave,
     ) {
         thumbnail::EditedSource::Developed(path, recipe) => (path, recipe),
-        _ => (
+        other => (
             thumbnail::existing_cache_path(&slide.path, slide.mtime, slide.size_bytes)
                 .ok()
                 .flatten()?,
-            recipe,
+            match other {
+                thumbnail::EditedSource::StandIn(display) => display,
+                _ => recipe,
+            },
         ),
     };
     edit::render::render_thumbnail(path.to_str()?, slide.rotation, &recipe)

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use image::ImageEncoder;
 use image::{ColorType, DynamicImage, ImageReader};
 use turbojpeg::{Decompressor, Image as TurboImage, PixelFormat, ScalingFactor};
 
-const NORMAL_THUMBNAIL_SIZE: u32 = 320;
+pub(crate) const NORMAL_THUMBNAIL_SIZE: u32 = 320;
 const HIGH_QUALITY_THUMBNAIL_SIZE: u32 = 640;
 const EXTRA_QUALITY_THUMBNAIL_SIZE: u32 = 1024;
 const THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v5-icc-srgb";

@@ -369,9 +369,24 @@ pub fn scene2_thumbnail_float(
             None => return Ok(None),
         }
     } else {
-        // The background thumbnail worker: never keeps its frame.
+        // The background thumbnail worker: never keeps its frame. Noise does
+        // not show at the normal size, and removing it takes as long as the
+        // rest of the develop, or twice as long with the slider.
         crate::background_compute::run(|| {
-            camera_frame(path, settings.noise, DevelopIntent::Background, cancelled)
+            if long_edge > crate::thumbnail::NORMAL_THUMBNAIL_SIZE {
+                return camera_frame(path, settings.noise, DevelopIntent::Background, cancelled);
+            }
+            let key = cache::DevelopKey::for_file(path, DevelopSize::Full, None)?;
+            if let Some(cleaned) = cache::cached(&key.with_noise(settings.noise.max(0.0))) {
+                return Ok(cleaned);
+            }
+            let develop = || sensor_frame(path, cancelled);
+            cache::get_or_develop(
+                key.uncleaned(),
+                DevelopIntent::Background,
+                develop,
+                cancelled,
+            )
         })?
     };
     small_float(&camera, settings, long_edge, cancelled).map(Some)

@@ -2261,26 +2261,28 @@ struct PreviewInputs {
 
 impl PreviewInputs {
     fn of(photo: &PhotoObject) -> Self {
-        let edit_recipe = photo.edit_recipe();
+        let mut edit_recipe = photo.edit_recipe();
         // Use the same developed thumbnail as the gallery. Only probe the
         // local cache here, never open a network original on the GTK thread.
         if !edit_recipe.is_empty() {
             let recipe = crate::edit::EditRecipe::decode(&edit_recipe);
             let source = photo.path();
-            if let crate::thumbnail::EditedSource::Developed(path, recipe) =
-                crate::thumbnail::edited_source(
-                    &source,
-                    Some(photo.mtime()),
-                    Some(photo.size_bytes()),
-                    &recipe,
-                    crate::thumbnail::DevelopMiss::Leave,
-                )
-            {
-                return Self {
-                    thumbnail: Some(path),
-                    rotation: photo.rotation(),
-                    edit_recipe: recipe.encode(),
-                };
+            match crate::thumbnail::edited_source(
+                &source,
+                Some(photo.mtime()),
+                Some(photo.size_bytes()),
+                &recipe,
+                crate::thumbnail::DevelopMiss::Leave,
+            ) {
+                crate::thumbnail::EditedSource::Developed(path, recipe) => {
+                    return Self {
+                        thumbnail: Some(path),
+                        rotation: photo.rotation(),
+                        edit_recipe: recipe.encode(),
+                    };
+                }
+                crate::thumbnail::EditedSource::StandIn(display) => edit_recipe = display.encode(),
+                crate::thumbnail::EditedSource::Plain => {}
             }
         }
         Self {
@@ -3019,7 +3021,11 @@ mod layout_tests {
         let settings = recipe.scene2_settings(true).unwrap();
         let path =
             crate::thumbnail::scene2_cache_path(&source, Some(0), Some(0), &settings).unwrap();
-        assert_eq!(PreviewInputs::of(&photo).edit_recipe, recipe.encode());
+        // Before the develop is stored too: the RAW stage blows out the camera JPEG.
+        assert_eq!(
+            PreviewInputs::of(&photo).edit_recipe,
+            recipe.display_stage().encode()
+        );
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::File::create_new(&path).unwrap();
         let inputs = PreviewInputs::of(&photo);

@@ -682,7 +682,7 @@ fn edited_source(request: &DisplayRequest, miss: DevelopMiss) -> EditedSource {
 pub fn awaits_develop(request: &DisplayRequest) -> bool {
     matches!(
         edited_source(request, DevelopMiss::Queue),
-        EditedSource::StandIn
+        EditedSource::StandIn(_)
     )
 }
 
@@ -691,14 +691,19 @@ fn load_thumbnail_with_policy(
     miss: DevelopMiss,
     regenerate: bool,
 ) -> DisplayOutcome {
+    let mut recipe = crate::edit::EditRecipe::decode(&request.edit_recipe);
     let stand_in = match edited_source(request, miss) {
-        EditedSource::Developed(stored, recipe) => {
-            if let Some(outcome) = load_developed_thumbnail(request, &stored, &recipe) {
+        EditedSource::Developed(stored, display) => {
+            if let Some(outcome) = load_developed_thumbnail(request, &stored, &display) {
                 return outcome;
             }
+            recipe = display;
             true
         }
-        EditedSource::StandIn => true,
+        EditedSource::StandIn(display) => {
+            recipe = display;
+            true
+        }
         EditedSource::Plain => false,
     };
     // Legacy flat-layout compatibility runs on this worker, never during GTK
@@ -806,7 +811,6 @@ fn load_thumbnail_with_policy(
     }
 
     image = crate::edit::render::apply_library_rotation(image, request.rotation);
-    let recipe = crate::edit::EditRecipe::decode(&request.edit_recipe);
     if !recipe.is_default() {
         let size = crate::edit::render::RenderSize {
             source_long_edge: request.source_width.max(request.source_height).max(0) as u32,

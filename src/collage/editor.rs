@@ -1559,6 +1559,10 @@ fn rebuild_preview(
             &recipe,
             crate::thumbnail::DevelopMiss::Leave,
         );
+        let cached_recipe = match &edited {
+            crate::thumbnail::EditedSource::StandIn(display) => display.encode(),
+            _ => item.photo.edit_recipe.clone(),
+        };
         if let Some(sharp) = sharp.as_ref() {
             picture.set_paintable(Some(sharp));
         } else if let crate::thumbnail::EditedSource::Developed(path, recipe) = edited {
@@ -1584,7 +1588,7 @@ fn rebuild_preview(
             if let Some(rotated) = crate::photo_texture::edited_thumbnail(
                 path,
                 item.photo.library_rotation,
-                &item.photo.edit_recipe,
+                &cached_recipe,
             ) {
                 picture.set_paintable(Some(&rotated));
             } else {

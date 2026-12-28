@@ -736,7 +736,8 @@ fn check_gallery_fit_and_editor(path: String, size_bytes: i64, recipe: crate::ed
         &image::RgbaImage::from_raw(width as u32, height as u32, pixels).unwrap(),
     );
 
-    // Fit: the develop, not the camera JPEG.
+    // The develop at Fit size. The viewer shows it only where the original is
+    // compared with an edit; else it recolours the camera JPEG.
     let fit =
         thumbnail::decode_scene2_for_viewer_float(&path, &settings, true, 1920, 1080, crate::develop::DevelopIntent::Foreground, &|| false)
             .unwrap()

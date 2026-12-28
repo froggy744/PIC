@@ -338,6 +338,7 @@ fn text_norm_rect(
 
 fn draw_selection_chrome(
     context: &gtk::cairo::Context,
+    colours: FrameColours,
     display: (f64, f64, f64, f64),
     rect: super::model::NormRect,
     anchor: OverlayAnchor,
@@ -351,7 +352,13 @@ fn draw_selection_chrome(
     if context.save().is_err() {
         return;
     }
-    let _ = context.set_source_rgba(0.25, 0.62, 1.0, 0.95);
+    if let Some(edge) = colours.edge {
+        set_source(context, edge, edge.alpha());
+        context.set_line_width(4.0);
+        context.rectangle(x, y, w, h);
+        let _ = context.stroke();
+    }
+    set_source(context, colours.line, colours.line.alpha());
     let _ = context.set_line_width(2.0);
     let _ = context.rectangle(x, y, w, h);
     let _ = context.stroke();
@@ -366,7 +373,7 @@ fn draw_selection_chrome(
     let _ = context.set_source_rgba(1.0, 1.0, 1.0, 0.95);
     let _ = context.rectangle(handle_x, handle_y, handle * 2.0, handle * 2.0);
     let _ = context.fill();
-    let _ = context.set_source_rgba(0.25, 0.62, 1.0, 1.0);
+    set_source(context, colours.edge.unwrap_or(colours.line), 1.0);
     let _ = context.set_line_width(1.5);
     let _ = context.rectangle(handle_x, handle_y, handle * 2.0, handle * 2.0);
     let _ = context.stroke();
@@ -443,7 +450,7 @@ fn configure_overlay_canvas(
         let gpu_canvas = gpu_canvas.clone();
         let marquee = marquee.clone();
         let zoom = zoom.clone();
-        layer.set_draw_func(move |_, context, width, height| {
+        layer.set_draw_func(move |area, context, width, height| {
             let display =
                 zoom.photo_rect(width.max(1) as f64, height.max(1) as f64);
             let (photo_w_f, photo_h_f) = preview_dimensions.get();
@@ -518,7 +525,7 @@ fn configure_overlay_canvas(
                 else {
                     return;
                 };
-                draw_selection_chrome(context, display, rect.0, rect.1, true);
+                draw_selection_chrome(context, FrameColours::overlay(area), display, rect.0, rect.1, true);
             } else if text_toggle.is_active() {
                 let recipe = session.borrow();
                 let indices = selected_text.indices.borrow();
@@ -527,11 +534,11 @@ fn configure_overlay_canvas(
                         continue;
                     };
                     if let Some(rect) = text_norm_rect(text, photo_w, photo_h) {
-                        draw_selection_chrome(context, display, rect, text.anchor, indices.len() == 1);
+                        draw_selection_chrome(context, FrameColours::overlay(area), display, rect, text.anchor, indices.len() == 1);
                     }
                 }
                 if let Some((start, end)) = marquee.get() {
-                    draw_marquee(context, display, start, end);
+                    draw_marquee(context, FrameColours::dashed(area), display, start, end);
                 }
             }
         });

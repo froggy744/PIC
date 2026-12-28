@@ -603,7 +603,7 @@ mod tests {
     fn shipped_themes_state_their_manifest() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
         let themes = discover(&root);
-        assert_eq!(themes.len(), 33);
+        assert_eq!(themes.len(), 36);
         for theme in &themes {
             let header = metadata_from_css(&theme.css);
             assert!(header.layer.is_some(), "{}: no layer", theme.id);
@@ -613,10 +613,24 @@ mod tests {
                 "{}: no picker-group",
                 theme.id
             );
-            let (mut layer, features, picker) = legacy_defaults(&theme.id);
+            let (mut layer, features, mut picker) = legacy_defaults(&theme.id);
             // Moved up in December 2026 for its solid editor selections.
             if theme.id == "darkroom" {
                 layer = ThemeLayer::AboveEditor;
+            }
+            // New in December 2026, so there is no older behaviour to keep.
+            let new_order = match theme.id.as_str() {
+                "studio" => Some(4),
+                "four-colour-test" => Some(5),
+                "four-colour-dark" => Some(6),
+                _ => None,
+            };
+            if new_order.is_some() {
+                layer = ThemeLayer::AboveEditor;
+                picker = PickerPlacement {
+                    group: PickerGroup::Main,
+                    order: new_order,
+                };
             }
             assert_eq!(theme.manifest.layer, layer, "{}", theme.id);
             assert_eq!(theme.manifest.features, features, "{}", theme.id);
@@ -634,7 +648,15 @@ mod tests {
         };
         assert_eq!(
             section(PickerGroup::Main),
-            ["standard", "PIC-Default", "PIC-Dark", "scrapbook"]
+            [
+                "standard",
+                "PIC-Default",
+                "PIC-Dark",
+                "scrapbook",
+                "studio",
+                "four-colour-test",
+                "four-colour-dark"
+            ]
         );
         assert_eq!(
             section(PickerGroup::Christmas),

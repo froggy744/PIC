@@ -49,6 +49,7 @@ Export: `export_batch.rs` (batch) or `show_photo_export_dialog` in `window/build
 | `src/edit/panel_ui.rs` | Shared inspector panel components (section heading/divider, a Tools group's reset `SectionReset`, equal-width button group, colour palette, side-by-side slider columns, offset row and position buttons, bottom action row, destructive button) used by Draw, Text and Overlays; styled in `src/css/edit_mode.css` under `.pic-editor-panel`. |
 | `src/edit/draw_ui.rs` | Drawing tools panel UI. |
 | `src/edit/draw_pointer.rs` | **Draw pointer**: the mouse pointer for the selected Draw tool, made from the tool's own icon (`cursor(Pointer { icon, filled }, fallback)`, `hotspot`); closed shapes are solid while Filled is chosen; called by `cursor_for_tool` in `draw_ui.rs`. Drawn at the screen's scale through `gdk_cursor_new_from_callback`, looked up at run time (GTK 4.16+), else a plain texture. Test `every_tool_has_its_own_pointer_for_light_and_dark_photos`. |
+| `src/edit/frame_colours.rs` | **Frame colours**: the lines drawn over the photo round a chosen overlay (`FrameColours::overlay`) and round a drawing or a drag box (`FrameColours::dashed`), read from `pic_overlay_frame`, `pic_dashed_frame` and `pic_frame_edge` in `src/css/base.css`. |
 | `src/edit/text_ui.rs` | Text layer panel UI (position grid, fonts). |
 | `src/edit/auto_develop.rs` | Auto-correct: region analysis, challenge scoring, auto plan. |
 | `src/edit/controls.rs` | Tools and Filters controls (`Controls::sync`) and slider wiring. |

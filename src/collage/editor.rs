@@ -144,10 +144,10 @@ fn collage_css() -> String {
          .collage-light-gray { background: #eeeeee; }\
          .collage-photo, .collage-contained-photo { border: none; border-radius: 0; box-shadow: none; outline: none; background: none; }\
          .collage-dragging { opacity: 0.62; }\
-         .collage-drop-target { border: 3px solid #4d9fdb; box-shadow: 0 0 0 3px alpha(#4d9fdb, 0.45); }\
+         .collage-drop-target { border: 3px solid @pic_drop_target; box-shadow: 0 0 0 3px alpha(@pic_drop_target, 0.45); }\
          .collage-photo-rounded { }\
          button.collage-layout-tile { min-height: 74px; padding: 5px 3px; border: 1px solid alpha(@theme_fg_color, 0.17); border-radius: 8px; background-color: transparent; color: @theme_fg_color; box-shadow: none; }\
-         button.collage-layout-tile:checked { border: 2px solid #3584e4; background-color: alpha(#3584e4, 0.08); color: @theme_fg_color; box-shadow: none; }\
+         button.collage-layout-tile:checked { border: 2px solid @pic_choice; background-color: alpha(@pic_choice, 0.08); color: @theme_fg_color; box-shadow: none; }\
          button.collage-layout-tile label { font-size: 11px; font-weight: normal; }\
          button.collage-compact-choice { min-height: 28px; padding: 3px 6px; }\
          button.collage-compact-choice label { font-weight: normal; font-size: 12px; }\
@@ -162,8 +162,8 @@ fn collage_css() -> String {
          button.collage-color-swatch.collage-swatch-black { background: #000000; }\
          button.collage-color-swatch.collage-swatch-light-grey { background: #eeeeee; }\
          button.collage-color-swatch.collage-swatch-grey { background: #888888; }\
-         button.collage-color-swatch:checked { border: 1px solid #3584e4; box-shadow: 0 0 0 1px alpha(#3584e4, 0.6); }\
-         button.collage-color-swatch:focus-visible { outline: 2px solid #3584e4; outline-offset: 2px; }",
+         button.collage-color-swatch:checked { border: 1px solid @pic_choice; box-shadow: 0 0 0 1px alpha(@pic_choice, 0.6); }\
+         button.collage-color-swatch:focus-visible { outline: 2px solid @pic_choice; outline-offset: 2px; }",
     );
     for radius in 0..=PREVIEW_CORNER_STEPS {
         css.push_str(&format!(

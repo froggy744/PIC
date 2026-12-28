@@ -11,6 +11,7 @@ use rusqlite::Connection;
 use super::adjustments::{Adjustment, Section};
 use super::colour_loupe::ColourLoupe;
 use super::edit_change::{EditChange, EditChanges, Follow};
+use super::frame_colours::{set_source, FrameColours};
 use super::live_gpu::{
     drag_shows_drafts, gpu_base_recipe, gpu_draws_preview, gpu_tone_supported_for_view,
     EditRendererMode, LiveGpuCanvas,

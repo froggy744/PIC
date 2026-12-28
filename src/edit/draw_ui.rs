@@ -647,6 +647,7 @@ fn build_draw_panel(
                 if selected_many.borrow().contains(&i) || selected.get() == Some(i) {
                     draw_selection_box(
                         cr,
+                        FrameColours::dashed(widget),
                         item,
                         d,
                         pw,
@@ -657,7 +658,7 @@ fn build_draw_panel(
             }
             let state = gesture.borrow();
             if state.selecting_box {
-                draw_marquee(cr, d, state.start, state.current);
+                draw_marquee(cr, FrameColours::dashed(widget), d, state.start, state.current);
             } else if should_preview_gesture(tools.get(), &state) {
                 let (start_head, end_head) = arrowheads.get();
                 let preview = DrawAnnotation {
@@ -1424,6 +1425,7 @@ fn draw_pen_cursor(cr: &gtk::cairo::Context, x: f64, y: f64, diameter: f64) {
 
 fn draw_marquee(
     cr: &gtk::cairo::Context,
+    colours: FrameColours,
     d: (f64, f64, f64, f64),
     start: (f32, f32),
     end: (f32, f32),
@@ -1434,13 +1436,10 @@ fn draw_marquee(
     let width = (end.0 - start.0).abs() as f64 * w;
     let height = (end.1 - start.1).abs() as f64 * h;
     cr.save().ok();
-    cr.set_source_rgba(0.2, 0.55, 1., 0.12);
+    set_source(cr, colours.line, 0.12);
     cr.rectangle(left, top, width, height);
     let _ = cr.fill_preserve();
-    cr.set_source_rgba(0.2, 0.55, 1., 0.95);
-    cr.set_line_width(1.);
-    cr.set_dash(&[4., 3.], 0.);
-    let _ = cr.stroke();
+    colours.stroke_dashed(cr);
     cr.restore().ok();
 }
 
@@ -1486,6 +1485,11 @@ mod draw_ui_tests {
             ),
             (
                 include_str!("../../themes/PIC-Default/theme.css"),
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+                "dark",
+            ),
+            (
+                include_str!("../../themes/studio/theme.css"),
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
                 "dark",
             ),
@@ -1903,6 +1907,7 @@ fn draw_arrow_head(cr: &gtk::cairo::Context, ax: f64, ay: f64, bx: f64, by: f64,
 }
 fn draw_selection_box(
     cr: &gtk::cairo::Context,
+    colours: FrameColours,
     item: &super::model::DrawAnnotation,
     d: (f64, f64, f64, f64),
     _: i32,
@@ -1917,21 +1922,25 @@ fn draw_selection_box(
             (a.min(p.0), b.max(p.0), c.min(p.1), d.max(p.1))
         });
     cr.save().ok();
-    cr.set_source_rgba(0.2, 0.55, 1., 0.95);
-    cr.set_line_width(1.);
-    cr.set_dash(&[4., 3.], 0.);
     cr.rectangle(
         x + minx as f64 * w,
         y + miny as f64 * h,
         (maxx - minx) as f64 * w,
         (maxy - miny) as f64 * h,
     );
-    let _ = cr.stroke();
-    cr.set_dash(&[], 0.);
+    colours.stroke_dashed(cr);
     if show_resize_handle {
         cr.rectangle(x + maxx as f64 * w - 4., y + maxy as f64 * h - 4., 8., 8.);
-        cr.set_source_rgba(0.2, 0.55, 1., 1.);
-        let _ = cr.fill();
+        set_source(cr, colours.line, 1.0);
+        let _ = cr.fill_preserve();
+        match colours.edge {
+            Some(edge) => {
+                set_source(cr, edge, 1.0);
+                cr.set_line_width(1.0);
+                let _ = cr.stroke();
+            }
+            None => cr.new_path(),
+        }
     }
     cr.restore().ok();
 }

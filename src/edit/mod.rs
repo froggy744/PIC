@@ -13,6 +13,7 @@ pub mod export_batch;
 pub mod export_benchmark;
 mod export_metadata;
 pub mod filters;
+mod frame_colours;
 pub mod lightroom;
 pub mod live_gpu;
 mod look;

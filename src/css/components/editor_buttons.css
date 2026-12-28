@@ -184,10 +184,10 @@
 .pic-editor-panel button.editor-neutral-button {
   min-height: 32px;
   color: @theme_fg_color;
-  background-color: alpha(@theme_fg_color, 0.06);
+  background-color: @pic_editor_button_bg;
   background-image: none;
   border: none;
-  box-shadow: inset 0 0 0 1px alpha(@theme_fg_color, 0.06);
+  box-shadow: inset 0 0 0 1px @pic_editor_button_edge;
   font-weight: 500;
   text-shadow: none;
   -gtk-icon-shadow: none;
@@ -229,6 +229,10 @@
 .pic-editor-panel button.editor-neutral-button:focus-visible {
   outline: 2px solid @accent_bg_color;
   outline-offset: -2px;
+}
+
+.pic-editor-panel button.editor-neutral-button:checked:focus-visible {
+  outline-color: @pic_selected_focus;
 }
 
 /* Bottom action row (e.g. Reset Crop + Apply Crop). */
@@ -274,10 +278,10 @@
 .pic-editor-panel dropdown.text-font-picker > button {
   min-height: 32px;
   color: @theme_fg_color;
-  background-color: alpha(@theme_fg_color, 0.06);
+  background-color: @pic_editor_button_bg;
   background-image: none;
   border: none;
-  box-shadow: inset 0 0 0 1px alpha(@theme_fg_color, 0.06);
+  box-shadow: inset 0 0 0 1px @pic_editor_button_edge;
   font-weight: 500;
 }
 

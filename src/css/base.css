@@ -89,6 +89,21 @@ paned.sidebar-section-paned > separator:hover {
   border-radius: 6px;
 }
 
+/* Colours that were written into single rules or drawing code. A theme may
+ * redefine any of them; these defaults are what every other theme shows. */
+@define-color pic_choice #3584e4;            /* Collage: chosen layout and swatch, focus */
+@define-color pic_drop_target #4d9fdb;       /* Collage: the photo a drag lands on */
+@define-color pic_overlay_frame rgba(64, 158, 255, 0.95); /* Frame round a chosen text or overlay */
+@define-color pic_dashed_frame rgba(51, 140, 255, 0.95);  /* Round a drawing, and the box dragged to choose */
+@define-color pic_frame_edge transparent;                 /* Second line that sets either one off */
+@define-color pic_loading_dot @accent_bg_color;
+@define-color pic_editor_button_bg alpha(@theme_fg_color, 0.06);   /* Ordinary buttons in the editor panel */
+@define-color pic_editor_button_edge alpha(@theme_fg_color, 0.06);
+@define-color pic_format_button_edge alpha(@theme_fg_color, 0.1);  /* Bold, italic and alignment */
+@define-color pic_selected_focus @accent_bg_color;  /* Keyboard focus on a chosen button */
+@define-color pic_slider_handle white;       /* Tools and Light sliders */
+@define-color pic_auto mix(@theme_fg_color, #f09a1a, 0.68); /* What RAW Auto chose, beside your own value */
+
 /* The round dot after "PIC" in the header wordmark, coloured like the logo
  * artwork (logo/logo-long-SVG.svg). src/window/brand_heading.rs places it on
  * the text baseline. Themes may override .brand-dot. In dark mode the dot
@@ -472,7 +487,7 @@ button.properties-action {
   min-width: 16px;
   min-height: 16px;
   border-radius: 999px;
-  background-color: @accent_bg_color;
+  background-color: @pic_loading_dot;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 0 6px 1px rgba(0, 0, 0, 0.6);
 }
 .photo-loading.active > .photo-loading-dot {

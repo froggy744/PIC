@@ -2,8 +2,8 @@
  * (src/edit/light_ui.rs, src/edit/colour_ui.rs).
  * Installed at APPLICATION + 8, above every theme layer. Colours come from
  * the active theme: "you" is its text colour, and RAW Auto is amber mixed
- * with that text colour, which makes it darker on a light panel. */
-@define-color pic_auto mix(@theme_fg_color, #f09a1a, 0.68);
+ * with that text colour, which makes it darker on a light panel. The amber
+ * (pic_auto) and the slider handle (pic_slider_handle) are named in base.css. */
 
 .pic-editor-panel .editor-auto { color: @pic_auto; }
 
@@ -130,7 +130,7 @@
   min-width: 14px;
   min-height: 14px;
   margin: -5px;
-  background-color: white;
+  background-color: @pic_slider_handle;
   background-image: none;
   border: none;
   outline: none;

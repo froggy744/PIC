@@ -27,10 +27,11 @@ pub(super) fn install(
     install_folders(gallery, folder_scroll);
 }
 
-/// The gallery stopped: recycled tiles may blank again, and the thumbnail
-/// upgrades that waited for this start.
+/// The gallery stopped: recycled tiles may blank again, the photo under the
+/// pointer is highlighted, and the thumbnail upgrades that waited start.
 fn scroll_settled() {
     grid::motion::scroll_settled();
+    grid::highlight_tile_under_pointer();
     crate::thumbnail_display::request_waiting_upgrades();
 }
 

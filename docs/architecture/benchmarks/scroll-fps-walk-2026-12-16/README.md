@@ -196,3 +196,23 @@ intervals over 200 ms. Real wheel scrolling was not affected.
 A private display gives steady numbers without windows on the desktop, but hides part of the cost (High quality before
 the fix: 117 fps there, 103 on the desktop): `mutter --headless --wayland --no-x11 --virtual-monitor 2560x1440@120`
 in `dbus-run-session` with its own `XDG_RUNTIME_DIR`.
+
+## Masonry at the smallest zoom, 2026-12-28 (after `d872c92d`)
+
+All Photos Masonry, zoom 100, High quality, 36 notches/s.
+
+| Where | Before | After |
+|---|---:|---:|
+| Private display, simulated pointer resting on the photos (one run each) | 102 fps, 24 % missed | 115 fps, 7 % missed |
+| Real desktop, three runs each, alternating | 113, 108, 109 fps | 115, 112, 106 fps |
+
+On the desktop the difference is within the spread between runs. Earlier desktop runs the same day also fell to 85-88 fps
+with either size step; that did not come back in these six runs and is not explained.
+
+- **Size step 150.** The smallest zoom needs 150 px but got 213 px thumbnails (step 192). It now gets 160 px: 44 % fewer
+  bytes to upload, and about 430 instead of 244 fit the RAM cache; about 190 are on screen.
+- **Highlight.** Every photo sliding under the pointer was restyled (`Validate CSS` 0.4 to 2.4 ms a frame, measured in
+  Grid). The walls now highlight the photo under the pointer once the scroll settles.
+- **Open:** All Photos Grid at zoom 100 loses more to the pointer (120 to 98-104 fps on the private display). Its themes'
+  `:hover` rules are part of it (105 without them); ignoring the pointer altogether gives 110.
+- `sysprof-cli` asks for the administrator password, also with `--no-perf`.

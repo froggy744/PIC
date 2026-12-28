@@ -562,7 +562,7 @@ fn photo_wall_reuses_models_and_virtualizes_headerless_and_folder_collections() 
     let hover_css = gtk::CssProvider::new();
     hover_css.load_from_string(&format!(
         "{}\n.photo-wall-tile .photo-frame.photo-tile {{ transition: none; }}",
-        crate::css::PHOTO_WALL.replace(":hover", ".test-hover")
+        crate::css::PHOTO_WALL.replace(".pointed", ".test-hover")
     ));
     gtk::style_context_add_provider_for_display(
         &gtk::gdk::Display::default().unwrap(),
@@ -3458,6 +3458,34 @@ fn photo_wall_hidden_model_refresh_rebinds_tiles_on_remap() {
             .as_ref()
             .is_none_or(|p| p.id() != 1)));
     window.close();
+}
+
+/// Restyling every photo that slid under the pointer made frames late.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_photo_is_highlighted_only_once_the_gallery_stands_still() {
+    gtk::init().unwrap();
+    let tiles = [(); 2].map(|()| SquareTile::new(100, 100, &gtk::Overlay::new()));
+    let highlighted = || [0, 1].map(|index: usize| tiles[index].has_css_class("pointed"));
+    let hover = gtk::StateFlags::PRELIGHT;
+    tiles[0].set_state_flags(hover, false);
+    assert_eq!(highlighted(), [true, false], "at once when nothing moves");
+
+    motion::scroll_moved(false);
+    tiles[0].unset_state_flags(hover);
+    tiles[1].set_state_flags(hover, false);
+    assert_eq!(highlighted(), [false, false], "photos slide past");
+    assert!(tiles[1].can_target(), "still takes clicks");
+    motion::scroll_settled();
+    highlight_tile_under_pointer();
+    assert_eq!(highlighted(), [false, true]);
+
+    // Left the photos during a scroll: nothing to highlight afterwards.
+    motion::scroll_moved(false);
+    tiles[1].unset_state_flags(hover);
+    motion::scroll_settled();
+    highlight_tile_under_pointer();
+    assert_eq!(highlighted(), [false, false]);
 }
 
 /// A picture on screen may have left the RAM cache. The walls asked for it

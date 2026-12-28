@@ -578,7 +578,11 @@ fn folder_thumbnail_cache_insert_for_target(
 ///
 /// Few fixed sizes keep the RAM cache reusable across nearby zoom levels.
 /// Above the largest one the cached thumbnail is used at full size.
-const PRESENTATION_TARGET_BUCKETS: [u32; 4] = [128, 192, 256, 384];
+///
+/// 150 is exactly what the smallest zoom needs, and 3/8 of a High quality
+/// thumbnail. At 192 a wall's screen of tiles did not fit the RAM cache, and
+/// uploading each new row made frames late.
+const PRESENTATION_TARGET_BUCKETS: [u32; 5] = [128, 150, 192, 256, 384];
 
 /// One more size for Extra quality, whose full thumbnails (683 px short edge)
 /// would fill the RAM cache with a screen of mid-sized tiles.
@@ -1022,8 +1026,9 @@ mod folder_thumbnail_cache_tests {
 
     #[test]
     fn presentation_target_rounds_up_to_a_bucket_with_headroom() {
-        // 100 px tiles need 150 device px -> 192 bucket.
-        assert_eq!(presentation_target_for_tile(100, 1), Some(192));
+        // The smallest zoom needs 150 device px, and gets no more.
+        assert_eq!(presentation_target_for_tile(100, 1), Some(150));
+        assert_eq!(presentation_target_for_tile(101, 1), Some(192));
         assert_eq!(presentation_target_for_tile(80, 1), Some(128));
         assert_eq!(presentation_target_for_tile(170, 1), Some(256));
         // HiDPI doubles the device pixels needed.

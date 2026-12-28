@@ -45,6 +45,17 @@ fn queue_photo_presentation_async(photo: &PhotoObject, visible_priority: bool) -
     crate::thumbnail_display::submit(request)
 }
 
+thread_local! {
+    static TILE_UNDER_POINTER: glib::WeakRef<SquareTile> = glib::WeakRef::new();
+}
+
+/// Scrolling stopped: the photo now under the pointer gets its highlight.
+pub(crate) fn highlight_tile_under_pointer() {
+    if let Some(tile) = TILE_UNDER_POINTER.with(glib::WeakRef::upgrade) {
+        tile.sync_pointed();
+    }
+}
+
 /// Local cache warming can cover several screens. Remote originals get only
 /// a small current band, shared with the generator so late stale display
 /// completions cannot enqueue reads for an old viewport.
@@ -893,6 +904,7 @@ impl SquareTile {
         // keeps it to the hexagon. Losing PRELIGHT changes nothing, so the
         // last tile stays lit across the gaps.
         tile.connect_state_flags_changed(|tile, previous| {
+            tile.sync_pointed();
             if tile.state_flags().contains(gtk::StateFlags::PRELIGHT)
                 && !previous.contains(gtk::StateFlags::PRELIGHT)
             {
@@ -917,6 +929,24 @@ impl SquareTile {
             ),
         );
         tile
+    }
+
+    /// Highlight the tile under the pointer, but never while photos slide past
+    /// it: restyling each of them made frames late. The tile takes clicks all
+    /// the time.
+    fn sync_pointed(&self) {
+        let under = self.state_flags().contains(gtk::StateFlags::PRELIGHT);
+        if under {
+            TILE_UNDER_POINTER.with(|tile| tile.set(Some(self)));
+        }
+        let pointed = under && !motion::scrolling();
+        if pointed != self.has_css_class("pointed") {
+            if pointed {
+                self.add_css_class("pointed");
+            } else {
+                self.remove_css_class("pointed");
+            }
+        }
     }
 
     /// The photo's file name; for similar photos, whose names repeat, also

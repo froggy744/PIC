@@ -2474,22 +2474,58 @@ pub fn apply_orientation(image: DynamicImage, orientation: u16) -> DynamicImage 
     }
 }
 
-/// EXIF orientations 2..=8 on any pixel type; any other value copies.
+/// EXIF orientations 2..=8 on any pixel type; any other value copies. Every
+/// core turns a few rows of the result: a full-size float frame is 390 MB.
 fn orient_buffer<P: image::Pixel + 'static>(
     image: &image::ImageBuffer<P, Vec<P::Subpixel>>,
     orientation: u16,
-) -> image::ImageBuffer<P, Vec<P::Subpixel>> {
-    use image::imageops::{flip_horizontal, flip_vertical, rotate180, rotate270, rotate90};
-    match orientation {
-        2 => flip_horizontal(image),
-        3 => rotate180(image),
-        4 => flip_vertical(image),
-        5 => rotate270(&flip_horizontal(image)),
-        6 => rotate90(image),
-        7 => rotate90(&flip_horizontal(image)),
-        8 => rotate270(image),
-        _ => image.clone(),
+) -> image::ImageBuffer<P, Vec<P::Subpixel>>
+where
+    P::Subpixel: Send + Sync,
+{
+    use image::Primitive;
+    use rayon::prelude::*;
+    /// Rows and columns turned together, so that a quarter turn stays in the
+    /// processor's cache.
+    const TILE: usize = 32;
+    let channels = usize::from(P::CHANNEL_COUNT);
+    let (width, height) = (image.width() as usize, image.height() as usize);
+    if width == 0 || height == 0 || !(2..=8).contains(&orientation) {
+        return image.clone();
     }
+    let turned = orientation >= 5;
+    let (out_width, out_height) = if turned { (height, width) } else { (width, height) };
+    // Where the pixel for a place in the result comes from.
+    let from = |x: usize, y: usize| match orientation {
+        2 => (width - 1 - x, y),
+        3 => (width - 1 - x, height - 1 - y),
+        4 => (x, height - 1 - y),
+        5 => (y, x),
+        6 => (y, height - 1 - x),
+        7 => (width - 1 - y, height - 1 - x),
+        _ => (width - 1 - y, x),
+    };
+    let source = image.as_raw();
+    let mut pixels = vec![P::Subpixel::DEFAULT_MIN_VALUE; out_width * out_height * channels];
+    pixels
+        .par_chunks_mut(out_width * channels * TILE)
+        .enumerate()
+        .for_each(|(block, rows)| {
+            for left in (0..out_width).step_by(TILE) {
+                let right = (left + TILE).min(out_width);
+                for (y, row) in rows.chunks_exact_mut(out_width * channels).enumerate() {
+                    let y = block * TILE + y;
+                    let out = &mut row[left * channels..right * channels];
+                    for (x, pixel) in (left..right).zip(out.chunks_exact_mut(channels)) {
+                        let (x, y) = from(x, y);
+                        let at = (y * width + x) * channels;
+                        pixel.copy_from_slice(&source[at..at + channels]);
+                    }
+                }
+            }
+        });
+    image::ImageBuffer::from_raw(out_width as u32, out_height as u32, pixels)
+        .expect("a turned picture has as many pixels")
 }
 
 #[cfg(test)]
@@ -2513,6 +2549,29 @@ mod tests {
             assert_eq!(
                 turned.pixels().filter(|pixel| **pixel == marked).count(),
                 1,
+                "orientation {orientation}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_orientation_puts_each_pixel_in_its_place() {
+        use image::imageops::{flip_horizontal, flip_vertical, rotate180, rotate270, rotate90};
+        // Wider and taller than a tile, with ragged edges.
+        let image = image::RgbaImage::from_fn(71, 45, |x, y| {
+            image::Rgba([x as u8, y as u8, (x ^ y) as u8, 255])
+        });
+        for (orientation, expected) in [
+            (2, flip_horizontal(&image)),
+            (3, rotate180(&image)),
+            (4, flip_vertical(&image)),
+            (5, rotate270(&flip_horizontal(&image))),
+            (6, rotate90(&image)),
+            (7, rotate90(&flip_horizontal(&image))),
+            (8, rotate270(&image)),
+        ] {
+            assert!(
+                orient_buffer(&image, orientation) == expected,
                 "orientation {orientation}"
             );
         }

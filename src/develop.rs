@@ -16,6 +16,8 @@ mod profile;
 pub(crate) mod raw_auto;
 mod sensor;
 
+pub(crate) use denoise::for_this_processor;
+
 pub use area_tone::AreaTone;
 pub use sensor::UnsupportedLayout;
 
@@ -402,8 +404,8 @@ pub fn scene2_thumbnail_float(
     small_float(&camera, settings, long_edge, cancelled).map(Some)
 }
 
-/// [`scene2_thumbnail_float`] for reading colours while editing: only from a
-/// frame already developed, whatever its noise reduction, which hardly
+/// [`scene2_thumbnail_float`] for reading colours, while editing and for the
+/// viewer right after: only from a frame already developed, whatever its noise reduction, which hardly
 /// changes a picture this small. Never store it.
 pub fn scene2_proxy_float(
     path: &std::path::Path,

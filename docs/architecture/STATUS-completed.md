@@ -23,6 +23,18 @@ Not a bug: a RAW's edit pasted on its JPEG does not look like the RAW, because t
 
 Checked: full suite, RAW golden and gallery/Fit/editor match, CPU against GPU, five real JPEGs, and the owner's own paste. Tests: `negative_highlights_keep_lighter_tones_lighter`, `negative_highlights_match_the_cpu`, `one_thread_at_a_time_makes_a_stored_thumbnail`, `a_raw_edit_stands_in_until_its_develop_is_stored_and_then_loses_the_raw_stage`.
 
+### 1:1 on a NEF in the viewer took 1.4 to 2.4 seconds (2026-12-28, reported by the owner)
+
+Seen in the owner's session: `DSC_6783` (area tone, Dehaze, Sharpen) 2360 ms although its develop was ready: 1184 ms in the area tone, 1077 ms in the display stages. `DSC_6788` 1362 ms, pressed while it was still being developed. Fit after an edit took 2.7 and 3.1 s, of which 2.2 s was the area tone at full size, only to store the small develop.
+
+- **1:1 pixels are made ahead** (`ViewerPane::render_native_ahead`): once the photo the user rests on is developed, its 1:1 picture is rendered in the prefetch lane. Pressed sooner, 1:1 takes that render over. One photo's worth (about 100 MB at 24 MP), dropped when the photo leaves the screen. Changing the edit starts it again.
+- **Fit right after an edit** takes its colours from a sixteenth of the pixels of the frame in memory (`fresh_colours` in `scene2.rs`, 0.1 to 0.2 s); the stored develop follows in the background. Mean difference in the picture shown: 0.16 to 0.26 levels on three NEFs.
+- **Turning upright** (`orient_buffer`) uses every core: 0.28 to 0.07 s at 24 MP float.
+- **Dehaze** works on eight pixels at once: 0.50 to 0.10 s in a release build, only 0.60 to 0.47 s with `cargo run`, whose `opt-level = 1` does not vectorise loops. Remember this when timing pixel loops.
+- The area tone gained little (branches that are not used are no longer computed). Its cost is spread over the whole formula: replacing every library call by a fast approximation did not help. Only a vector version would, and that means writing the formula a second time.
+
+No pixel of the full-size develop or its display stages changed: compared bit for bit on a portrait and a landscape NEF, with and without area tone. Tests: `a_raw_rested_on_is_developed_ahead`, `fresh_colours_are_those_of_the_stored_develop`, `every_orientation_puts_each_pixel_in_its_place`.
+
 ### An edited NEF took 2 seconds to open in Edit (2026-12-28, owner request)
 
 Three 24 MP NEFs with a filter and Auto, opened from the gallery, showed their first frame after 1.9 to 2.2 s. No pixel of the develop changed (old and new code compared bit for bit on two NEFs, a Canon 6D and an X-T3; RAW golden and gallery/Fit/editor match pass).

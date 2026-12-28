@@ -281,6 +281,72 @@ fn haze_colour(cells: &[[f32; 4]]) -> [f32; 3] {
     average.map(|value| (grey + (value - grey) * 0.5).clamp(0.5, 1.0))
 }
 
+/// The haze grid of a photo: each cell's average colour, then its average
+/// darkest channel; -1 where transparent.
+struct HazeGrid<'a> {
+    cells: &'a [[f32; 4]],
+    columns: i32,
+    rows: i32,
+}
+
+/// Pixels handled together: as many as fit a register with AVX2.
+const HAZE_LANES: usize = 8;
+
+crate::develop::for_this_processor! {
+    /// The haze around each pixel of a row, before it is measured against the
+    /// haze's own colour. `own`: the row's darkest channels; `down`: the row's
+    /// place on the grid.
+    fn haze_along / haze_along_in(grid: &HazeGrid<'_>, down: f32, own: &[f32], around: &mut [f32])
+}
+
+#[inline(always)]
+fn haze_along_in(grid: &HazeGrid<'_>, down: f32, own: &[f32], around: &mut [f32]) {
+    let &HazeGrid {
+        cells,
+        columns,
+        rows,
+    } = grid;
+    let width = own.len();
+    let across = |x: usize| (x as f32 + 0.5) / width as f32 * columns as f32 - 0.5;
+    let nearest = |place: f32| (place + 0.5).floor() as i32;
+    let cy = nearest(down);
+    let mut start = 0;
+    while start < width {
+        // Neighbours around the same cell read the same cells.
+        let cx = nearest(across(start));
+        let mut count = 1;
+        while count < HAZE_LANES && start + count < width && nearest(across(start + count)) == cx {
+            count += 1;
+        }
+        let places: [f32; HAZE_LANES] = std::array::from_fn(|k| across(start + k.min(count - 1)));
+        let dark: [f32; HAZE_LANES] = std::array::from_fn(|k| own[start + k.min(count - 1)]);
+        let (mut sum, mut total) = (dark.map(|own| own * 0.05), [0.05_f32; HAZE_LANES]);
+        for j in (cy - 3).max(0)..=(cy + 3).min(rows - 1) {
+            let dy = j as f32 - down;
+            for i in (cx - 3).max(0)..=(cx + 3).min(columns - 1) {
+                let value = cells[(j * columns + i) as usize][3];
+                if value < 0.0 {
+                    continue;
+                }
+                for k in 0..HAZE_LANES {
+                    let dx = i as f32 - places[k];
+                    let near = 1.0 - (dx * dx + dy * dy) / (HAZE_REACH * HAZE_REACH);
+                    let near = if near > 0.0 { near } else { 0.0 };
+                    let apart = (value - dark[k]) / HAZE_EDGE;
+                    let apart = apart * apart;
+                    let weight = near * near / (1.0 + apart * apart);
+                    sum[k] += value * weight;
+                    total[k] += weight;
+                }
+            }
+        }
+        for k in 0..count {
+            around[start + k] = sum[k] / total[k];
+        }
+        start += count;
+    }
+}
+
 /// Remove haze (`amount` above 0) or add it. Haze lifts the darkest channel
 /// of everything behind it, so that channel, averaged around a pixel within
 /// the same object, says how much of the haze's colour to take away.
@@ -290,7 +356,6 @@ where
 {
     let (width, height) = image.dimensions();
     let (columns, rows) = haze_cells(width, height);
-    // Average colour, then average darkest channel; -1 where transparent.
     let cells: Vec<[f32; 4]> = {
         let image = &*image;
         let at = |i: i32, size: u32, cells: i32| {
@@ -328,39 +393,35 @@ where
     let darkest = haze[0].min(haze[1]).min(haze[2]);
     // Clearing haze grows faster near the end; this evens the slider out.
     let removed = HAZE_REMOVED * (1.0 - (1.0 - amount) * (1.0 - amount));
+    let grid = HazeGrid {
+        cells: &cells,
+        columns,
+        rows,
+    };
+    let unit = |pixel: &[T]| [0, 1, 2].map(|c| pixel[c].unit().clamp(0.0, 1.0));
+    let buffers = || (vec![0.0_f32; width as usize], vec![0.0_f32; width as usize]);
     image
         .as_mut()
         .par_chunks_mut(width as usize * 4)
         .enumerate()
-        .for_each(|(y, row)| {
-            let down = (y as f32 + 0.5) / height as f32 * rows as f32 - 0.5;
-            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+        .for_each_init(buffers, |(own, around), (y, row)| {
+            if amount >= 0.0 {
+                for (own, pixel) in own.iter_mut().zip(row.chunks_exact(4)) {
+                    let rgb = unit(pixel);
+                    *own = rgb[0].min(rgb[1]).min(rgb[2]);
+                }
+                let down = (y as f32 + 0.5) / height as f32 * rows as f32 - 0.5;
+                haze_along(&grid, down, own, around);
+            }
+            for (pixel, around) in row.chunks_exact_mut(4).zip(around.iter()) {
                 if pixel[3].byte_scale() < 16.0 {
                     continue;
                 }
-                let rgb = [0, 1, 2].map(|c| pixel[c].unit().clamp(0.0, 1.0));
+                let rgb = unit(pixel);
                 let result: [f32; 3] = if amount < 0.0 {
                     std::array::from_fn(|c| rgb[c] - (haze[c] - rgb[c]) * amount * HAZE_ADDED)
                 } else {
-                    let across = (x as f32 + 0.5) / width as f32 * columns as f32 - 0.5;
-                    let own = rgb[0].min(rgb[1]).min(rgb[2]);
-                    let (cx, cy) = ((across + 0.5).floor() as i32, (down + 0.5).floor() as i32);
-                    let (mut sum, mut total) = (own * 0.05, 0.05_f32);
-                    for j in (cy - 3).max(0)..=(cy + 3).min(rows - 1) {
-                        for i in (cx - 3).max(0)..=(cx + 3).min(columns - 1) {
-                            let value = cells[(j * columns + i) as usize][3];
-                            let (dx, dy) = (i as f32 - across, j as f32 - down);
-                            let near = 1.0 - (dx * dx + dy * dy) / (HAZE_REACH * HAZE_REACH);
-                            if value < 0.0 || near <= 0.0 {
-                                continue;
-                            }
-                            let apart = ((value - own) / HAZE_EDGE).powi(2);
-                            let weight = near * near / (1.0 + apart * apart);
-                            sum += value * weight;
-                            total += weight;
-                        }
-                    }
-                    let share = (sum / total / darkest).clamp(0.0, 1.0);
+                    let share = (around / darkest).clamp(0.0, 1.0);
                     let clear = 1.0 - removed * share;
                     std::array::from_fn(|c| (rgb[c] - haze[c]) / clear + haze[c])
                 };

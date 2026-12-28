@@ -196,8 +196,9 @@ fn report(scenario: &str, step: &str, ms: Option<u128>) {
     );
 }
 
-/// A RAW the user rests on is developed before Edit or 1:1 asks for it; one
-/// only passed by is not, and reopening the same photo develops it again.
+/// A RAW the user rests on is developed before Edit asks for it, and its 1:1
+/// pixels are made; one only passed by is not, and reopening the same photo
+/// develops it again.
 #[test]
 #[ignore = "needs a GTK display and PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md)"]
 fn a_raw_rested_on_is_developed_ahead() {
@@ -242,6 +243,22 @@ fn a_raw_rested_on_is_developed_ahead() {
         .unwrap();
     println!("BENCH edit_frame_ms={}", started.elapsed().as_millis());
     assert!(started.elapsed() < Duration::from_millis(100));
+
+    // So are the pixels of 1:1, which then shows at once.
+    let started = Instant::now();
+    while lightbox.pane.textures.native(&photos[2]).is_none() {
+        assert!(started.elapsed() < Duration::from_secs(20), "no 1:1 pixels");
+        pump(Duration::from_millis(20));
+    }
+    println!("BENCH native_ahead_ms={}", started.elapsed().as_millis());
+    let fit = picture_intrinsic_dimensions(&lightbox.pane.picture);
+    lightbox.set_one_to_one(true);
+    let native = picture_intrinsic_dimensions(&lightbox.pane.picture);
+    assert!(native.0 > fit.0 * 2, "1:1 shows {native:?} after Fit {fit:?}");
+    lightbox.set_one_to_one(false);
+    lightbox.navigate_photo(-1);
+    assert!(lightbox.pane.textures.native_pixels().is_none(), "kept after leaving");
+    lightbox.navigate_photo(1);
 
     lightbox.close();
     let closing = Instant::now();

@@ -235,7 +235,31 @@ pub(crate) fn recolour_is_ready(path: &str, mtime: i64, size_bytes: i64, recipe:
     )
 }
 
-/// `camera` in the colours of the photo's stored develop. For worker threads.
+/// What [`fresh_colours`] asks the develop for. It renders at least eight
+/// times as many pixels across: a sixteenth of a 24 MP frame.
+const FRESH_COLOURS_EDGE: u32 = 160;
+
+/// What the stored develop will show, while it is missing and the editor's
+/// frame is still in memory: right after an edit. The viewer waits for this,
+/// and storing the real one takes two seconds with an area tone.
+fn fresh_colours(
+    path: &str,
+    mtime: Option<i64>,
+    size_bytes: Option<i64>,
+    settings: &crate::develop::Scene2Settings,
+) -> Option<image::RgbImage> {
+    if scene2_cache_path(path, mtime, size_bytes, settings).ok()?.is_file() {
+        return None;
+    }
+    let small =
+        crate::develop::scene2_proxy_float(Path::new(path), settings, FRESH_COLOURS_EDGE).ok()??;
+    let small = apply_orientation(DynamicImage::ImageRgba32F(small), exif_orientation(path));
+    let small = resize_with_max(small.to_rgb8(), thumbnail_size()).ok()?;
+    request_scene2_thumbnail(path.to_owned(), mtime, size_bytes, *settings);
+    Some(small)
+}
+
+/// `camera` in the colours of the photo's develop. For worker threads.
 pub(crate) fn recolour_camera_jpeg(
     camera: image::RgbaImage,
     path: &str,
@@ -245,8 +269,14 @@ pub(crate) fn recolour_camera_jpeg(
 ) -> RecolouredJpeg {
     let started = std::time::Instant::now();
     let miss = DevelopMiss::MakeOrQueue;
-    let (image, recipe, stand_in) =
-        match edited_source(path, Some(mtime), Some(size_bytes), &recipe, miss) {
+    let (file_time, file_size) = (Some(mtime), Some(size_bytes));
+    let fresh = scene2_thumbnail_settings(path, &recipe)
+        .and_then(|settings| fresh_colours(path, file_time, file_size, &settings));
+    let (image, recipe, stand_in) = if let Some(develop) = fresh {
+        let image = recolour::recolour(camera.clone(), &develop).unwrap_or(camera);
+        (image, recipe.display_stage(), false)
+    } else {
+        match edited_source(path, file_time, file_size, &recipe, miss) {
             EditedSource::Developed(file, display) => {
                 let develop = image::open(file).ok().map(DynamicImage::into_rgb8);
                 let image = develop
@@ -256,7 +286,8 @@ pub(crate) fn recolour_camera_jpeg(
             }
             EditedSource::StandIn(display) => (camera, display, true),
             EditedSource::Plain => (camera, recipe, false),
-        };
+        }
+    };
     if std::env::var_os("PICASA_TRACE").is_some() {
         eprintln!(
             "PIC_DECODE stage=recolour stand_in={stand_in} output={}x{} elapsed_ms={}",
@@ -464,6 +495,8 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
         let key = destination.to_string_lossy().into_owned();
         let available = crate::source::file_available(&job.path);
         let mut undevelopable = false;
+        // The gallery may be making it from the editor's frame.
+        let making = Making::start(&destination);
         let written = destination.is_file()
             || available && match create_scene2_thumbnail(&job.path, &job.settings, &destination, false) {
                 Ok(written) => {
@@ -480,6 +513,7 @@ fn scene2_thumbnail_worker(queue: &(Mutex<Scene2Queue>, Condvar)) {
                     false
                 }
             };
+        drop(making);
         if let Ok(mut state) = queue.0.lock() {
             state.queued.remove(&key);
             // An original that is offline now may develop later.
@@ -517,6 +551,42 @@ mod scene2_thumbnail_tests {
         let image = image::open(&destination).unwrap();
         assert!(image.width() > 0 && image.height() > 0);
         fs::remove_file(destination).unwrap();
+    }
+
+    /// The viewer keeps the picture these colours make, so it must not differ
+    /// from the one the stored develop makes later.
+    #[test]
+    #[ignore = "needs PIC_RAW_FIXTURES (scripts/raw-fixtures/README.md) and an empty XDG_CACHE_HOME"]
+    fn fresh_colours_are_those_of_the_stored_develop() {
+        let _open = crate::full_resolution::FullResolutionUse::acquire();
+        let fixtures = std::env::var("PIC_RAW_FIXTURES").unwrap();
+        for (name, exposure) in [("Z5_DX_lossless", 0.0), ("DSC_1255", 0.7), ("DSC_1284", -0.6)] {
+            let path = format!("{fixtures}/private/{name}.NEF");
+            let settings = crate::develop::Scene2Settings {
+                area: crate::develop::AreaTone::decode("1,1,0.17,0.79,0.16,0.06,0.12"),
+                ..settings(exposure)
+            };
+            crate::develop::camera_image_for(Path::new(&path), &settings, &|| false).unwrap();
+            let started = std::time::Instant::now();
+            let fresh = fresh_colours(&path, Some(1), Some(1), &settings).unwrap();
+            let fresh_ms = started.elapsed().as_millis();
+            let started = std::time::Instant::now();
+            let stored = std::env::temp_dir().join(format!("pic-fresh-{}.png", std::process::id()));
+            assert!(create_scene2_thumbnail(&path, &settings, &stored, true).unwrap());
+            let stored_ms = started.elapsed().as_millis();
+            let develop = image::open(&stored).unwrap().into_rgb8();
+            fs::remove_file(stored).unwrap();
+            assert_eq!(fresh.dimensions(), develop.dimensions());
+            let camera = decode_for_viewer(&path, 1600, 1000).unwrap();
+            let [a, b] = [&fresh, &develop]
+                .map(|develop| recolour::recolour(camera.clone(), develop).unwrap());
+            let mut apart: Vec<u8> = a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).collect();
+            apart.sort_unstable();
+            let mean = apart.iter().map(|v| f64::from(*v)).sum::<f64>() / apart.len() as f64;
+            let p999 = apart[apart.len() * 999 / 1000];
+            println!("{name}: {fresh_ms} ms instead of {stored_ms}, mean {mean:.3}, p99.9 {p999}, worst {}", apart[apart.len() - 1]);
+            assert!(mean < 0.5 && p999 <= 3, "{name}: mean {mean}, p99.9 {p999}");
+        }
     }
 
     fn settings(exposure: f32) -> crate::develop::Scene2Settings {

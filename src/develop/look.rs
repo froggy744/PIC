@@ -90,7 +90,8 @@ macro_rules! shared_with_glsl {
     )*) => {
         $(
             $(#[$meta])*
-            // GLSL wants the brackets of `if (…)`.
+            // GLSL wants the brackets of `if (…)`. An early return, unlike
+            // `pick`, skips the work of the other branch.
             #[allow(clippy::needless_return, unused_parens)]
             $vis fn $name($($arg: $ty),*) -> $ret $body
         )*
@@ -131,11 +132,10 @@ shared_with_glsl! {
         let scale: f32 =
             span / pow(pow((1.0 - GAMUT_THRESHOLD) / span, -GAMUT_POWER) - 1.0, 1.0 / GAMUT_POWER);
         let x: f32 = (d - GAMUT_THRESHOLD) / scale;
-        return pick(
-            d < GAMUT_THRESHOLD,
-            d,
-            GAMUT_THRESHOLD + scale * x / pow(1.0 + pow(x, GAMUT_POWER), 1.0 / GAMUT_POWER),
-        );
+        if (d < GAMUT_THRESHOLD) {
+            return d;
+        }
+        return GAMUT_THRESHOLD + scale * x / pow(1.0 + pow(x, GAMUT_POWER), 1.0 / GAMUT_POWER);
     }
 
     /// One channel pulled toward the achromatic value (the brightest channel).
@@ -153,12 +153,18 @@ shared_with_glsl! {
     /// IEC 61966-2-1 transfer function.
     pub(super) fn encode_srgb(linear: f32) -> f32 {
         let v: f32 = clamp(linear, 0.0, 1.0);
-        return pick(v <= 0.0031308, v * 12.92, 1.055 * pow(v, 1.0 / 2.4) - 0.055);
+        if (v <= 0.0031308) {
+            return v * 12.92;
+        }
+        return 1.055 * pow(v, 1.0 / 2.4) - 0.055;
     }
 
     /// Inverse of [`encode_srgb`].
     pub(super) fn decode_srgb(encoded: f32) -> f32 {
-        return pick(encoded <= 0.04045, encoded / 12.92, pow((encoded + 0.055) / 1.055, 2.4));
+        if (encoded <= 0.04045) {
+            return encoded / 12.92;
+        }
+        return pow((encoded + 0.055) / 1.055, 2.4);
     }
 
     /// Scene-linear sRGB (after white balance, profile and exposure; may be

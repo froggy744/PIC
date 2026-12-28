@@ -663,7 +663,7 @@ thread_local! {
     // What the user is stepping towards: these loads outlive a step.
     static PREFETCH_WANTED: RefCell<Vec<ViewerRequestKey>> = const { RefCell::new(Vec::new()) };
     // The RAW being developed ahead, and the flag that stops it.
-    static DEVELOP_AHEAD: RefCell<Option<(String, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+    static DEVELOP_AHEAD: RefCell<Option<(PhotoPixels, Arc<AtomicBool>)>> = const { RefCell::new(None) };
 }
 
 /// How long the user rests on a RAW before it is developed ahead.
@@ -680,6 +680,7 @@ fn cancel_lightbox_prefetch() {
 /// (`PREFETCH_WANTED`) and the exact request that the foreground
 /// is about to claim. Retaining that lease makes foreground promotion safe:
 /// cancelling the old prefetch cannot discard the selected image's result.
+/// The 1:1 pixels of the photo in `keep` go on too.
 fn cancel_lightbox_prefetch_except(keep: Option<&ViewerRequestKey>) {
     PREFETCH_SOURCE.with(|slot| {
         if let Some(source) = slot.borrow_mut().take() {
@@ -689,6 +690,9 @@ fn cancel_lightbox_prefetch_except(keep: Option<&ViewerRequestKey>) {
     PREFETCH_CANCEL.with(|slot| {
         slot.borrow_mut().retain(|lease| {
             let wanted = keep == Some(&lease.key)
+                || keep.is_some_and(|keep| {
+                    lease.key.is_native() && lease.key.pixels == keep.pixels
+                })
                 || PREFETCH_WANTED.with(|wanted| wanted.borrow().contains(&lease.key));
             if !wanted {
                 lease.cancel();
@@ -704,7 +708,8 @@ impl ViewerPane {
     /// so rapid stepping does not schedule a decode per keypress, and cancelled on
     /// the next navigation or when the viewer closes.
     fn prefetch_neighbours(&self, direction: i32) {
-        cancel_lightbox_prefetch_except(None);
+        let shown = self.current_photo().map(|photo| self.fit_key(&photo));
+        cancel_lightbox_prefetch_except(shown.as_ref());
         self.develop_ahead();
         if !self.root.is_visible() {
             return;
@@ -740,7 +745,7 @@ impl ViewerPane {
             // Stepping is over: of the photos ahead only the neighbours stay.
             let neighbours = targets.iter().map(|&place| pane.fit_key(&photos[place]));
             PREFETCH_WANTED.with(|wanted| wanted.replace(neighbours.collect()));
-            cancel_lightbox_prefetch_except(None);
+            cancel_lightbox_prefetch_except(shown.as_ref());
             PREFETCH_WANTED.with(|wanted| wanted.borrow_mut().clear());
             for target in targets {
                 pane.prefetch_display_texture(&photos[target], true);
@@ -791,10 +796,12 @@ impl ViewerPane {
 
 impl ViewerPane {
     /// Develop the RAW the user rests on, which Fit shows from its camera
-    /// JPEG: Edit and 1:1 then start from a finished frame instead of waiting
-    /// a second or two for it. Pressed earlier, they share the develop in
-    /// progress (`develop::cache`). Moving to another photo or closing the
-    /// viewer stops it. Local files only: a network one is read whole.
+    /// JPEG: Edit then starts from a finished frame instead of waiting a
+    /// second or two for it, and 1:1 shows its pixels at once
+    /// ([`Self::render_native_ahead`]). Pressed earlier, they share the work
+    /// in progress (`develop::cache`, [`claim_viewer_request`]). Moving to
+    /// another photo or closing the viewer stops it. Local files only: a
+    /// network one is read whole.
     fn develop_ahead(&self) {
         let photo = self.current_photo().filter(|photo| {
             self.develops_ahead.get()
@@ -808,24 +815,25 @@ impl ViewerPane {
             (raw && !path.contains("://"))
                 .then(|| crate::edit::EditRecipe::decode_for_photo(&photo.edit_recipe(), true))
                 .and_then(|recipe| recipe.scene2_settings(true))
-                .map(|settings| (path, settings))
+                .map(|settings| (PhotoPixels::of(photo), settings))
         });
         let stop = Arc::new(AtomicBool::new(false));
         let started = DEVELOP_AHEAD.with(|slot| {
             let mut slot = slot.borrow_mut();
-            let wanted = settings.as_ref().map(|(path, _)| path);
-            if wanted.is_some() && slot.as_ref().map(|(path, _)| path) == wanted {
+            let wanted = settings.as_ref().map(|(pixels, _)| pixels);
+            if wanted.is_some() && slot.as_ref().map(|(pixels, _)| pixels) == wanted {
                 return false;
             }
-            let next = wanted.map(|path| (path.clone(), stop.clone()));
+            let next = wanted.map(|pixels| (pixels.clone(), stop.clone()));
             if let Some((_, previous)) = std::mem::replace(&mut *slot, next) {
                 previous.store(true, Ordering::Relaxed);
             }
             true
         });
-        let Some((path, settings)) = settings.filter(|_| started) else {
+        let Some((pixels, settings)) = settings.filter(|_| started) else {
             return;
         };
+        let pane = self.clone();
         glib::timeout_add_local(DEVELOP_AHEAD_REST, move || {
             if stop.load(Ordering::Relaxed) {
                 return glib::ControlFlow::Break;
@@ -833,15 +841,15 @@ impl ViewerPane {
             if viewer_foreground_pending() {
                 return glib::ControlFlow::Continue;
             }
-            let (path, stop) = (path.clone(), stop.clone());
-            std::thread::spawn(move || {
+            let (path, stopped) = (pixels.path.clone(), stop.clone());
+            let develop = gtk::gio::spawn_blocking(move || {
                 // One at a time: a stopped develop first finishes its stage.
                 static ONE: Mutex<()> = Mutex::new(());
                 let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
                 let stopped =
-                    || stop.load(Ordering::Relaxed) || !crate::full_resolution::active();
+                    || stopped.load(Ordering::Relaxed) || !crate::full_resolution::active();
                 if stopped() {
-                    return;
+                    return false;
                 }
                 let begun = std::time::Instant::now();
                 let result =
@@ -852,9 +860,37 @@ impl ViewerPane {
                     begun.elapsed().as_millis(),
                     viewer_trace_uri(&path),
                 ));
+                result.is_ok() && !stopped()
+            });
+            let (pane, pixels, stop) = (pane.clone(), pixels.clone(), stop.clone());
+            glib::MainContext::default().spawn_local(async move {
+                if develop.await.unwrap_or(false) && !stop.load(Ordering::Relaxed) {
+                    pane.render_native_ahead(&pixels);
+                }
             });
             glib::ControlFlow::Break
         });
+    }
+
+    /// Make every pixel of the photo on screen from its finished develop, so
+    /// that 1:1 has them. They go when the photo does.
+    fn render_native_ahead(&self, pixels: &PhotoPixels) {
+        let photo = self.current_photo().filter(|photo| {
+            self.root.is_visible()
+                && PhotoPixels::of(photo) == *pixels
+                && self.textures.native(photo).is_none()
+                && !photo_fits_lightbox(
+                    photo,
+                    &self.picture,
+                    self.picture_viewport.width(),
+                    self.picture_viewport.height(),
+                    surface_scale(&self.picture_viewport),
+                )
+        });
+        if let Some(photo) = photo {
+            let target = viewer_decode_target(&self.root, photo.rotation(), true);
+            self.prefetch_texture(ViewerRequestKey::new(&photo, (target.0, target.1)), true);
+        }
     }
 }
 
@@ -864,12 +900,17 @@ impl ViewerPane {
     /// unbounded full-resolution RAW decodes, and bails out as soon as its cancel
     /// token is set. `at_rest`: the user rests, so it may be one that takes long.
     fn prefetch_display_texture(&self, photo: &PhotoObject, at_rest: bool) {
-        if !photo.original_readable() || self.zoom.get() == ViewerZoom::Native {
+        if photo.original_readable() {
+            self.prefetch_texture(self.fit_key(photo), at_rest);
+        }
+    }
+
+    fn prefetch_texture(&self, key: ViewerRequestKey, at_rest: bool) {
+        if self.is_native() {
             return;
         }
         let textures = self.textures.clone();
-        let path = photo.path();
-        let key = self.fit_key(photo);
+        let path = key.pixels.path.clone();
         let (target_width, target_height) = (key.target_width, key.target_height);
         if textures.get(&key).is_some() {
             viewer_trace(format!(
@@ -911,6 +952,7 @@ impl ViewerPane {
             start_viewer_request(key, request.clone());
         }
         let cache_path = path.clone();
+        let pane = self.clone();
 
         glib::MainContext::default().spawn_local(async move {
             let result = ViewerResultSlot::wait(request.result.clone()).await;
@@ -927,7 +969,12 @@ impl ViewerPane {
                 return;
             };
             let texture = viewer_result_texture(&result);
-            if !result.stand_in {
+            if lease.key.is_native() {
+                // Only of the photo on screen: these are 100 MB.
+                if pane.current_photo().is_some_and(|photo| lease.key.shows(&photo)) {
+                    textures.keep_native(lease.key.pixels.clone(), texture);
+                }
+            } else if !result.stand_in {
                 textures.keep(lease.key.clone(), texture);
             }
             lease.release();

@@ -396,7 +396,13 @@ fn cube_root(v: f32) -> f32 {
     v.cbrt()
 }
 fn wrap(v: f32, period: f32) -> f32 {
-    v.rem_euclid(period)
+    // Nearly every value is less than a turn away: the same bits, without
+    // the slow remainder.
+    if v >= 0.0 && v < period {
+        v
+    } else {
+        v.rem_euclid(period)
+    }
 }
 fn angle(y: f32, x: f32) -> f32 {
     y.atan2(x)
@@ -508,9 +514,8 @@ look::shared_with_glsl! {
         return rgb(l, sqrt(a * a + b * b), wrap(angle(b, a) / DEGREE, 360.0));
     }
 
-    fn from_lch(l: f32, c: f32, h: f32) -> Rgb {
-        let a: f32 = c * cos(h * DEGREE);
-        let b: f32 = c * sin(h * DEGREE);
+    /// OKLab → linear sRGB.
+    fn from_lab(l: f32, a: f32, b: f32) -> Rgb {
         let p: f32 = l + 0.39633778 * a + 0.21580376 * b;
         let q: f32 = l - 0.105561346 * a - 0.06385417 * b;
         let r: f32 = l - 0.08948418 * a - 1.2914855 * b;
@@ -525,8 +530,10 @@ look::shared_with_glsl! {
     }
 
     /// `share`, raised by `step` when that much of the chroma fits sRGB.
-    fn widen(share: f32, step: f32, l: f32, c: f32, h: f32) -> f32 {
-        let v: Rgb = from_lch(l, c * (share + step), h);
+    /// `along` and `up`: the cosine and sine of the hue.
+    fn widen(share: f32, step: f32, l: f32, c: f32, along: f32, up: f32) -> f32 {
+        let tried: f32 = c * (share + step);
+        let v: Rgb = from_lab(l, tried * along, tried * up);
         let low: f32 = min(min(v[0], v[1]), v[2]);
         let high: f32 = max(max(v[0], v[1]), v[2]);
         return pick(low >= -0.002 && high <= 1.002, share + step, share);
@@ -536,21 +543,24 @@ look::shared_with_glsl! {
     /// lightness and hue hold. Eleven halvings: with fewer, CPU and GPU
     /// rounding end on visibly different dark channels.
     fn in_gamut(l: f32, c: f32, h: f32) -> Rgb {
-        if (widen(0.0, 1.0, l, c, h) > 0.5) {
-            return from_lch(l, c, h);
+        let along: f32 = cos(h * DEGREE);
+        let up: f32 = sin(h * DEGREE);
+        if (widen(0.0, 1.0, l, c, along, up) > 0.5) {
+            return from_lab(l, c * along, c * up);
         }
-        let a: f32 = widen(0.0, 0.5, l, c, h);
-        let b: f32 = widen(a, 0.25, l, c, h);
-        let d: f32 = widen(b, 0.125, l, c, h);
-        let e: f32 = widen(d, 0.0625, l, c, h);
-        let f: f32 = widen(e, 0.03125, l, c, h);
-        let g: f32 = widen(f, 0.015625, l, c, h);
-        let i: f32 = widen(g, 0.0078125, l, c, h);
-        let j: f32 = widen(i, 0.00390625, l, c, h);
-        let k: f32 = widen(j, 0.001953125, l, c, h);
-        let m: f32 = widen(k, 0.0009765625, l, c, h);
-        let n: f32 = widen(m, 0.00048828125, l, c, h);
-        return from_lch(l, c * n, h);
+        let a: f32 = widen(0.0, 0.5, l, c, along, up);
+        let b: f32 = widen(a, 0.25, l, c, along, up);
+        let d: f32 = widen(b, 0.125, l, c, along, up);
+        let e: f32 = widen(d, 0.0625, l, c, along, up);
+        let f: f32 = widen(e, 0.03125, l, c, along, up);
+        let g: f32 = widen(f, 0.015625, l, c, along, up);
+        let i: f32 = widen(g, 0.0078125, l, c, along, up);
+        let j: f32 = widen(i, 0.00390625, l, c, along, up);
+        let k: f32 = widen(j, 0.001953125, l, c, along, up);
+        let m: f32 = widen(k, 0.0009765625, l, c, along, up);
+        let n: f32 = widen(m, 0.00048828125, l, c, along, up);
+        let kept: f32 = c * n;
+        return from_lab(l, kept * along, kept * up);
     }
 
     /// The look bends vivid warm hues towards red: give them the camera's
@@ -723,7 +733,7 @@ mod tests {
     fn oklab_round_trips() {
         for rgb in [[0.8, 0.2, 0.05], [0.1, 0.3, 0.9], [0.4, 0.4, 0.4]] {
             let [l, c, h] = to_lch(rgb);
-            let back = from_lch(l, c, h);
+            let back = from_lab(l, c * cos(h * DEGREE), c * sin(h * DEGREE));
             assert!(rgb.iter().zip(back).all(|(a, b)| (a - b).abs() < 1e-3));
         }
     }

@@ -30,6 +30,9 @@ impl ViewerPane {
     fn show_again(&self, keep_geometry: bool) {
         if self.root.is_visible() && self.current_photo().is_some() {
             self.show(false, keep_geometry, None);
+            if !self.is_native() {
+                self.develop_ahead();
+            }
         }
     }
 

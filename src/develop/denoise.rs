@@ -155,6 +155,8 @@ macro_rules! for_this_processor {
     };
 }
 
+pub(crate) use for_this_processor;
+
 for_this_processor! {
     /// Blur `plane` with holes of `step` into `rows`, the `block`th task of
     /// the result, and return the level of what that takes away in each tile.

@@ -499,6 +499,42 @@ fn draw_curve_graph(
 mod curve_panel_tests {
     use super::*;
 
+    /// Owner, 2026-12-28: with G chosen nothing showed where red and blue
+    /// are, so green could not be lined up with them.
+    #[test]
+    fn a_chosen_colour_shows_the_others_faintly_behind_it() {
+        // Red dark, green in the middle, blue light, each a broad hill.
+        let photo = image::RgbaImage::from_fn(60, 60, |x, y| {
+            let level = |middle: u32| (middle + x + y % 7) as u8;
+            image::Rgba([level(20), level(100), level(180), 255])
+        });
+        let histogram = super::super::photo_proxy::Histogram::of(&photo);
+        // How strongly each hill is painted, just above the graph's floor.
+        let painted = |channel: CurveChannel| {
+            let (width, height) = (340, 180);
+            let format = gtk::cairo::Format::ARgb32;
+            let mut face = gtk::cairo::ImageSurface::create(format, width, height).unwrap();
+            let graph = CurveGraph::of(width, height);
+            {
+                let cr = gtk::cairo::Context::new(&face).unwrap();
+                fill_histogram(&cr, graph, &histogram, channel);
+            }
+            let stride = face.stride() as usize;
+            let data = face.data().unwrap();
+            [50.0, 130.0, 210.0].map(|level: f32| {
+                let (x, y) = graph.to_widget(level / 255.0, 0.1);
+                data[y as usize * stride + x as usize * 4 + 3]
+            })
+        };
+        let together = painted(CurveChannel::All);
+        let green = painted(CurveChannel::Green);
+        assert_eq!(green[1], together[1], "the chosen colour stays as strong");
+        for other in [0, 2] {
+            assert!(green[other] > 0, "colour {other} is missing");
+            assert!(green[other] < green[1] / 2, "colour {other} is faint");
+        }
+    }
+
     #[test]
     #[ignore = "requires a display"]
     fn a_blue_curve_drag_is_one_undo_step() {

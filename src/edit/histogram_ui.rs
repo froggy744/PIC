@@ -7,7 +7,8 @@ use super::photo_proxy::{Clipping, Histogram};
 
 const HISTOGRAM_STRIP_HEIGHT: i32 = 40;
 
-/// Fill the levels of the colours `shown` covers.
+/// Fill the levels of every colour. With one colour `shown` the others lie
+/// faintly behind it, outlined, so its curve can be lined up with them.
 fn fill_histogram(
     cr: &gtk::cairo::Context,
     graph: CurveGraph,
@@ -16,10 +17,11 @@ fn fill_histogram(
 ) {
     let (left, bottom) = graph.to_widget(0.0, 0.0);
     let (right, _) = graph.to_widget(1.0, 0.0);
-    for (heights, channel) in histogram.heights().iter().zip(&CurveChannel::EACH[1..]) {
-        if shown != CurveChannel::All && shown != *channel {
-            continue;
-        }
+    let heights = histogram.heights();
+    let mut colours: Vec<_> = heights.iter().zip(&CurveChannel::EACH[1..]).collect();
+    colours.sort_by_key(|(_, channel)| **channel == shown);
+    for (heights, channel) in colours {
+        let behind = shown != CurveChannel::All && shown != *channel;
         cr.move_to(left, bottom);
         for (level, height) in heights.iter().enumerate() {
             let (x, y) = graph.to_widget(level as f32 / 255.0, *height);
@@ -28,8 +30,18 @@ fn fill_histogram(
         cr.line_to(right, bottom);
         cr.close_path();
         let (r, g, b) = channel_colour(*channel).unwrap_or_default();
-        cr.set_source_rgba(r, g, b, 0.38);
-        let _ = cr.fill();
+        if behind {
+            cr.set_source_rgba(r, g, b, 0.12);
+            let _ = cr.fill_preserve();
+            cr.set_source_rgba(r, g, b, 0.5);
+            cr.set_line_width(1.0);
+            // Pointed corners would stick out below the floor.
+            cr.set_line_join(gtk::cairo::LineJoin::Bevel);
+            let _ = cr.stroke();
+        } else {
+            cr.set_source_rgba(r, g, b, 0.38);
+            let _ = cr.fill();
+        }
     }
 }
 

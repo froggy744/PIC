@@ -601,6 +601,7 @@ include!("thumbnail/nef.rs");
 include!("thumbnail/dng.rs");
 mod color;
 mod quick_preview;
+mod recolour;
 #[cfg(test)]
 mod raw_quality;
 mod raw_source;

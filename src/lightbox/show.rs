@@ -255,6 +255,8 @@ impl ViewerPane {
         if key.is_native() {
             self.textures
                 .keep_native(key.pixels.clone(), texture.clone());
+        } else if result.stand_in {
+            self.show_again_with_colours(photo);
         } else {
             self.textures.keep(key.clone(), texture.clone());
         }
@@ -302,6 +304,29 @@ impl ViewerPane {
         }
         // These are Fit's pixels; a zoom needs more.
         self.ensure_zoom_texture(photo);
+    }
+
+    /// Show an edited RAW again once its small develop is stored, unless the
+    /// user has gone on by then.
+    fn show_again_with_colours(&self, photo: &PhotoObject) {
+        let (pane, photo) = (self.clone(), photo.clone());
+        let generation = self.load_generation.get();
+        glib::timeout_add_local(Duration::from_millis(250), move || {
+            if !pane.is_current(generation) || !pane.root.is_visible() {
+                return glib::ControlFlow::Break;
+            }
+            let ready = crate::thumbnail::recolour_is_ready(
+                &photo.path(),
+                photo.mtime(),
+                photo.size_bytes(),
+                &photo.edit_recipe(),
+            );
+            if ready {
+                pane.show_again(true);
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     /// Lay the photo out; `zoom` as [`ViewerZoom::layout`] gives it. 1:1 is

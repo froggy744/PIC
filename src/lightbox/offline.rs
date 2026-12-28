@@ -266,6 +266,7 @@ fn load_cached_lightbox_preview(
             height: height as u32,
             pixels: glib::Bytes::from_owned(pixels),
             provenance: Default::default(),
+            stand_in: false,
         });
     }
     None

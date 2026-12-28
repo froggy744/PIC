@@ -1036,8 +1036,9 @@ fn replicate_blocks(
 /// sensor develop with the RAW stage, fitted to the viewport (half size
 /// when that covers the request).
 /// `None` too for anything [`decode_scene2_float`] would not develop.
-/// An `edited` photo always develops (candidate 46): its thumbnail and
-/// editor show the develop, so Fit must not show the camera JPEG instead.
+/// An `edited` photo always develops. The viewer asks for that only where
+/// the original is compared with an edit: Fit recolours the camera JPEG
+/// instead (`recolour_camera_jpeg`), because scrolling waits for the photo.
 ///
 /// The last results at viewer size are kept while a viewer pane or the
 /// editor is open ([`Scene2ViewerFrames`]), so rotating the photo or coming

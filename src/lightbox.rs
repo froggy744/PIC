@@ -114,6 +114,9 @@ struct ViewerDecodeResult {
     /// Where the pixels came from: a RAW shown from its camera JPEG because
     /// its sensor data is unsupported says so (candidate 44).
     provenance: crate::thumbnail::SourceProvenance,
+    /// An edited RAW without its RAW sliders, until its colours are ready.
+    /// Never kept.
+    stand_in: bool,
 }
 
 type ViewerDecodeOutcome = Result<Arc<ViewerDecodeResult>, Arc<str>>;

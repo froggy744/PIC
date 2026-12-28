@@ -194,7 +194,9 @@ impl ViewerPane {
             return;
         }
         let texture = viewer_result_texture(&result);
-        self.textures.keep(key.clone(), texture.clone());
+        if !result.stand_in {
+            self.textures.keep(key.clone(), texture.clone());
+        }
         if !self.zoomed_on_screen() {
             return;
         }
@@ -453,8 +455,9 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 crate::thumbnail::decode_scene2_for_viewer_float(
                     &worker_key.pixels.path,
                     &settings,
-                    !recipe.is_default()
-                        || crate::edit::original_view::always_develops(&worker_key.pixels.edit_recipe),
+                    // Fit recolours the camera JPEG instead: developing
+                    // takes seconds, and the wheel waits for the photo.
+                    crate::edit::original_view::always_develops(&worker_key.pixels.edit_recipe),
                     worker_key.target_width,
                     worker_key.target_height,
                     // A neighbour must not push out the frame of the photo
@@ -467,10 +470,12 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     &cancelled,
                 )
             });
-            let recipe = match &scene2 {
+            let from_camera_jpeg = matches!(scene2, Some(Ok(None)));
+            let mut recipe = match &scene2 {
                 Some(Ok(Some(_))) => recipe.display_stage(),
                 _ => recipe,
             };
+            let mut stand_in = false;
             let result = match scene2 {
                 Some(Ok(Some(image))) => Ok((crate::edit::render::RenderFrame::Float(image), crate::thumbnail::SourceProvenance::Decoded)),
                 Some(Err(error)) => Err(error),
@@ -482,7 +487,21 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     Some(&retention),
                     crate::develop::DevelopIntent::Foreground,
                     &cancelled,
-                ).map(|(image, provenance)| (crate::edit::render::RenderFrame::Bytes(image), provenance)),
+                ).map(|(mut image, provenance)| {
+                    if from_camera_jpeg {
+                        let recoloured = crate::thumbnail::recolour_camera_jpeg(
+                            image,
+                            &worker_key.pixels.path,
+                            worker_key.pixels.mtime,
+                            worker_key.pixels.size_bytes,
+                            std::mem::take(&mut recipe),
+                        );
+                        image = recoloured.image;
+                        recipe = recoloured.recipe;
+                        stand_in = recoloured.stand_in;
+                    }
+                    (crate::edit::render::RenderFrame::Bytes(image), provenance)
+                }),
             }
             .and_then(|(image, provenance)| {
                 if cancelled() {
@@ -529,6 +548,7 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     height,
                     pixels,
                     provenance,
+                    stand_in,
                 }))
             })
             .map_err(|error| Arc::from(error.to_string()));
@@ -853,7 +873,9 @@ fn prefetch_display_texture(
             return;
         };
         let texture = viewer_result_texture(&result);
-        textures.keep(lease.key.clone(), texture);
+        if !result.stand_in {
+            textures.keep(lease.key.clone(), texture);
+        }
         lease.release();
     });
 }

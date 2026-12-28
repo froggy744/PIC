@@ -180,6 +180,62 @@ pub(crate) fn edited_source(
     EditedSource::StandIn
 }
 
+/// Fit's picture of an edited RAW from its camera JPEG, without developing.
+pub(crate) struct RecolouredJpeg {
+    pub(crate) image: image::RgbaImage,
+    /// What is left to apply.
+    pub(crate) recipe: crate::edit::EditRecipe,
+    /// The small develop is not stored yet, so the RAW sliders do not show.
+    /// It is queued; never keep this picture.
+    pub(crate) stand_in: bool,
+}
+
+/// Whether a [`RecolouredJpeg::stand_in`] can now be replaced.
+pub(crate) fn recolour_is_ready(path: &str, mtime: i64, size_bytes: i64, recipe: &str) -> bool {
+    let recipe = crate::edit::EditRecipe::decode(recipe);
+    !matches!(
+        edited_source(path, Some(mtime), Some(size_bytes), &recipe, DevelopMiss::Leave),
+        EditedSource::StandIn
+    )
+}
+
+/// `camera` in the colours of the photo's stored develop. For worker threads.
+pub(crate) fn recolour_camera_jpeg(
+    camera: image::RgbaImage,
+    path: &str,
+    mtime: i64,
+    size_bytes: i64,
+    recipe: crate::edit::EditRecipe,
+) -> RecolouredJpeg {
+    let started = std::time::Instant::now();
+    let miss = DevelopMiss::MakeOrQueue;
+    let (image, recipe, stand_in) =
+        match edited_source(path, Some(mtime), Some(size_bytes), &recipe, miss) {
+            EditedSource::Developed(file, display) => {
+                let develop = image::open(file).ok().map(DynamicImage::into_rgb8);
+                let image = develop
+                    .and_then(|develop| recolour::recolour(camera.clone(), &develop))
+                    .unwrap_or(camera);
+                (image, display, false)
+            }
+            EditedSource::StandIn => (camera, recipe.display_stage(), true),
+            EditedSource::Plain => (camera, recipe, false),
+        };
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_DECODE stage=recolour stand_in={stand_in} output={}x{} elapsed_ms={}",
+            image.width(),
+            image.height(),
+            started.elapsed().as_millis()
+        );
+    }
+    RecolouredJpeg {
+        image,
+        recipe,
+        stand_in,
+    }
+}
+
 /// The stored thumbnail, creating it from a frame already in memory when
 /// there is one. `None`: not stored yet and no frame to make it from.
 pub(crate) fn scene2_thumbnail_ready(

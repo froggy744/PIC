@@ -341,7 +341,6 @@ fn selection_keys(
 struct EditedFrame {
     recipe: EditRecipe,
     rotation: i32,
-    native: bool,
     dimensions: (i32, i32),
     texture: gtk::gdk::MemoryTexture,
 }
@@ -1903,7 +1902,6 @@ pub fn build(
                                                 .map(|texture| EditedFrame {
                                                     recipe: gpu_recipe.clone(),
                                                     rotation,
-                                                    native,
                                                     dimensions: (width as i32, height as i32),
                                                     texture,
                                                 });
@@ -2029,7 +2027,6 @@ pub fn build(
         let sync_original = sync_original.clone();
         let original_pane = original_pane.clone();
         let edited_frame = edited_frame.clone();
-        let original_drawn = Cell::new(false);
         Rc::new(move || {
             proxy_for_preview.refresh();
             let refresh_curve = refresh_curve_slot.borrow().clone();
@@ -2039,7 +2036,6 @@ pub fn build(
             // An edit that changed since ends the original.
             let recipe = original_view.borrow_mut().shown(&session.borrow().recipe);
             let shows_original = original_view.borrow().is_on();
-            let left_original = original_drawn.replace(shows_original) && !shows_original;
             sync_original();
             original_pane.update(&session.borrow().recipe, active_rotation.get());
             // A new frame of the canvas replaces a render still under way.
@@ -2094,11 +2090,12 @@ pub fn build(
                 }
                 // Keep the last sharp GPU frame until CPU fallback is ready.
             }
+            // Nothing but the view changed (1:1, back from the original): the
+            // finished frame has every pixel of the photo, so it still serves.
             let kept = edited_frame.borrow().as_ref().and_then(|frame| {
-                (left_original
+                (!shows_original
                     && frame.recipe == recipe
-                    && frame.rotation == active_rotation.get()
-                    && frame.native == zoom.is_native())
+                    && frame.rotation == active_rotation.get())
                 .then(|| (frame.texture.clone(), frame.dimensions))
             });
             if let Some((texture, dimensions)) = kept {
@@ -4106,6 +4103,29 @@ mod panel_tests {
             }
         }
         assert_eq!(wrong, [], "the slider was left behind");
+    }
+
+    /// Auto Brightness is drawn by the CPU, which took seconds for a large
+    /// photo each time 1:1 was pressed.
+    #[test]
+    #[ignore = "requires a display"]
+    fn one_to_one_shows_the_finished_frame_instead_of_rendering_it_again() {
+        let recipe = EditRecipe {
+            auto_brightness: true,
+            texture: 0.4,
+            ..EditRecipe::default()
+        };
+        let open = OpenEditor::new("native-again", &recipe);
+        let shown = || open.editor.picture.paintable().unwrap();
+        let finished = shown();
+        open.editor.set_one_to_one(true);
+        open.pump(400);
+        assert_eq!(shown(), finished, "1:1 rendered the same frame again");
+        assert_eq!(open.editor.picture.width_request(), 600, "at 1:1");
+        open.editor.set_one_to_one(false);
+        open.editor.set_one_to_one(true);
+        open.pump(400);
+        assert_eq!(shown(), finished);
     }
 
     #[test]

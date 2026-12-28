@@ -148,6 +148,29 @@ const TEXTURE_EDGE: f32 = 40.0;
 /// At +1 the detail is this many times stronger again; at -1 it is gone.
 const TEXTURE_GAIN: f32 = 1.5;
 
+/// A pixel Texture reads beside the one it changes, and its weight by
+/// distance.
+struct Neighbour {
+    dx: i32,
+    dy: i32,
+    weight: f32,
+}
+
+/// Every `step`th pixel up to `radius` away. Worked out once per photo: an
+/// exponential per neighbour of every pixel took most of Texture's time.
+fn neighbours(radius: i32, step: i32, falloff: f32) -> Vec<Neighbour> {
+    let reach = || (-radius..=radius).step_by(step as usize);
+    reach()
+        .flat_map(|dy| reach().map(move |dx| (dx, dy)))
+        .filter(|&place| place != (0, 0))
+        .map(|(dx, dy)| Neighbour {
+            dx,
+            dy,
+            weight: (-((dx * dx + dy * dy) as f32) * falloff).exp(),
+        })
+        .collect()
+}
+
 /// Strengthen (`amount` above 0) or soften medium-sized detail in brightness;
 /// the colour follows. `scale` is output pixels per source pixel, at most 1.
 pub(super) fn apply_texture<T: ToneSample>(image: &mut ToneImage<T>, amount: f32, scale: f32)
@@ -179,28 +202,27 @@ where
             }
         })
         .collect();
-    let average = |x: i32, y: i32, radius: i32, step: i32, falloff: f32| {
+    let average = |x: i32, y: i32, neighbours: &[Neighbour]| {
         let centre = luma[(y * width + x) as usize];
         let (mut sum, mut total) = (centre, 1.0_f32);
-        for dy in (-radius..=radius).step_by(step as usize) {
-            for dx in (-radius..=radius).step_by(step as usize) {
-                let (nx, ny) = (x + dx, y + dy);
-                if (dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= width || ny >= height {
-                    continue;
-                }
-                let other = luma[(ny * width + nx) as usize];
-                if other < 0.0 {
-                    continue;
-                }
-                let across = (other - centre).abs() / TEXTURE_EDGE;
-                let weight = (-((dx * dx + dy * dy) as f32) * falloff).exp()
-                    / (1.0 + across * across * across * across);
-                sum += other * weight;
-                total += weight;
+        for &Neighbour { dx, dy, weight } in neighbours {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= width || ny >= height {
+                continue;
             }
+            let other = luma[(ny * width + nx) as usize];
+            if other < 0.0 {
+                continue;
+            }
+            let across = (other - centre).abs() / TEXTURE_EDGE;
+            let weight = weight / (1.0 + across * across * across * across);
+            sum += other * weight;
+            total += weight;
         }
         sum / total
     };
+    let fine = neighbours(1, 1, fine_falloff);
+    let wide = neighbours(radius, step, wide_falloff);
     image
         .as_mut()
         .par_chunks_mut(width as usize * 4)
@@ -212,8 +234,7 @@ where
                 if centre < 0.0 {
                     continue;
                 }
-                let detail =
-                    average(x, y, 1, 1, fine_falloff) - average(x, y, radius, step, wide_falloff);
+                let detail = average(x, y, &fine) - average(x, y, &wide);
                 let target = (centre + detail * strength).clamp(0.0, 255.0);
                 let gain = (target / centre.max(2.55)).clamp(0.25, 3.0);
                 for channel in &mut pixel[..3] {

@@ -454,44 +454,51 @@ pub(crate) fn apply_filter_scaled<T: ToneSample>(
     let cy = (height.max(1) - 1) as f32 * 0.5;
     let max_dist = (cx * cx + cy * cy).sqrt().max(1.0);
 
-    for (x, y, pixel) in image.enumerate_pixels_mut() {
-        let alpha = pixel[3];
-        let mut r = pixel[0].unit();
-        let mut g = pixel[1].unit();
-        let mut b = pixel[2].unit();
-        r *= p.exposure;
-        g *= p.exposure;
-        b *= p.exposure;
-        r += p.shadow_lift * (1.0 - r);
-        g += p.shadow_lift * (1.0 - g);
-        b += p.shadow_lift * (1.0 - b);
-        r *= p.tint.0;
-        g *= p.tint.1;
-        b *= p.tint.2;
-        let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
-        let shadow_weight = (1.0 - luma) * p.split_strength;
-        let highlight_weight = luma * p.split_strength;
-        r = r * (1.0 - shadow_weight) + r * p.shadow_tone.0 * shadow_weight;
-        g = g * (1.0 - shadow_weight) + g * p.shadow_tone.1 * shadow_weight;
-        b = b * (1.0 - shadow_weight) + b * p.shadow_tone.2 * shadow_weight;
-        r = r * (1.0 - highlight_weight) + r * p.highlight_tone.0 * highlight_weight;
-        g = g * (1.0 - highlight_weight) + g * p.highlight_tone.1 * highlight_weight;
-        b = b * (1.0 - highlight_weight) + b * p.highlight_tone.2 * highlight_weight;
-        let gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        r = gray + (r - gray) * p.saturation;
-        g = gray + (g - gray) * p.saturation;
-        b = gray + (b - gray) * p.saturation;
-        r = contrast_curve(r, p.contrast);
-        g = contrast_curve(g, p.contrast);
-        b = contrast_curve(b, p.contrast);
-        let dx = x as f32 - cx;
-        let dy = y as f32 - cy;
-        let falloff = 1.0 - p.vignette * ((dx * dx + dy * dy).sqrt() / max_dist).powi(2);
-        r *= falloff;
-        g *= falloff;
-        b *= falloff;
-        *pixel = Rgba([T::from_unit(r), T::from_unit(g), T::from_unit(b), alpha]);
-    }
+    image
+        .as_mut()
+        .par_chunks_mut(width as usize * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                let mut r = pixel[0].unit();
+                let mut g = pixel[1].unit();
+                let mut b = pixel[2].unit();
+                r *= p.exposure;
+                g *= p.exposure;
+                b *= p.exposure;
+                r += p.shadow_lift * (1.0 - r);
+                g += p.shadow_lift * (1.0 - g);
+                b += p.shadow_lift * (1.0 - b);
+                r *= p.tint.0;
+                g *= p.tint.1;
+                b *= p.tint.2;
+                let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+                let shadow_weight = (1.0 - luma) * p.split_strength;
+                let highlight_weight = luma * p.split_strength;
+                r = r * (1.0 - shadow_weight) + r * p.shadow_tone.0 * shadow_weight;
+                g = g * (1.0 - shadow_weight) + g * p.shadow_tone.1 * shadow_weight;
+                b = b * (1.0 - shadow_weight) + b * p.shadow_tone.2 * shadow_weight;
+                r = r * (1.0 - highlight_weight) + r * p.highlight_tone.0 * highlight_weight;
+                g = g * (1.0 - highlight_weight) + g * p.highlight_tone.1 * highlight_weight;
+                b = b * (1.0 - highlight_weight) + b * p.highlight_tone.2 * highlight_weight;
+                let gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                r = gray + (r - gray) * p.saturation;
+                g = gray + (g - gray) * p.saturation;
+                b = gray + (b - gray) * p.saturation;
+                r = contrast_curve(r, p.contrast);
+                g = contrast_curve(g, p.contrast);
+                b = contrast_curve(b, p.contrast);
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let falloff = 1.0 - p.vignette * ((dx * dx + dy * dy).sqrt() / max_dist).powi(2);
+                r *= falloff;
+                g *= falloff;
+                b *= falloff;
+                pixel[0] = T::from_unit(r);
+                pixel[1] = T::from_unit(g);
+                pixel[2] = T::from_unit(b);
+            }
+        });
     if p.grain > 0.0 {
         apply_grain(image, p.grain * grain_scale(scale));
     }

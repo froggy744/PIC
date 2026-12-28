@@ -23,6 +23,20 @@ Not a bug: a RAW's edit pasted on its JPEG does not look like the RAW, because t
 
 Checked: full suite, RAW golden and gallery/Fit/editor match, CPU against GPU, five real JPEGs, and the owner's own paste. Tests: `negative_highlights_keep_lighter_tones_lighter`, `negative_highlights_match_the_cpu`, `one_thread_at_a_time_makes_a_stored_thumbnail`, `a_raw_edit_stands_in_until_its_develop_is_stored_and_then_loses_the_raw_stage`.
 
+### Edit and 1:1 took seconds on a 24 MP JPEG (2026-12-28, reported by the owner)
+
+The photo had Auto Brightness, Clarendon and Texture: the first keeps the finished frame on the CPU, so letting go of a slider took 2.6 to 2.8 s, and so did every press of 1:1. No pixel changed in any of these (old and new code compared, 8-bit and float).
+
+- **1:1 in Edit** shows the finished frame again when only the view changed (`EditedFrame`, until now used only when coming back from the original). Test: `one_to_one_shows_the_finished_frame_instead_of_rendering_it_again`.
+- **Texture** computed an exponential per neighbour of every pixel; the weights are now worked out once (`detail::neighbours`): 1568 to 572 ms.
+- **Filters** made from `FilterParams` ran on one core: Clarendon 577 to 84 ms.
+
+Times are from the `dev` profile of `cargo run`.
+
+### Small edited previews drew Sharpen, Noise and Grain too strongly (2026-12-28)
+
+The Info bar, the screensaver's first picture, collage placeholders and the covers of edited JPEGs (Albums and Coverflow) took the thumbnail for the full-size photo (mean 12 of 255 off at Sharpen 1). `render::render_thumbnail` and `photo_texture::edited_thumbnail` now need the original's long edge, as the gallery already gave it (`Photo::long_edge`, `PhotoObject::long_edge`; 0 while unknown keeps the old strength). Collage photos carry it from the catalog, because reading the original's header could stall the window on a slow drive. Test: `a_thumbnail_shows_detail_effects_as_the_full_size_photo_does`.
+
 ### Holding an arrow key in the viewer: photos load ahead (2026-12-28, owner tried it)
 
 - **Cause.** Neighbours loaded only after a rest of 250 ms, so a held key or a turning wheel loaded every photo on arrival, one at a time.
@@ -37,7 +51,7 @@ Checked: full suite, RAW golden and gallery/Fit/editor match, CPU against GPU, f
 - **Forgotten.** The develop queue held 64 jobs and dropped older ones without telling anyone. It holds 512, as many as that cache, and reports what it drops (`take_stand_in_news`).
 - **White after a read error.** Any failed develop put the whole edit on the camera JPEG. Only a RAW that Scene2 cannot develop does so now, as in the editor.
 
-Open: an album cover or Coverflow picture that is a stand-in changes at the next redraw. The Info bar, screensaver preview, collage placeholder and covers of edited JPEGs draw Sharpen, Noise and Grain too strongly, because `render::render_thumbnail` takes the thumbnail for the full-size photo (mean 12 of 255 at Sharpen 1).
+Open: an album cover or Coverflow picture that is a stand-in changes at the next redraw.
 
 Tests: `a_stand_in_gives_way_to_a_develop_stored_off_screen`, `a_stand_in_never_waits_for_a_develop_that_will_not_come`.
 

@@ -530,6 +530,11 @@ fn folder_thumbnail_cache_entry_capacity() -> usize {
     FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow().entry_capacity())
 }
 
+/// How many entries prefetch may fill; the rest is for the tiles on screen.
+fn folder_thumbnail_cache_prefetch_share() -> usize {
+    folder_thumbnail_cache_entry_capacity() / 2
+}
+
 fn folder_thumbnail_cache_get(path: &str) -> Option<gtk::gdk::Paintable> {
     let required = current_presentation_target();
     FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow_mut().get(path, required))
@@ -646,7 +651,7 @@ impl Gallery {
     /// delaying the tiles actually on screen. Cap the total at half of what
     /// the cache can hold, leaving the rest for visible tiles.
     pub fn thumbnail_prefetch_allowance(&self) -> usize {
-        folder_thumbnail_cache_entry_capacity() / 2
+        folder_thumbnail_cache_prefetch_share()
     }
 
     /// Keep the gallery's thumbnail decode size in step with the zoom level.
@@ -986,6 +991,33 @@ mod folder_thumbnail_cache_tests {
         FOLDER_THUMBNAIL_CACHE.with(|cache| {
             assert_eq!(cache.borrow().len(), FOLDER_THUMBNAIL_CACHE_CAPACITY);
         });
+    }
+
+    /// Every frame of a scroll warms ahead. A band larger than the RAM cache
+    /// evicted its own work each time and decoded the same photos again.
+    #[test]
+    fn warming_ahead_never_reaches_past_what_the_cache_can_hold() {
+        let photos: Vec<PhotoObject> = (0..200)
+            .map(|id| {
+                let photo = glib::Object::builder::<PhotoObject>()
+                    .property("id", 9_000_i64 + id)
+                    .property("path", format!("/virtual/warm-{id}.jpg"))
+                    .build();
+                photo.set_cached_thumbnail_path(format!("/virtual/warm-{id}-thumb.jpg"));
+                photo
+            })
+            .collect();
+        let previous = crate::thumbnail::high_quality_thumbnails_enabled();
+        clear_folder_thumbnail_cache();
+        crate::thumbnail::set_high_quality_thumbnails_enabled(true);
+        let capacity = folder_thumbnail_cache_entry_capacity();
+        let queued = queue_prefetch_photos(photos.iter(), photos.len());
+        crate::thumbnail::set_high_quality_thumbnails_enabled(previous);
+        assert!(capacity < photos.len(), "the cache holds {capacity}");
+        assert!(
+            (1..=capacity / 2).contains(&queued),
+            "queued {queued} of {capacity}"
+        );
     }
 
     #[test]

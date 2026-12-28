@@ -1016,6 +1016,14 @@ impl Gallery {
         }
         let state = self.sectioned_folder.wall_state.borrow();
         let photos = self.current_photos.borrow();
+        let tiles = self.sectioned_folder.live_tiles.borrow();
+        // A tile keeps its picture after the RAM cache dropped it.
+        let shown = |index: usize, key: &str| {
+            tiles.get(&(index as u32)).is_some_and(|live| {
+                live.tile.presentation_settled()
+                    && live.tile.imp().applied_visual_key.borrow().as_deref() == Some(key)
+            })
+        };
         let mut requests = Vec::new();
         for row in state
             .layout
@@ -1028,7 +1036,9 @@ impl Gallery {
                 if let Some(photo) = photos.get(item.photo_index) {
                     if let Some(mut request) = photo_presentation_request(photo, true) {
                         request.display_width = self.tile_width.get();
-                        if folder_thumbnail_cache_get(&request.key).is_none() {
+                        if !shown(item.photo_index, &request.key)
+                            && folder_thumbnail_cache_get(&request.key).is_none()
+                        {
                             requests.push(request);
                         }
                     }

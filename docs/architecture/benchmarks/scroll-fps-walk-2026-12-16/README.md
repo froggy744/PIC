@@ -172,4 +172,27 @@ placeholders, so check that first.
 | All Photos Grid 219 | 119 | 1 % | 18 |
 
 Masonry's dip (104 and 94 fps on 2026-12-16) did not show here. The library differs, so this does not prove which
-change removed it. Keep the window uncovered: GNOME gives a covered window one frame per 250 ms.
+change removed it. (An earlier note here
+blamed frames 250 ms apart on a covered window; they were the frame watch at rest, see below.)
+
+## High quality thumbnails, 2026-12-28 (after `08cea39c`)
+
+Walk library (High quality on), 36 notches/s, 1920x1080 at 120 Hz, real desktop. The runs with the fixes used a
+scratch copy of the library and of its thumbnails. "Standard" is the same photos with 320 px thumbnails.
+
+| View | High, before | High, after | Standard |
+|---|---:|---:|---:|
+| All Photos Grid 219 | 103-104 fps, 18 % missed | 115-116 fps, 5 % missed | 118 fps, 2 % missed |
+| All Photos Masonry 219 | 104 fps, 21 % missed | 117 fps, 10 % missed | not run |
+
+Cause: the 64 MB RAM cache holds about 58 High quality thumbnails, and scrolling asked for more than that. One Grid
+run decoded 12,500 thumbnails for 730 photos (now 3,166); one Masonry run 9,583 (now 1,609). Fixes: warming ahead
+looks no further than half of what the cache holds, and the walls no longer ask for a picture that is on screen.
+
+**The benchmark itself was wrong since `b2c83d38` (2026-12-26).** Its scripted notches are not input, so the frame watch
+could go to rest in the middle of a run: frames 250 ms apart. `WheelGlider::notch` now wakes it. Discard a run with
+intervals over 200 ms. Real wheel scrolling was not affected.
+
+A private display gives steady numbers without windows on the desktop, but hides part of the cost (High quality before
+the fix: 117 fps there, 103 on the desktop): `mutter --headless --wayland --no-x11 --virtual-monitor 2560x1440@120`
+in `dbus-run-session` with its own `XDG_RUNTIME_DIR`.

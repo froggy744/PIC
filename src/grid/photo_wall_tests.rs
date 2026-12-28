@@ -3460,6 +3460,77 @@ fn photo_wall_hidden_model_refresh_rebinds_tiles_on_remap() {
     window.close();
 }
 
+/// A picture on screen may have left the RAM cache. The walls asked for it
+/// again every frame of a scroll, which pushed out the next one.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_wall_does_not_ask_again_for_the_pictures_it_shows() {
+    gtk::init().unwrap();
+    let gallery = Rc::new(Gallery::new(
+        &[],
+        180,
+        |_| {},
+        |_, _, _| {},
+        |_, _, _, _| {},
+        |_, _| {},
+        |_| {},
+    ));
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&gallery.folder_sectioned_root)
+        .build();
+    gallery.attach_sectioned_folder_scroll(&scroll);
+    gallery.set_layout(PhotoLayout::Masonry);
+    let window = gtk::Window::builder()
+        .default_width(1000)
+        .default_height(700)
+        .child(&scroll)
+        .build();
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.execute_batch(crate::db::SCHEMA).unwrap();
+    for id in 1..=12 {
+        connection
+            .execute(
+                "INSERT INTO photos(id,path,width,height) VALUES (?1,?2,6000,4000)",
+                rusqlite::params![id, format!("/virtual/shown-{id}.jpg")],
+            )
+            .unwrap();
+    }
+    let photos = crate::db::photos(&connection, None, false, None).unwrap();
+    gallery.replace(&photos);
+    window.present();
+    settle();
+    clear_folder_thumbnail_cache();
+    let shown: Vec<PhotoObject> = gallery
+        .sectioned_folder
+        .live_tiles
+        .borrow()
+        .values()
+        .filter_map(|tile| tile.tile.photo())
+        .collect();
+    assert!(!shown.is_empty());
+    // These files do not exist: without this, the wait before the next try
+    // would hide a request.
+    let ask = || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        for photo in &shown {
+            crate::thumbnail_display::invalidate_retry(&photo_presentation_key(photo).unwrap());
+        }
+        gallery.queue_visible_cached_tiles_async(GalleryScroller::Folder, 96)
+    };
+    assert!(ask() > 0, "nothing shown yet");
+    for photo in &shown {
+        let pixels = glib::Bytes::from_owned(vec![200_u8; 40 * 30 * 4]);
+        let format = gtk::gdk::MemoryFormat::R8g8b8a8;
+        let texture = gtk::gdk::MemoryTexture::new(40, 30, format, &pixels, 40 * 4).upcast();
+        folder_thumbnail_cache_insert(photo_presentation_key(photo).unwrap(), texture);
+    }
+    gallery.apply_visible_cached_paintables(GalleryScroller::Folder);
+    clear_folder_thumbnail_cache();
+    crate::thumbnail_display::take_completions();
+    assert_eq!(ask(), 0, "asked again for a picture on screen");
+    window.close();
+}
+
 /// Opt-in smoke check against a real catalog. Reads photo/folder rows only;
 /// foreground preview workers may populate PIC's thumbnail cache.
 #[test]

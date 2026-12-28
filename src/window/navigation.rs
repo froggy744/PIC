@@ -208,6 +208,7 @@ impl WheelGlider {
             );
         }
         self.glide.set(glide);
+        crate::frame_watch::wake();
     }
 
     fn cancel(&self) {

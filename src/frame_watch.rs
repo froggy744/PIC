@@ -114,6 +114,12 @@ pub fn watch<W: IsA<gtk4::Widget>>(
     });
 }
 
+/// Run every frame again, for motion a watch is about to carry without input
+/// having come first.
+pub fn wake() {
+    WATCHES.with(|watches| watches.input());
+}
+
 impl Watches {
     fn change<T>(&self, change: impl FnOnce(&mut Rest, Instant) -> T) -> T {
         let mut rest = self.rest.get();

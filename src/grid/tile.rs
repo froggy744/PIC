@@ -48,11 +48,17 @@ fn queue_photo_presentation_async(photo: &PhotoObject, visible_priority: bool) -
 /// Local cache warming can cover several screens. Remote originals get only
 /// a small current band, shared with the generator so late stale display
 /// completions cannot enqueue reads for an old viewport.
+///
+/// `photos` come nearest first; only as many as the RAM cache can keep are
+/// looked at. A scroll asks every frame, and a longer band would evict its own
+/// earlier work and decode the same photos over and over.
 fn queue_prefetch_photos<'a>(
     photos: impl Iterator<Item = &'a PhotoObject>,
     budget: usize,
 ) -> usize {
-    let photos = photos.collect::<Vec<_>>();
+    let photos = photos
+        .take(folder_thumbnail_cache_prefetch_share())
+        .collect::<Vec<_>>();
     let wanted = photos
         .iter()
         .map(|photo| photo.path())

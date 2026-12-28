@@ -26,7 +26,7 @@ type Navigate = Rc<dyn Fn(SidebarFilter)>;
 const HOME_CSS: &str = r#"
 .home-cinema-hero {
   border-radius: 16px;
-  background: @theme_bg_color;
+  background: @pic_page_fill;
 }
 .home-cinema-title { font-size: 26px; font-weight: 400; }
 .home-cinema-heading { font-size: 20px; font-weight: 700; }
@@ -656,11 +656,11 @@ impl CinematicHome {
         gradient.set_draw_func(|area, cr, width, height| {
             // The left copy area is plain page colour (drawn by `hero`); the
             // photographs start with a straight edge, no fade.
-            let (r, g, b) = page_color(area.upcast_ref());
+            let (r, g, b, a) = page_color(area.upcast_ref());
             let bottom = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(height));
             bottom.add_color_stop_rgba(0.0, r, g, b, 0.0);
             bottom.add_color_stop_rgba(0.84, r, g, b, 0.0);
-            bottom.add_color_stop_rgba(1.0, r, g, b, 0.10);
+            bottom.add_color_stop_rgba(1.0, r, g, b, 0.10 * a);
             cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
             if cr.set_source(&bottom).is_ok() {
                 let _ = cr.fill();
@@ -1060,8 +1060,9 @@ fn install_hero_menu(
 }
 
 /// The page colour Home is drawn on, as the hero's text block and collage gaps use it.
-fn page_color(widget: &gtk::Widget) -> (f64, f64, f64) {
-    let color = crate::coverflow::lookup_theme_color(widget, "theme_bg_color")
+fn page_color(widget: &gtk::Widget) -> (f64, f64, f64, f64) {
+    let color = crate::coverflow::lookup_theme_color(widget, "pic_page_fill")
+        .or_else(|| crate::coverflow::lookup_theme_color(widget, "theme_bg_color"))
         .or_else(|| crate::coverflow::lookup_theme_color(widget, "window_bg_color"))
         .unwrap_or_else(|| {
             if libadwaita::StyleManager::default().is_dark() {
@@ -1074,6 +1075,7 @@ fn page_color(widget: &gtk::Widget) -> (f64, f64, f64) {
         f64::from(color.red()),
         f64::from(color.green()),
         f64::from(color.blue()),
+        f64::from(color.alpha()),
     )
 }
 

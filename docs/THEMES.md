@@ -86,7 +86,7 @@ Display providers use the following priorities relative to GTK's
 | Offset | Providers |
 | --- | --- |
 | -1 | Named-colour defaults: quick filters (`pic_filter_*`), toolbar actions (`pic_toolbar_*`), thumbnail marks (`pic_thumb_*`) |
-| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, listed in `src/css/base.css`); the discovered base theme, installed afterwards |
+| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, listed in `src/css/base.css`); the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
 | +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom, Studio, Studio Light, Studio Dark); album components |

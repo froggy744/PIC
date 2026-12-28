@@ -2097,8 +2097,14 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 // theme surface color; Grid and Photo Wall rendering stay as-is.
                 let background = crate::coverflow::lookup_theme_color(
                     main_stack.upcast_ref(),
-                    "theme_bg_color",
+                    "pic_page_fill",
                 )
+                    .or_else(|| {
+                        crate::coverflow::lookup_theme_color(
+                            main_stack.upcast_ref(),
+                            "theme_bg_color",
+                        )
+                    })
                     .or_else(|| {
                         crate::coverflow::lookup_theme_color(
                             main_stack.upcast_ref(),
@@ -2117,7 +2123,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     channel(background.red()),
                     channel(background.green()),
                     channel(background.blue()),
-                    255,
+                    channel(background.alpha()),
                 ]);
                 let texture = gtk::gdk::MemoryTexture::new(
                     1,
@@ -2126,7 +2132,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     &pixels,
                     4,
                 );
-                gtk::Picture::for_paintable(&texture)
+                let cover = gtk::Picture::for_paintable(&texture);
+                // A theme with a see-through `pic_page_fill` paints this.
+                cover.add_css_class("page-cover");
+                cover
             };
             outgoing.set_content_fit(gtk::ContentFit::Fill);
             outgoing.set_hexpand(true);

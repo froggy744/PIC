@@ -13,9 +13,13 @@
 
 /* Three colours: beige to work on, black for text and for whatever is chosen
    or done, white for text on black and for thin lines. White text never sits
-   on beige (1.8:1). Flat: no gradients, glows or shadows. */
+   on beige (1.8:1). Daylight falls over the whole window from the top left;
+   everything on it is flat: no glows or shadows. */
 @define-color studio_beige #C9BEB5;       /* main background */
 @define-color studio_bar #BAAFA7;         /* sidebar, top bar, bottom bar, behind the photo */
+@define-color studio_sun #FFF3DD;         /* daylight: the brightest pools */
+@define-color studio_glow #EBCFAE;        /* golden light between sun and shade */
+@define-color studio_shade #B5A797;       /* the shaded pools: warm and light, never muddy */
 @define-color studio_raised #D3CAC2;      /* hover, menus, dialogs, cards */
 @define-color studio_black #151414;       /* text, icons, chosen items, main buttons */
 @define-color studio_soft_black #3D3732;  /* secondary text and counts */
@@ -78,6 +82,7 @@
 @define-color pic_brand_logo_dot @studio_black;
 @define-color pic_brand_dot_dark @studio_black;
 @define-color pic_rubberband_color @studio_black;
+@define-color pic_page_fill transparent;
 @define-color pic_choice @studio_black;
 @define-color pic_drop_target @studio_black;
 @define-color pic_overlay_frame @studio_white;
@@ -92,8 +97,7 @@
 @define-color pic_auto #7A6F66;
 .brand-dot { background-color: @studio_black; }
 
-/* The window corners belong to the bars; the pages paint their own surface. */
-window { background: @studio_bar; color: @studio_black; }
+window { background-color: @studio_beige; color: @studio_black; }
 
 /* ---- Tooltips & scrollbars ---- */
 tooltip.background, tooltip {
@@ -964,3 +968,96 @@ dialog .linked > button:checked, .settings-window .linked > button:checked {
 popover.sidebar-section-tooltip-menu > contents { background-color: @studio_black; color: @studio_white; }
 /* In a menu, deleting is a row like the others. */
 popover button.destructive-action, .photo-context-menu button.destructive-action { box-shadow: none; }
+
+/* ---- Daylight over the whole window ----
+   A light mesh: soft pools of warm sun, golden glow and shade that melt into each
+   other. The window paints it; sidebar, bars and pages are see-through. */
+window.background {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 46.0% 62.0% at 4.0% -6.0%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 34.0% 46.0% at 60.0% 34.0%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 42.0% 52.0% at 30.0% 72.0%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 34.0% 46.0% at 96.0% 4.0%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 48.0% 58.0% at 104.0% 104.0%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 32.0% 44.0% at -6.0% 108.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 30.0% 40.0% at 44.0% 2.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+.sidebar-pane, .content-pane,
+.layout-left-header, .layout-right-header, .sidebar-pane .layout-left-column, .navigation-sidebar,
+.photo-info-bar, .photo-grid, .gallery-content-surface,
+.edit-mode-root, .edit-mode-toolbar, .edit-panel-pages, .edit-body-paned, .edit-preview, .edit-adjustment-group,
+.scrapbook-inspector.background,
+.collage-editor-paned, .collage-footer, .scrapbook-inspector-page,
+.settings-window headerbar, .settings-window .settings-page {
+    background-color: transparent;
+    background-image: none;
+}
+/* What lies over the photo grid paints its own part of the same daylight. The
+   numbers are the window's, converted to the part's place in a 1911 x 1080
+   window with a 313 px sidebar, 46 px header, 57 px InfoBar and 78 px strip;
+   at other sizes the parts meet a little less exactly. */
+/* Viewer (the editor stands on it), Compare, and the cover between two views. */
+.lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view, .page-cover {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 68.5% at -14.8% -11.3%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 50.8% at 52.2% 32.9%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 57.5% at 16.3% 74.9%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 50.8% at 95.2% -0.3%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 64.1% at 104.8% 110.3%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 48.6% at -26.8% 114.7%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 44.2% at 33.0% -2.5%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+.compare-view .lightbox-backdrop, .compare-view .lightbox-picture.photo-grid {
+    background-color: transparent;
+    background-image: none;
+}
+.photo-info-bar.photostrip {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 858.5% at -14.8% -1294.6%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 636.9% at 52.2% -740.8%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 720.0% at 16.3% -214.6%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 636.9% at 95.2% -1156.2%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 803.1% at 104.8% 228.5%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 609.2% at -26.8% 283.8%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 553.8% at 33.0% -1183.8%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+/* Immersive Mode slides the sidebar and the bars in over the photos. */
+.layout-left-column {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 280.8% 62.0% at 24.4% -6.0%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 207.6% 46.0% at 366.3% 34.0%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 256.4% 52.0% at 183.2% 72.0%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 207.6% 46.0% at 586.1% 4.0%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 293.1% 58.0% at 635.0% 104.0%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 195.4% 44.0% at -36.6% 108.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 183.2% 40.0% at 268.6% 2.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+revealer > .layout-right-header {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 1455.7% at -14.8% -140.9%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 1080.0% at 52.2% 798.3%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 1220.9% at 16.3% 1690.4%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 1080.0% at 95.2% 93.9%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 1361.7% at 104.8% 2441.7%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 1033.0% at -26.8% 2535.7%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 939.1% at 33.0% 47.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+revealer > .photo-info-bar:not(.photostrip) {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 1174.7% at -14.8% -1908.4%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 871.6% at 52.2% -1150.5%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 985.3% at 16.3% -430.5%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 871.6% at 95.2% -1718.9%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 1098.9% at 104.8% 175.8%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 833.7% at -26.8% 251.6%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 757.9% at 33.0% -1756.8%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+/* Secondary text where the shade is deepest. */
+.scrapbook-inspector-page .dim-label { color: mix(@studio_soft_black, @studio_black, 0.7); }
+.home-cinema-summary { color: @studio_black; opacity: 0.85; }

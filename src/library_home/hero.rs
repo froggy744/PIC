@@ -229,13 +229,13 @@ pub(super) fn draw(
     width: f64,
     height: f64,
     start: f64,
-    page: (f64, f64, f64),
+    page: (f64, f64, f64, f64),
     photos: &[gtk::gdk_pixbuf::Pixbuf],
 ) {
     if width <= 0.0 || height <= 0.0 {
         return;
     }
-    cr.set_source_rgb(page.0, page.1, page.2);
+    cr.set_source_rgba(page.0, page.1, page.2, page.3);
     cr.rectangle(0.0, 0.0, width, height);
     let _ = cr.fill();
     if photos.is_empty() {
@@ -506,7 +506,7 @@ mod tests {
             gtk::cairo::ImageSurface::create(gtk::cairo::Format::Rgb24, 1000, 340).unwrap();
         {
             let cr = gtk::cairo::Context::new(&surface).unwrap();
-            draw(&cr, 1000.0, 340.0, 380.0, (0.0, 0.0, 0.0), photos);
+            draw(&cr, 1000.0, 340.0, 380.0, (0.0, 0.0, 0.0, 1.0), photos);
         }
         surface
     }

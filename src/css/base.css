@@ -91,6 +91,7 @@ paned.sidebar-section-paned > separator:hover {
 
 /* Colours that were written into single rules or drawing code. A theme may
  * redefine any of them; these defaults are what every other theme shows. */
+@define-color pic_page_fill @theme_bg_color; /* Home's title area and the cover between two views; see-through when the theme paints them itself */
 @define-color pic_choice #3584e4;            /* Collage: chosen layout and swatch, focus */
 @define-color pic_drop_target #4d9fdb;       /* Collage: the photo a drag lands on */
 @define-color pic_overlay_frame rgba(64, 158, 255, 0.95); /* Frame round a chosen text or overlay */

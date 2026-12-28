@@ -86,10 +86,10 @@ Display providers use the following priorities relative to GTK's
 | Offset | Providers |
 | --- | --- |
 | -1 | Named-colour defaults: quick filters (`pic_filter_*`), toolbar actions (`pic_toolbar_*`), thumbnail marks (`pic_thumb_*`) |
-| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, listed in `src/css/base.css`); the discovered base theme, installed afterwards |
+| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_panel_*` (surface, text and accent of the sidebar, tools panel and Properties), `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, listed in `src/css/base.css`); the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
-| +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom, Studio, Studio Light, Studio Dark); album components |
+| +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom, Studio, Studio Light, Studio Dark, Studio Panels); album components |
 | +4 | Legacy square-corner rules |
 | +5 | Photo Wall, sidebar resize, header round buttons, gallery scrollbar, editor sliders and Library home |
 | +6 | Search status and theme picker |
@@ -175,7 +175,7 @@ are not toolbar actions and stay theme/native owned. Check a theme with
 
 Theme folder names are stable saved ids. The current shipped folders are
 `standard`, `iDark` (base), `PIC-Default`, `PIC-Dark`, `scrapbook`, `studio`,
-`four-colour-test` (Studio Light), `four-colour-dark` (Studio Dark),
+`four-colour-test` (Studio Light), `four-colour-dark` (Studio Dark), `studio-panels` (Studio Panels),
 `christmas-evergreen`, `christmas-cranberry`, `christmas-frost`, `Picasa-3`,
 `apperture`, `aqua`, `archive ledger`, `aurora`, `darkroom`, `frappe`, `gallery-white`, `GbandV2`, `glass`,
 `grey`, `lars`, `latte`, `Monochrome-Studio`, `neomorphism`, `nord`, `purple`,

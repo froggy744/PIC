@@ -603,7 +603,7 @@ mod tests {
     fn shipped_themes_state_their_manifest() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
         let themes = discover(&root);
-        assert_eq!(themes.len(), 36);
+        assert_eq!(themes.len(), 37);
         for theme in &themes {
             let header = metadata_from_css(&theme.css);
             assert!(header.layer.is_some(), "{}: no layer", theme.id);
@@ -623,6 +623,7 @@ mod tests {
                 "studio" => Some(4),
                 "four-colour-test" => Some(5),
                 "four-colour-dark" => Some(6),
+                "studio-panels" => Some(7),
                 _ => None,
             };
             if new_order.is_some() {
@@ -655,7 +656,8 @@ mod tests {
                 "scrapbook",
                 "studio",
                 "four-colour-test",
-                "four-colour-dark"
+                "four-colour-dark",
+                "studio-panels"
             ]
         );
         assert_eq!(
@@ -860,7 +862,7 @@ mod tests {
                     theme.id,
                     scheme
                 );
-                let panel_bg = style.lookup_color("window_bg_color").unwrap();
+                let panel_bg = style.lookup_color("pic_panel_bg").unwrap();
                 let heading_fg = heading.style_context().color();
                 let a = luminance(heading_fg);
                 let b = luminance(panel_bg);

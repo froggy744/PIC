@@ -86,25 +86,27 @@ fn draw_tool_button(icon_name: &str, label: &str) -> gtk::ToggleButton {
                 return;
             }
             // The original SVGs keep their outlined strokes. Choose by the
-            // selected surface: Teal has white text on a pale translucent
-            // selection, while PIC Default uses an opaque dark selection.
+            // surface under them: the panel, which is black in Studio Panels,
+            // and on it the selection. Teal has white text on a pale
+            // translucent selection, PIC Default an opaque dark one.
             #[allow(deprecated)]
-            let selected_background_is_dark = button.is_active()
-                && button
-                    .style_context()
-                    .lookup_color("editor_selected_bg")
-                    .is_some_and(|selected| {
-                        let panel = button
-                            .style_context()
-                            .lookup_color("window_bg_color")
-                            .unwrap_or_else(|| gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
-                        let alpha = selected.alpha();
-                        let red = selected.red() * alpha + panel.red() * (1.0 - alpha);
-                        let green = selected.green() * alpha + panel.green() * (1.0 - alpha);
-                        let blue = selected.blue() * alpha + panel.blue() * (1.0 - alpha);
-                        0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
-                    });
-            let variant = if style_manager.is_dark() || selected_background_is_dark {
+            let background_is_dark = {
+                let style = button.style_context();
+                let panel = style
+                    .lookup_color("pic_panel_bg")
+                    .unwrap_or_else(|| gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
+                let selected = button
+                    .is_active()
+                    .then(|| style.lookup_color("editor_selected_bg"))
+                    .flatten()
+                    .unwrap_or_else(|| gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+                let alpha = selected.alpha();
+                let red = selected.red() * alpha + panel.red() * (1.0 - alpha);
+                let green = selected.green() * alpha + panel.green() * (1.0 - alpha);
+                let blue = selected.blue() * alpha + panel.blue() * (1.0 - alpha);
+                0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
+            };
+            let variant = if style_manager.is_dark() || background_is_dark {
                 "dark"
             } else {
                 "light"
@@ -1472,25 +1474,36 @@ mod draw_ui_tests {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
         let display = gtk::gdk::Display::default().unwrap();
         gtk::IconTheme::for_display(&display).add_resource_path("/picrs/icons");
-        for (theme, priority, selected_variant) in [
+        for (theme, priority, selected_variant, variant) in [
             (
                 include_str!("../../themes/standard/theme.css"),
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+                "light",
                 "light",
             ),
             (
                 include_str!("../../themes/teal/theme.css"),
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
                 "light",
+                "light",
             ),
             (
                 include_str!("../../themes/PIC-Default/theme.css"),
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
                 "dark",
+                "light",
             ),
             (
                 include_str!("../../themes/studio/theme.css"),
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+                "dark",
+                "light",
+            ),
+            // Black panel, beige selection.
+            (
+                include_str!("../../themes/studio-panels/theme.css"),
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
+                "light",
                 "dark",
             ),
         ] {
@@ -1535,7 +1548,7 @@ mod draw_ui_tests {
             pen.set_active(false);
             assert_eq!(
                 draw_icon_resource(&image).as_deref(),
-                Some("/picrs/icons/draw-pen-light.svg")
+                Some(format!("/picrs/icons/draw-pen-{variant}.svg").as_str())
             );
             window.close();
             for provider in providers {

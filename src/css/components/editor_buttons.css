@@ -47,15 +47,15 @@
   box-shadow: inset 0 0 0 1px #8b8b8f;
 }
 .pic-editor-panel button.mixer-swatch.swatch-selected {
-  outline: 2px solid @theme_fg_color;
+  outline: 2px solid @pic_panel_fg;
   outline-offset: 2px;
 }
 .pic-editor-panel button.mixer-swatch:focus-visible {
-  outline: 2px solid @accent_bg_color;
+  outline: 2px solid @pic_panel_accent;
   outline-offset: 2px;
 }
 .pic-editor-panel label.editor-change-dot {
-  color: @accent_color;
+  color: @pic_panel_accent_text;
   font-size: 12px;
   font-weight: 900;
 }
@@ -63,19 +63,19 @@
   min-width: 14px;
   min-height: 14px;
   border-radius: 7px;
-  box-shadow: 0 0 0 1px alpha(@theme_fg_color, 0.45);
+  box-shadow: 0 0 0 1px alpha(@pic_panel_fg, 0.45);
 }
 .pic-editor-panel label.mixer-title {
   font-weight: 700;
 }
 .pic-editor-panel button.editor-neutral-button.editor-pick-button:checked,
 .pic-editor-panel button.editor-neutral-button.editor-pick-button:checked:hover {
-  box-shadow: inset 0 0 0 1px @accent_bg_color;
+  box-shadow: inset 0 0 0 1px @pic_panel_accent;
 }
 
 /* Colour grading (src/edit/grading_ui.rs). */
 .pic-editor-panel .editor-grade-wheel:focus-visible {
-  outline: 2px solid @accent_bg_color;
+  outline: 2px solid @pic_panel_accent;
   outline-offset: -2px;
   border-radius: 8px;
 }
@@ -86,7 +86,7 @@
   min-height: 20px;
   margin-right: -4px; /* The text, not its hover fill, ends with the column. */
   padding: 0 4px;
-  color: @accent_color;
+  color: @pic_panel_accent_text;
   background-color: transparent;
   background-image: none;
   border: none;
@@ -102,7 +102,7 @@
   -gtk-icon-size: 14px;
 }
 .pic-editor-panel button.editor-link-button:hover {
-  background-color: alpha(@accent_bg_color, 0.12);
+  background-color: alpha(@pic_panel_accent, 0.12);
 }
 .pic-editor-panel button.editor-link-button:disabled {
   opacity: 0.4;
@@ -110,7 +110,7 @@
 
 /* A clicked slider has the mouse wheel until the pointer leaves it. */
 .pic-editor-panel scale.has-wheel > trough > slider {
-  box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.55), 0 1px 3px alpha(black, 0.35);
+  box-shadow: 0 0 0 3px alpha(@pic_panel_accent, 0.55), 0 1px 3px alpha(black, 0.35);
 }
 
 /* Warmth, Tint, Saturation and Vibrance show what each end does to the photo.
@@ -177,13 +177,13 @@
 /* The active colour: an accent ring inside the swatch with a gap in the
  * panel colour, visible on white, black and an accent-coloured swatch. */
 .pic-editor-panel button.text-colour-swatch.swatch-selected {
-  box-shadow: inset 0 0 0 2px @accent_bg_color, inset 0 0 0 4px @window_bg_color;
+  box-shadow: inset 0 0 0 2px @pic_panel_accent, inset 0 0 0 4px @pic_panel_bg;
 }
 
 .pic-editor-panel menubutton.editor-neutral-button > button,
 .pic-editor-panel button.editor-neutral-button {
   min-height: 32px;
-  color: @theme_fg_color;
+  color: @pic_panel_fg;
   background-color: @pic_editor_button_bg;
   background-image: none;
   border: none;
@@ -200,12 +200,12 @@
 
 .pic-editor-panel menubutton.editor-neutral-button > button:hover,
 .pic-editor-panel button.editor-neutral-button:hover {
-  background-color: alpha(@theme_fg_color, 0.10);
+  background-color: alpha(@pic_panel_fg, 0.10);
 }
 
 .pic-editor-panel menubutton.editor-neutral-button > button:active,
 .pic-editor-panel button.editor-neutral-button:active {
-  background-color: alpha(@theme_fg_color, 0.14);
+  background-color: alpha(@pic_panel_fg, 0.14);
 }
 
 /* Selected: the editor toolbar's active-tab look, no border
@@ -227,7 +227,7 @@
 
 .pic-editor-panel menubutton.editor-neutral-button > button:focus-visible,
 .pic-editor-panel button.editor-neutral-button:focus-visible {
-  outline: 2px solid @accent_bg_color;
+  outline: 2px solid @pic_panel_accent;
   outline-offset: -2px;
 }
 
@@ -277,7 +277,7 @@
 /* Font chooser reads as a neutral secondary control. */
 .pic-editor-panel dropdown.text-font-picker > button {
   min-height: 32px;
-  color: @theme_fg_color;
+  color: @pic_panel_fg;
   background-color: @pic_editor_button_bg;
   background-image: none;
   border: none;
@@ -286,31 +286,31 @@
 }
 
 .pic-editor-panel dropdown.text-font-picker > button:hover {
-  background-color: alpha(@theme_fg_color, 0.10);
+  background-color: alpha(@pic_panel_fg, 0.10);
 }
 
 .pic-editor-panel dropdown.text-font-picker > button:focus-visible {
-  outline: 2px solid @accent_bg_color;
+  outline: 2px solid @pic_panel_accent;
   outline-offset: -2px;
 }
 
 /* X/Y offset fields: a light field with flat steppers. */
 .pic-editor-panel spinbutton.edit-offset-spin {
   min-height: 30px;
-  color: @theme_fg_color;
-  background-color: alpha(@theme_fg_color, 0.04);
+  color: @pic_panel_fg;
+  background-color: alpha(@pic_panel_fg, 0.04);
   background-image: none;
   border: none;
-  box-shadow: inset 0 0 0 1px alpha(@theme_fg_color, 0.10);
+  box-shadow: inset 0 0 0 1px alpha(@pic_panel_fg, 0.10);
   font-variant-numeric: tabular-nums;
 }
 
 .pic-editor-panel spinbutton.edit-offset-spin:focus-within {
-  box-shadow: inset 0 0 0 2px @accent_bg_color;
+  box-shadow: inset 0 0 0 2px @pic_panel_accent;
 }
 
 .pic-editor-panel spinbutton.edit-offset-spin > button {
-  color: alpha(@theme_fg_color, 0.6);
+  color: alpha(@pic_panel_fg, 0.6);
   background: transparent;
   background-image: none;
   border: none;
@@ -318,8 +318,8 @@
 }
 
 .pic-editor-panel spinbutton.edit-offset-spin > button:hover {
-  color: @theme_fg_color;
-  background-color: alpha(@theme_fg_color, 0.08);
+  color: @pic_panel_fg;
+  background-color: alpha(@pic_panel_fg, 0.08);
 }
 
 .pic-editor-panel spinbutton.edit-offset-spin > button:disabled {

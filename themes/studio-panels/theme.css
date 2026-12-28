@@ -1,0 +1,1219 @@
+/* picasa-theme
+   version: 1
+   name: Studio Panels
+   dark: false
+   color-scheme: theme
+   mode: overlay
+   window-controls: native
+   layer: above-editor
+   features: none
+   picker-group: main
+   picker-order: 7
+   corner-style: rounded
+*/
+
+/* Studio with its sidebar, tools panel, bottom bar and Properties as black
+   rounded panels floating on the light; see "Black panels" at the end.
+   Three colours: beige to work on, black for text and for whatever is chosen
+   or done, white for text on black and for thin lines. White text never sits
+   on beige (1.8:1). Daylight falls over the whole window from the top left;
+   everything on it is flat: no glows or shadows. */
+@define-color studio_beige #C9BEB5;       /* main background */
+@define-color studio_bar #BAAFA7;         /* sidebar, top bar, bottom bar, behind the photo */
+@define-color studio_sun #FFF3DD;         /* daylight: the brightest pools */
+@define-color studio_glow #EBCFAE;        /* golden light between sun and shade */
+@define-color studio_shade #B5A797;       /* the shaded pools: warm and light, never muddy */
+@define-color studio_raised #D3CAC2;      /* hover, menus, dialogs, cards */
+@define-color studio_black #151414;       /* text, icons, chosen items, main buttons */
+@define-color studio_soft_black #3D3732;  /* secondary text and counts */
+@define-color studio_white #FFFFFF;       /* text on black, thin lines */
+
+/* What each one is for */
+@define-color pic_edge alpha(@studio_black, 0.25);   /* outline of an ordinary button */
+@define-color pic_press alpha(@studio_black, 0.14);
+@define-color pic_line alpha(@studio_white, 0.55);   /* decoration only */
+
+/* Names PIC's shared styles read, above the theme */
+@define-color accent_bg_color @studio_black;
+@define-color accent_fg_color @studio_white;
+@define-color accent_color @studio_black;
+@define-color destructive_bg_color @studio_black;
+@define-color destructive_fg_color @studio_white;
+@define-color destructive_color @studio_black;
+@define-color error_bg_color @studio_black;
+@define-color error_fg_color @studio_white;
+@define-color error_color @studio_black;
+@define-color warning_bg_color @studio_black;
+@define-color warning_fg_color @studio_white;
+@define-color warning_color @studio_black;
+@define-color success_bg_color @studio_black;
+@define-color success_fg_color @studio_white;
+@define-color success_color @studio_black;
+@define-color window_bg_color @studio_beige;
+@define-color window_fg_color @studio_black;
+@define-color view_bg_color @studio_beige;
+@define-color view_fg_color @studio_black;
+/* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
+@define-color theme_bg_color @studio_beige;
+@define-color theme_fg_color @studio_black;
+@define-color card_bg_color @studio_raised;
+@define-color card_fg_color @studio_black;
+@define-color dialog_bg_color @studio_raised;
+@define-color dialog_fg_color @studio_black;
+@define-color popover_bg_color @studio_raised;
+@define-color popover_fg_color @studio_black;
+@define-color headerbar_bg_color @studio_bar;
+@define-color headerbar_fg_color @studio_black;
+@define-color sidebar_bg_color @studio_bar;
+@define-color sidebar_fg_color @studio_black;
+@define-color pic_toolbar_hover_bg alpha(currentColor, 0.13);
+@define-color pic_toolbar_active_bg alpha(currentColor, 0.24);
+@define-color pic_toolbar_checked_bg currentColor;
+@define-color pic_toolbar_checked_border transparent;
+@define-color pic_toolbar_focus currentColor;
+@define-color pic_filter_hover_bg @studio_raised;
+@define-color pic_filter_dim_fg @studio_soft_black;
+@define-color pic_thumb_status_bg alpha(@studio_black, 0.78);
+@define-color pic_thumb_status_fg @studio_white;
+@define-color pic_thumb_selection_bg @studio_black;
+@define-color pic_thumb_selection_fg @studio_white;
+@define-color pic_thumb_selection_ring @studio_white;
+@define-color pic_thumb_warning_bg @studio_black;
+@define-color pic_thumb_warning_hover_bg @studio_soft_black;
+@define-color pic_thumb_warning_fg @studio_white;
+@define-color pic_brand_logo_fg @studio_black;
+@define-color pic_brand_logo_dot @studio_black;
+@define-color pic_brand_dot_dark @studio_black;
+@define-color pic_rubberband_color @studio_black;
+@define-color pic_page_fill transparent;
+@define-color pic_choice @studio_black;
+@define-color pic_drop_target @studio_black;
+@define-color pic_overlay_frame @studio_white;
+@define-color pic_dashed_frame @studio_white;
+@define-color pic_frame_edge @studio_black;
+@define-color pic_loading_dot @studio_black;
+@define-color pic_editor_button_bg transparent;
+@define-color pic_editor_button_edge @panel_edge;
+@define-color pic_format_button_edge @panel_edge;
+@define-color pic_selected_focus @studio_black;
+@define-color pic_slider_handle @studio_white;
+@define-color pic_auto #DDB27E;
+/* On the black panels */
+@define-color pic_panel_bg @studio_black;
+@define-color pic_panel_fg @studio_white;
+@define-color pic_panel_accent @studio_beige;
+@define-color pic_panel_accent_text @studio_white;
+@define-color panel_edge alpha(@studio_white, 0.26);
+.brand-dot { background-color: @studio_black; }
+
+window { background-color: @studio_beige; color: @studio_black; }
+
+/* ---- Tooltips & scrollbars ---- */
+tooltip.background, tooltip {
+    background: @studio_black;
+    color: @studio_white;
+    border-radius: 6px;
+    box-shadow: none;
+}
+tooltip label { color: @studio_white; }
+scrollbar slider {
+    min-width: 3px;
+    min-height: 3px;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: alpha(@studio_black, 0.32);
+    background-clip: padding-box;
+}
+scrollbar slider:hover { background: alpha(@studio_black, 0.52); background-clip: padding-box; }
+scrollbar slider:active { background: alpha(@studio_black, 0.68); background-clip: padding-box; }
+
+/* ---- Header and title bars ---- */
+.layout-left-header, .layout-right-header {
+    background-color: @studio_bar;
+    background-image: none;
+    color: @studio_black;
+    border: none;
+    box-shadow: inset 0 -1px 0 @pic_line;
+}
+.layout-left-header button, .layout-right-header button {
+    color: @studio_black;
+    background: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+}
+.layout-left-header button:hover, .layout-right-header button:hover {
+    background: @studio_raised;
+    color: @studio_black;
+}
+.layout-left-header button:active, .layout-right-header button:active { background: @pic_press; }
+.layout-left-header button:focus-visible, .layout-right-header button:focus-visible {
+    outline: 2px solid @studio_black;
+    outline-offset: -2px;
+}
+.app-title { color: @studio_black; font-weight: 700; text-shadow: none; }
+
+/* ---- Sidebar ---- */
+.layout-left-column, .navigation-sidebar {
+    background: @studio_bar;
+    color: @studio_black;
+}
+.layout-left-column { border: none; box-shadow: inset -1px 0 0 @pic_line; }
+/* No ring: libadwaita draws a pale outline round the thumb. */
+.layout-left-column scrollbar slider {
+    background: alpha(@studio_black, 0.30);
+    background-clip: padding-box;
+    outline-color: transparent;
+}
+.layout-left-column scrollbar slider:hover { background: alpha(@studio_black, 0.50); background-clip: padding-box; }
+.layout-left-column scrollbar slider:active { background: alpha(@studio_black, 0.65); background-clip: padding-box; }
+.navigation-sidebar row {
+    color: @studio_black;
+    border-radius: 6px;
+}
+.navigation-sidebar .compact-sidebar-button,
+.navigation-sidebar .compact-sidebar-option { color: @studio_black; }
+.navigation-sidebar row:hover,
+.navigation-sidebar .compact-sidebar-button:hover,
+.navigation-sidebar .compact-sidebar-option:hover {
+    background: @studio_raised;
+    color: @studio_black;
+}
+.navigation-sidebar row:selected {
+    background-color: @studio_black;
+    background-image: none;
+    color: @studio_white;
+    box-shadow: none;
+}
+.navigation-sidebar row:focus-visible {
+    outline: 2px solid @studio_black;
+    outline-offset: -2px;
+}
+.navigation-sidebar .heading,
+.navigation-sidebar .dim-label,
+.navigation-sidebar .folder-count,
+.navigation-sidebar .sidebar-section-heading-title,
+.folder-disclosure,
+.sidebar-count { color: @studio_soft_black; opacity: 1; }
+.navigation-sidebar .sidebar-section-heading-title { font-weight: 700; }
+.sidebar-count { font-variant-numeric: tabular-nums; }
+.navigation-sidebar row:selected .sidebar-count,
+.navigation-sidebar row:selected .folder-count,
+.navigation-sidebar row:selected .dim-label,
+.navigation-sidebar row:selected .folder-disclosure { color: @studio_white; }
+/* The folder being browsed keeps the frame's text: the shared sidebar style
+   (sidebar_action_consistency.css, above every theme) removes its fill. */
+.navigation-sidebar row.sidebar-scroll-location:not(:selected) {
+    background: @studio_raised;
+    color: @studio_black;
+    box-shadow: none;
+}
+
+/* Search */
+.search-field {
+    min-height: 34px;
+    border-radius: 8px;
+    border: none;
+    background: @studio_raised;
+    box-shadow: inset 0 0 0 1px @studio_raised;
+    color: @studio_black;
+}
+.search-field:focus-within {
+    box-shadow: inset 0 0 0 1px @studio_black, 0 0 0 1px @studio_black;
+}
+.search-field image { color: @studio_soft_black; }
+.search-field entry {
+    background: transparent;
+    color: @studio_black;
+    caret-color: @studio_black;
+    box-shadow: none;
+}
+
+/* ---- Gallery, albums, photo tiles ---- */
+.photo-grid { background: @studio_beige; color: @studio_black; }
+.gallery-content-surface { background: @studio_beige; }
+.group-heading-bar { background: transparent; padding: 0; }
+.section-heading-box { margin-top: 14px; margin-bottom: 7px; }
+.section-heading, .folder-section-title {
+    color: @studio_black;
+    font-weight: 700;
+    text-shadow: none;
+}
+.group-heading-bar .dim-label { color: @studio_soft_black; opacity: 0.9; }
+.folder-section-count, .folder-section-icon { color: @studio_soft_black; }
+.folder-section-separator { background: @pic_line; }
+.section-more-btn {
+    color: @studio_black;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+}
+.section-more-btn:hover { background: @studio_raised; color: @studio_black; }
+.section-more-btn:focus-visible { outline: 2px solid @studio_black; outline-offset: 1px; }
+.photo-frame { box-shadow: none; }
+.photo-tile {
+    border: 2px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    box-shadow: none;
+}
+.thumbnail { border-radius: 2px; }
+.missing-thumbnail { background: transparent; }
+.photo-tile:hover { border-color: alpha(@studio_black, 0.55); box-shadow: none; }
+.folder-photo-selected.photo-tile,
+gridview.section-grid > child:selected .photo-tile,
+gridview.section-grid > item:selected .photo-tile {
+    border-color: @studio_black;
+    box-shadow: none;
+}
+.folder-photo-selected .selection-badge { opacity: 1; }
+.selection-badge {
+    color: @studio_white;
+    background-color: @studio_black;
+    background-image: none;
+    box-shadow: none;
+}
+listview.folder-stream { background: transparent; padding: 0 20px 24px 20px; }
+listview.folder-stream > row,
+listview.folder-stream > row:hover,
+listview.folder-stream > row:selected,
+listview.folder-stream > row:focus,
+listview.folder-stream > row:active {
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    background-image: none;
+    outline: none;
+    box-shadow: none;
+}
+.folder-section-header, .folder-photo-row { background: transparent; }
+gridview.section-grid > child,
+gridview.section-grid > item,
+gridview.section-grid > child:selected,
+gridview.section-grid > item:selected {
+    background: transparent;
+    box-shadow: none;
+}
+.photo-tile:focus-visible,
+gridview.section-grid > child:focus-visible .photo-tile,
+gridview.section-grid > item:focus-visible .photo-tile {
+    outline: 2px solid @studio_black;
+    outline-offset: 2px;
+}
+
+/* A selected photo has its line already; the keyboard's own outline is only
+   for a photo that is not selected. */
+.folder-photo-selected.photo-tile:focus-visible,
+gridview.section-grid > child:selected:focus-visible .photo-tile,
+gridview.section-grid > item:selected:focus-visible .photo-tile { outline: none; }
+
+/* ---- Edit / collage panel surfaces ---- */
+.edit-panel-pages, .edit-body-paned, .edit-preview,
+.edit-adjustment-group, .overlay-list,
+.collage-editor-paned, .collage-footer {
+    background-color: @studio_beige;
+    color: @studio_black;
+}
+.overlay-list {
+    border: 1px solid @pic_edge;
+    border-radius: 6px;
+    box-shadow: none;
+}
+.edit-section-label { color: @studio_soft_black; font-weight: 700; }
+.overlay-list row:selected { background: @editor_selected_bg; color: @editor_selected_fg; }
+paned.edit-body-paned > separator,
+paned.collage-editor-paned > separator { background: transparent; border: none; box-shadow: none; }
+
+/* ---- Info / action bar ---- */
+.photo-info-bar {
+    background-color: @studio_bar;
+    background-image: none;
+    color: @studio_black;
+    border: none;
+    box-shadow: inset 0 -1px 0 @pic_line;
+}
+.info-preview {
+    background: @studio_bar;
+    border-radius: 5px;
+    border: none;
+    box-shadow: 0 0 0 1px @pic_edge;
+}
+.info-title, .metric-val { color: @studio_black; }
+.metric-key, .photo-info-bar .dim-label { color: @studio_soft_black; opacity: 1; }
+.photo-info-bar .photo-action-button {
+    color: @studio_black;
+    background: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+}
+.photo-info-bar .photo-action-button:hover { background: @studio_raised; color: @studio_black; }
+.photo-info-bar .photo-action-button:active { background: @pic_press; }
+.photo-info-bar .photo-action-button:checked {
+    background-color: @studio_black;
+    background-image: none;
+    color: @studio_white;
+    box-shadow: none;
+}
+/* On the icon and label: toolbar_actions.css, above every theme, makes the
+   button itself inherit the bar's text colour. */
+button.pic-toolbar-action:checked:not(.compare-action):not(.compare-pin) image,
+button.pic-toolbar-action:checked:not(.compare-action):not(.compare-pin) label,
+button.pic-toolbar-action.properties-active image,
+button.pic-toolbar-action.properties-active label,
+menubutton.pic-toolbar-action > button:checked image,
+menubutton.pic-toolbar-action > button:checked label { color: @studio_white; }
+.photo-info-bar button:focus-visible { outline: 2px solid @studio_black; outline-offset: -2px; }
+.photo-info-bar separator.infobar-group-separator { background: transparent; }
+
+/* ---- Sliders ---- */
+scale trough {
+    min-height: 4px;
+    min-width: 4px;
+    border-radius: 2px;
+    background: alpha(@studio_black, 0.25);
+    box-shadow: none;
+}
+scale highlight {
+    border-radius: 2px;
+    background: @studio_black;
+    background-image: none;
+}
+scale slider {
+    min-width: 16px;
+    min-height: 16px;
+    margin: -6px;
+    border-radius: 50%;
+    border: none;
+    background-color: @studio_black;
+    background-image: none;
+    box-shadow: none;
+}
+scale slider:hover { background-color: @studio_soft_black; }
+scale slider:active { background-color: @studio_black; box-shadow: 0 0 0 2px @studio_raised; }
+scale:focus-visible slider { box-shadow: 0 0 0 2px @studio_beige, 0 0 0 4px @studio_black; }
+scale:disabled { opacity: 0.45; }
+
+/* Sliders on the bars */
+.photo-info-bar scale trough, .edit-mode-toolbar scale trough, .layout-left-header scale trough {
+    background: alpha(@studio_black, 0.25);
+    box-shadow: none;
+}
+.photo-info-bar scale highlight, .edit-mode-toolbar scale highlight, .layout-left-header scale highlight {
+    background: @studio_black;
+}
+
+/* ---- Switches, checks, radios, progress ---- */
+switch {
+    border-radius: 999px;
+    background: alpha(@studio_black, 0.2);
+    box-shadow: none;
+    color: transparent;
+}
+switch:checked { background: @studio_black; box-shadow: none; }
+switch slider {
+    border-radius: 50%;
+    margin: 2px;
+    background: @studio_black;
+    box-shadow: none;
+}
+check, radio {
+    border-radius: 4px;
+    background: @studio_beige;
+    box-shadow: inset 0 0 0 1px @pic_edge;
+}
+radio { border-radius: 50%; }
+check:checked, radio:checked {
+    background: @studio_black;
+    color: @studio_white;
+    box-shadow: inset 0 0 0 1px @pic_edge;
+}
+progressbar trough { border-radius: 3px; min-height: 6px; background: alpha(@studio_black, 0.25); }
+progressbar progress { border-radius: 3px; background: @studio_black; }
+
+/* ---- Buttons: secondary (work area) ---- */
+.crop-aspect-button, .crop-orientation-row button,
+.crop-action-row button.crop-apply-button, .crop-action-row button.crop-reset-button,
+.collage-layout-tile, .collage-tabs > button,
+.collage-compact-choice, .edit-fit-row button,
+.overlay-anchor-row button, .quick-fix-row button,
+button.clear-action-button,
+.collage-footer button,
+.edit-panel-pages button.pill,
+dropdown > button, combobox button {
+    color: @studio_black;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+}
+.crop-aspect-button:hover, .crop-orientation-row button:hover,
+.crop-action-row button.crop-apply-button:hover, .crop-action-row button.crop-reset-button:hover,
+.collage-layout-tile:hover, .collage-tabs > button:hover,
+.collage-compact-choice:hover, .edit-fit-row button:hover,
+.overlay-anchor-row button:hover, .quick-fix-row button:hover,
+button.clear-action-button:hover,
+.collage-footer button:hover,
+dropdown > button:hover, combobox button:hover {
+    background-color: @studio_raised;
+    color: @studio_black;
+}
+.crop-aspect-button:active, .crop-orientation-row button:active,
+.crop-action-row button.crop-apply-button:active, .crop-action-row button.crop-reset-button:active,
+.collage-layout-tile:active, .collage-tabs > button:active,
+.collage-compact-choice:active, .edit-fit-row button:active,
+.overlay-anchor-row button:active, .quick-fix-row button:active,
+button.clear-action-button:active,
+.collage-footer button:active,
+dropdown > button:active, combobox button:active {
+    color: @studio_black;
+    background-image: none;
+    background-color: @pic_press;
+    box-shadow: none;
+}
+
+/* Chosen: solid black. Covers every toggle group,
+   including the collage Orientation and Photo scaling rows. */
+.crop-aspect-button:checked, .crop-orientation-row button:checked,
+.collage-layout-tile:checked, .collage-tabs > button:checked,
+.collage-compact-choice:checked, .collage-compact-choice.active, .collage-compact-choice.selected,
+.edit-fit-row button:checked, .edit-fit-row button.active,
+.overlay-anchor-row button:checked, .quick-fix-row button:checked,
+.one-to-one-btn:checked, .photo-action-button:checked,
+.collage-footer button:checked {
+    color: @studio_white;
+    background-color: @studio_black;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+.crop-aspect-button:checked:hover, .crop-orientation-row button:checked:hover,
+.collage-layout-tile:checked:hover, .collage-tabs > button:checked:hover,
+.collage-compact-choice:checked:hover, .edit-fit-row button:checked:hover,
+.overlay-anchor-row button:checked:hover, .quick-fix-row button:checked:hover,
+.one-to-one-btn:checked:hover, .photo-action-button:checked:hover {
+    background-color: @studio_soft_black;
+}
+.crop-aspect-button:disabled, .crop-orientation-row button:disabled,
+.collage-layout-tile:disabled, .collage-tabs > button:disabled,
+.collage-compact-choice:disabled, .edit-fit-row button:disabled { opacity: 0.45; }
+.crop-action-row button:disabled { opacity: 0.45; }
+.crop-aspect-button:focus-visible, .crop-orientation-row button:focus-visible,
+.collage-layout-tile:focus-visible, .collage-tabs > button:focus-visible,
+.collage-compact-choice:focus-visible, .edit-fit-row button:focus-visible,
+.overlay-anchor-row button:focus-visible, .quick-fix-row button:focus-visible,
+.collage-footer button:focus-visible, button.clear-action-button:focus-visible {
+    outline: 2px solid @studio_black;
+    outline-offset: 1px;
+}
+
+/* ---- Buttons: primary ---- */
+button.suggested-action,
+button.crop-apply-button,
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-done,
+.collage-footer button.suggested-action,
+.collage-footer button.collage-create-button,
+.collage-footer > button:last-child {
+    color: @studio_white;
+    background-color: @studio_black;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    font-weight: 600;
+    box-shadow: none;
+}
+button.suggested-action:hover,
+button.crop-apply-button:hover,
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-done:hover,
+.collage-footer button.suggested-action:hover,
+.collage-footer button.collage-create-button:hover,
+.collage-footer > button:last-child:hover {
+    color: @studio_white;
+    background-color: @studio_soft_black;
+}
+button.suggested-action:active,
+button.crop-apply-button:active,
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-done:active,
+.collage-footer button.suggested-action:active,
+.collage-footer > button:last-child:active {
+    color: @studio_white;
+    background-image: none;
+    background-color: @studio_soft_black;
+    box-shadow: none;
+}
+button.suggested-action:disabled,
+button.crop-apply-button:disabled,
+.collage-footer > button:last-child:disabled {
+    color: @studio_soft_black;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+button.suggested-action:focus-visible, button.crop-apply-button:focus-visible,
+.collage-footer > button:last-child:focus-visible {
+    outline: 2px solid @studio_black;
+    outline-offset: 2px;
+}
+
+/* Deleting and closing: a bold black outline, never a fill, so it cannot be
+   taken for the main button. */
+button.destructive-action {
+    color: @studio_black;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    font-weight: 600;
+    box-shadow: inset 0 0 0 2px @studio_black;
+}
+button.destructive-action:hover { background-color: alpha(@studio_black, 0.14); }
+button.destructive-action:active { background-color: alpha(@studio_black, 0.26); }
+button.destructive-action:disabled { color: @studio_soft_black; box-shadow: inset 0 0 0 1px @pic_line; }
+
+/* Message dialogs: the plain answer needs its own surface, because the shared
+   rule gives it the page colour, which is also the dialog's. */
+dialog.alert .response-area button.text-button:not(.destructive-action):not(.suggested-action) {
+    color: @studio_black;
+    background-color: transparent;
+}
+dialog.alert .response-area button.text-button:not(.destructive-action):not(.suggested-action):hover {
+    background-color: @studio_raised;
+}
+dialog.alert .response-area button.text-button.suggested-action {
+    color: @studio_white;
+    background-color: @studio_black;
+}
+
+/* ---- Collage panel ---- */
+.collage-editor-paned button.flat {
+    min-height: 28px;
+    padding: 3px 6px;
+    color: @studio_black;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+    font-size: 12px;
+    font-weight: 400;
+}
+.collage-editor-paned button.flat:hover {
+    background-color: @studio_raised;
+}
+.collage-editor-paned button.flat:active {
+    background-image: none;
+    background-color: @pic_press;
+    box-shadow: none;
+}
+.collage-editor-paned button.flat:focus-visible { outline: 2px solid @studio_black; outline-offset: 1px; }
+
+/* Linked segmented groups (Orientation, Photo scaling): one continuous control */
+.collage-editor-paned .linked > button.collage-compact-choice { border-radius: 0; }
+.collage-editor-paned .linked > button.collage-compact-choice:first-child { border-radius: 6px 0 0 6px; }
+.collage-editor-paned .linked > button.collage-compact-choice:last-child { border-radius: 0 6px 6px 0; }
+.collage-editor-paned .linked > button.collage-compact-choice:only-child { border-radius: 6px; }
+.collage-editor-paned .linked > button.collage-compact-choice { min-width: 68px; }
+
+button.collage-layout-tile:checked {
+    color: @studio_white;
+    background-color: @studio_black;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+button.collage-layout-tile:checked:focus-visible { outline: 2px solid @studio_black; }
+
+/* Colour swatches: hairline edge; selected gets a gap ring */
+button.collage-color-swatch {
+    border: none;
+    border-radius: 6px;
+    background-image: none;
+    box-shadow: inset 0 0 0 1px @pic_edge;
+}
+button.collage-color-swatch:hover { box-shadow: inset 0 0 0 1px @pic_edge; }
+button.collage-color-swatch:checked {
+    border: none;
+    box-shadow: inset 0 0 0 1px @pic_edge, 0 0 0 1px @studio_black;
+}
+button.collage-color-swatch:focus-visible { outline: 2px solid @studio_black; outline-offset: 3px; }
+
+.collage-footer {
+    background: @studio_beige;
+    color: @studio_black;
+    border: none;
+}
+
+/* ---- Editor toolbar (frame) ----
+   Flush under the header, so the frame is one piece with no strip around it. */
+.edit-mode-root { background: @studio_beige; }
+.edit-mode-toolbar {
+    background-color: @studio_bar;
+    background-image: none;
+    color: @studio_black;
+    margin: 0;
+    padding: 6px 12px;
+    border: none;
+    border-radius: 0;
+    box-shadow: inset 0 1px 0 @pic_line;
+}
+.edit-mode-toolbar .edit-panel-tabs {
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.edit-mode-toolbar .edit-panel-tabs > button.flat {
+    min-height: 32px;
+    color: @studio_soft_black;
+    background: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+}
+.edit-mode-toolbar .edit-panel-tabs > button.flat label,
+.edit-mode-toolbar .edit-panel-tabs > button.flat image { color: inherit; }
+.edit-mode-toolbar .edit-panel-tabs > button.flat:hover {
+    background: @studio_raised;
+    color: @studio_black;
+}
+.edit-mode-toolbar .edit-panel-tabs > button.flat:checked,
+.edit-mode-toolbar .edit-panel-tabs > button.flat:checked:hover {
+    color: @studio_white;
+    background-color: @studio_black;
+    background-image: none;
+    box-shadow: none;
+}
+.edit-mode-toolbar .edit-panel-tabs > button.flat:focus-visible {
+    outline: 2px solid @studio_black;
+    outline-offset: -2px;
+}
+.edit-mode-toolbar .edit-panel-tabs > button.flat:disabled { opacity: 0.45; }
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-icon-button {
+    color: @studio_black;
+    background: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+}
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-icon-button:hover { background: @studio_raised; color: @studio_black; }
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-icon-button:active { background: @pic_press; }
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-icon-button:disabled { opacity: 0.4; }
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-icon-button:focus-visible { outline: 2px solid @studio_black; }
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-done {
+    border-radius: 6px;
+}
+.edit-mode-toolbar .edit-toolbar-actions separator.edit-toolbar-divider { background-color: alpha(@studio_black, 0.18); }
+.edit-mode-toolbar .edit-history-group.linked {
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.edit-mode-toolbar .edit-history-group.linked button.edit-toolbar-icon-button { border-radius: 6px; }
+/* Selected editor panel controls (tools, format and crop toggles, layer
+ * rows) use the same solid selection as the crop buttons. */
+@define-color editor_selected_bg @studio_beige;
+@define-color editor_selected_fg @studio_black;
+
+/* ---- Text fields ---- */
+.edit-panel-pages entry, .collage-editor-paned entry, .settings-window entry,
+dialog entry, spinbutton {
+    min-height: 30px;
+    color: @studio_black;
+    background: @studio_beige;
+    border: none;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px @pic_edge;
+}
+.edit-panel-pages entry:focus-within, .collage-editor-paned entry:focus-within,
+.settings-window entry:focus-within, dialog entry:focus-within, spinbutton:focus-within {
+    box-shadow: inset 0 0 0 1px @studio_black, 0 0 0 1px @studio_black;
+}
+
+/* ---- Menus, popovers, dialogs ---- */
+popover > contents {
+    background: @studio_beige;
+    color: @studio_black;
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px @pic_edge;
+}
+popover modelbutton, popover row { border-radius: 5px; }
+popover modelbutton:hover, popover row:hover, popover row:selected {
+    background: @studio_black;
+    color: @studio_white;
+}
+.photo-context-menu, .photo-context-menu viewport,
+.photo-actions-menu, .photo-actions-menu > contents,
+.settings-window, .settings-page, dialog > box {
+    background: @studio_beige;
+    color: @studio_black;
+}
+.photo-context-menu {
+    border: none;
+    border-radius: 10px;
+    padding: 4px;
+    box-shadow: 0 0 0 1px @pic_edge;
+}
+.album-context-menu > contents,
+.pic-folder-context-menu > contents,
+.sidebar-section-tooltip-menu > contents,
+.photo-actions-popover > contents {
+    border: none;
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px @pic_edge;
+}
+.photo-actions-menu { background: transparent; border: none; box-shadow: none; }
+.photo-actions-menu .photo-action-button image { opacity: 1; }
+.photo-actions-popover > contents { background: @studio_beige; padding: 0; }
+.photo-actions-menu .photo-actions-menu-row button.photo-action-button,
+.photo-actions-menu .photo-actions-menu-row menubutton > button {
+    color: @studio_black;
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+.photo-actions-menu .photo-actions-menu-row button.photo-action-button:hover,
+.photo-actions-menu .photo-actions-menu-row menubutton > button:hover {
+    color: @studio_black;
+    background: @studio_raised;
+}
+.photo-actions-menu .photo-actions-menu-row button.photo-action-button:checked {
+    color: @studio_white;
+    background: @studio_black;
+}
+.photo-context-menu button { color: @studio_black; border: none; border-radius: 5px; box-shadow: none; }
+.photo-context-menu button:hover,
+.photo-context-menu .photo-context-item:hover,
+.photo-context-menu .photo-context-submenu > button:hover,
+.album-context-menu button:hover,
+.pic-folder-context-menu button.folder-context-action:hover,
+.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:hover {
+    background: @studio_black;
+    background-color: @studio_black;
+    color: @studio_white;
+}
+.settings-window headerbar {
+    background-color: @studio_bar;
+    background-image: none;
+    color: @studio_black;
+}
+.screensaver-settings-window {
+    background: @studio_beige;
+    color: @studio_black;
+}
+.settings-window headerbar label,
+.screensaver-settings-window headerbar label { color: @studio_black; }
+.settings-window .heading, .settings-window .title-1, .settings-window .title-2,
+.settings-window .title-3, .settings-window .title-4 { color: @studio_black; }
+.settings-window .dim-label { color: @studio_soft_black; opacity: 1; }
+.scroll-scrub-date {
+    padding: 7px 12px;
+    background: @studio_beige;
+    color: @studio_black;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px @pic_edge;
+}
+
+/* ---- Status and media badges ---- */
+.offline-badge, .sidebar-offline-badge {
+    color: @studio_white;
+    background: @studio_black;
+    border-radius: 4px;
+}
+.favorite-btn.active, .favorite-btn.active image, .favorite-badge { color: @studio_black; }
+.edited-badge { color: @studio_soft_black; }
+
+/* ---- Album cards: image-led ---- */
+.albums-home-grid > flowboxchild { padding: 0; margin: 0; min-height: 0; }
+button.album-card {
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+}
+button.album-card:hover, button.album-card:active {
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+button.album-card:focus-visible { outline: 2px solid @studio_black; outline-offset: 2px; }
+
+/* Properties inspector */
+.scrapbook-inspector-page {
+    background: @studio_beige;
+    color: @studio_black;
+}
+.scrapbook-inspector-body { padding-bottom: 16px; }
+.scrapbook-inspector-page .scrapbook-inspector-preview {
+    background: transparent;
+}
+.scrapbook-inspector-page .dim-label {
+    color: @studio_soft_black;
+    opacity: 1;
+}
+.scrapbook-inspector-page .properties-section-heading,
+.scrapbook-inspector-page .scrapbook-inspector-paper-title {
+    color: @studio_black;
+    font-weight: 700;
+}
+.scrapbook-inspector-page .scrapbook-inspector-location,
+.scrapbook-inspector-page .properties-section,
+.scrapbook-inspector-page .scrapbook-inspector-metadata + .scrapbook-inspector-metadata {
+    border-color: @pic_line;
+}
+.scrapbook-inspector-page .scrapbook-note-edit {
+    background-color: @studio_beige;
+    color: @studio_black;
+    border: 1px solid @pic_line;
+    box-shadow: none;
+}
+.scrapbook-inspector-page .scrapbook-note-edit text {
+    background-color: transparent;
+    color: @studio_black;
+}
+.scrapbook-inspector-page .scrapbook-note-edit:focus-within {
+    border-color: @studio_black;
+    outline: 2px solid alpha(@studio_black, 0.5);
+    outline-offset: 1px;
+}
+
+/* Paint the filter surface explicitly so its text never inherits another colour. */
+.metadata-filter-panel { background-color: @studio_beige; }
+.metadata-filter-panel,
+.metadata-filter-panel label,
+.metadata-filter-value-choices checkbutton,
+.metadata-filter-value-choices checkbutton label {
+    color: @studio_black;
+}
+.metadata-filter-panel .dim-label { color: @studio_soft_black; opacity: 1; }
+
+.metadata-filter-panel button,
+.metadata-filter-panel button label,
+.metadata-filter-panel checkbutton,
+.metadata-filter-panel checkbutton label,
+.metadata-filter-panel entry,
+.metadata-filter-panel entry text {
+    color: @studio_black;
+}
+
+
+
+/* ---- Studio's own details ---- */
+
+/* An ordinary button: see-through with a thin outline. Icon buttons in the
+   bars stay bare, as in every PIC theme. */
+.crop-aspect-button:not(:checked), .crop-orientation-row button:not(:checked),
+.crop-action-row button.crop-reset-button,
+.collage-layout-tile:not(:checked), .collage-tabs > button:not(:checked),
+.collage-compact-choice:not(:checked), .edit-fit-row button:not(:checked),
+.overlay-anchor-row button:not(:checked), .quick-fix-row button:not(:checked),
+button.clear-action-button,
+.collage-footer button:not(.suggested-action):not(.collage-create-button),
+.collage-editor-paned button.flat:not(:checked),
+.edit-panel-pages button.pill,
+.settings-window button.text-button:not(.suggested-action):not(.destructive-action):not(:checked),
+dialog button.text-button:not(.suggested-action):not(.destructive-action):not(:checked),
+dropdown > button, combobox button { box-shadow: inset 0 0 0 1px @pic_edge; }
+.settings-window button.text-button:not(.suggested-action):not(.destructive-action):not(:checked),
+dialog button.text-button:not(.suggested-action):not(.destructive-action):not(:checked) { background-color: transparent; }
+.settings-window button.text-button:not(.suggested-action):not(.destructive-action):not(:checked):hover,
+dialog button.text-button:not(.suggested-action):not(.destructive-action):not(:checked):hover { background-color: @pic_press; }
+
+button:focus-visible, row:focus-visible, entry:focus-visible { outline-color: @studio_black; }
+/* Focus shows white where the button itself is black. */
+.navigation-sidebar row:selected:focus-visible,
+.edit-mode-toolbar .edit-panel-tabs > button.flat:checked:focus-visible,
+.photo-info-bar .photo-action-button:checked:focus-visible {
+    outline: 2px solid @studio_white;
+    outline-offset: -4px;
+}
+
+/* The photo stands on the sidebar's colour in the viewer and the editor, so
+   the window is one piece and opening Edit changes nothing behind it. */
+.lightbox-backdrop, .lightbox-picture.photo-grid, .edit-preview {
+    background: @studio_bar;
+    color: @studio_black;
+}
+
+.navigation-sidebar row:selected image,
+popover row:selected label, popover row:selected image { color: @studio_white; }
+/* The search results are a menu, not a bar. */
+popover .navigation-sidebar { background: transparent; }
+
+switch { background: transparent; box-shadow: inset 0 0 0 1px alpha(@studio_black, 0.55); }
+switch:checked { background: @studio_black; box-shadow: none; }
+switch:checked slider { background: @studio_white; }
+check, radio { background: transparent; box-shadow: inset 0 0 0 1px alpha(@studio_black, 0.55); }
+check:checked, radio:checked { background: @studio_black; color: @studio_white; box-shadow: none; }
+
+/* Thin white lines where one area meets the next. */
+.photo-info-bar { box-shadow: inset 0 1px 0 @pic_line; }
+.edit-mode-toolbar { box-shadow: inset 0 -1px 0 @pic_line; }
+.search-field { box-shadow: inset 0 0 0 1px @pic_line; }
+.search-field:focus-within { box-shadow: inset 0 0 0 2px @studio_black; }
+
+/* Menus and dialogs: one step lighter than the page. */
+popover > contents, .photo-context-menu, .photo-context-menu viewport,
+.photo-actions-popover > contents,
+dialog.alert .sheet.background, dialog.alert .message-area, dialog.alert .response-area { background-color: @studio_raised; }
+dialog .linked > button:checked, .settings-window .linked > button:checked {
+    background-color: @studio_black;
+    color: @studio_white;
+}
+.pic-editor-panel .overlay-list row:selected label,
+.pic-editor-panel .overlay-list row:selected image { color: @studio_white; }
+popover.sidebar-section-tooltip-menu > contents { background-color: @studio_black; color: @studio_white; }
+/* In a menu, deleting is a row like the others. */
+popover button.destructive-action, .photo-context-menu button.destructive-action { box-shadow: none; }
+
+/* ---- Daylight over the whole window ----
+   A light mesh: soft pools of warm sun, golden glow and shade that melt into each
+   other. The window paints it; sidebar, bars and pages are see-through. */
+window.background {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 46.0% 62.0% at 4.0% -6.0%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 34.0% 46.0% at 60.0% 34.0%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 42.0% 52.0% at 30.0% 72.0%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 34.0% 46.0% at 96.0% 4.0%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 48.0% 58.0% at 104.0% 104.0%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 32.0% 44.0% at -6.0% 108.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 30.0% 40.0% at 44.0% 2.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+.sidebar-pane, .content-pane,
+.layout-left-header, .layout-right-header, .sidebar-pane .layout-left-column, .navigation-sidebar,
+.photo-info-bar, .photo-grid, .gallery-content-surface,
+.edit-mode-root, .edit-mode-toolbar, .edit-panel-pages, .edit-body-paned, .edit-preview, .edit-adjustment-group,
+.scrapbook-inspector.background,
+.collage-editor-paned, .collage-footer, .scrapbook-inspector-page,
+.settings-window headerbar, .settings-window .settings-page {
+    background-color: transparent;
+    background-image: none;
+}
+/* What lies over the photo grid paints its own part of the same daylight. The
+   numbers are the window's, converted to the part's place in a 1911 x 1080
+   window with a 313 px sidebar, 46 px header, 57 px InfoBar and 78 px strip;
+   at other sizes the parts meet a little less exactly. */
+/* Viewer (the editor stands on it) and Compare. */
+.lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 68.5% at -14.8% -11.3%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 50.8% at 52.2% 32.9%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 57.5% at 16.3% 74.9%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 50.8% at 95.2% -0.3%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 64.1% at 104.8% 110.3%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 48.6% at -26.8% 114.7%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 44.2% at 33.0% -2.5%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+.compare-view .lightbox-backdrop, .compare-view .lightbox-picture.photo-grid {
+    background-color: transparent;
+    background-image: none;
+}
+.photo-info-bar.photostrip {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 858.5% at -14.8% -1294.6%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 636.9% at 52.2% -740.8%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 720.0% at 16.3% -214.6%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 636.9% at 95.2% -1156.2%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 803.1% at 104.8% 228.5%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 609.2% at -26.8% 283.8%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 553.8% at 33.0% -1183.8%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+/* Immersive Mode slides the sidebar and the bars in over the photos. */
+.layout-left-column {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 280.8% 62.0% at 24.4% -6.0%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 207.6% 46.0% at 366.3% 34.0%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 256.4% 52.0% at 183.2% 72.0%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 207.6% 46.0% at 586.1% 4.0%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 293.1% 58.0% at 635.0% 104.0%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 195.4% 44.0% at -36.6% 108.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 183.2% 40.0% at 268.6% 2.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+revealer > .layout-right-header {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 1455.7% at -14.8% -140.9%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 1080.0% at 52.2% 798.3%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 1220.9% at 16.3% 1690.4%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 1080.0% at 95.2% 93.9%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 1361.7% at 104.8% 2441.7%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 1033.0% at -26.8% 2535.7%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 939.1% at 33.0% 47.0%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+revealer > .photo-info-bar:not(.photostrip) {
+    background-color: @studio_beige;
+    background-image:
+        radial-gradient(ellipse 55.0% 1174.7% at -14.8% -1908.4%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 871.6% at 52.2% -1150.5%, alpha(@studio_sun, 0.85) 0%, alpha(@studio_sun, 0.68) 25%, alpha(@studio_sun, 0.36) 50%, alpha(@studio_sun, 0.09) 76%, alpha(@studio_sun, 0.00) 100%),
+        radial-gradient(ellipse 50.2% 985.3% at 16.3% -430.5%, alpha(@studio_glow, 0.85) 0%, alpha(@studio_glow, 0.68) 25%, alpha(@studio_glow, 0.36) 50%, alpha(@studio_glow, 0.09) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 40.7% 871.6% at 95.2% -1718.9%, alpha(@studio_glow, 0.60) 0%, alpha(@studio_glow, 0.48) 25%, alpha(@studio_glow, 0.25) 50%, alpha(@studio_glow, 0.07) 76%, alpha(@studio_glow, 0.00) 100%),
+        radial-gradient(ellipse 57.4% 1098.9% at 104.8% 175.8%, alpha(@studio_shade, 0.80) 0%, alpha(@studio_shade, 0.64) 25%, alpha(@studio_shade, 0.34) 50%, alpha(@studio_shade, 0.09) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 38.3% 833.7% at -26.8% 251.6%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%),
+        radial-gradient(ellipse 35.9% 757.9% at 33.0% -1756.8%, alpha(@studio_shade, 0.40) 0%, alpha(@studio_shade, 0.32) 25%, alpha(@studio_shade, 0.17) 50%, alpha(@studio_shade, 0.04) 76%, alpha(@studio_shade, 0.00) 100%);
+}
+/* Secondary text where the shade is deepest. */
+.scrapbook-inspector-page .dim-label { color: mix(@studio_soft_black, @studio_black, 0.7); }
+.home-cinema-summary { color: @studio_black; opacity: 0.85; }
+
+/* ---- Black panels ----
+   Sidebar, tools panel, bottom bar and Properties: white on black (18:1),
+   beige for whatever is chosen. The light shows in the gaps between them. */
+.sidebar-pane .layout-left-column, .layout-left-column,
+.compact-sidebar-dock > box,
+.edit-panel-pages,
+.photo-info-bar:not(.photostrip), revealer > .photo-info-bar:not(.photostrip),
+.scrapbook-inspector.background {
+    background-color: @studio_black;
+    background-image: none;
+    color: @studio_white;
+    border: none;
+    border-radius: 16px;
+    box-shadow: none;
+}
+.layout-left-column { margin: 12px 0 12px 12px; }
+.photo-info-bar:not(.photostrip) { margin: 0 12px 12px 12px; padding-left: 6px; padding-right: 6px; }
+.edit-panel-pages { margin: 12px 0 12px 12px; }
+.scrapbook-inspector.background { margin: 12px 12px 12px 0; }
+.compact-sidebar-dock { background: transparent; }
+.compact-sidebar-dock > box { margin: 12px 0; border-radius: 0 16px 16px 0; }
+.compact-resize-handle, .sidebar-row-backdrop { border-right-color: transparent; }
+paned.edit-body-paned > separator { border-left-color: transparent; }
+
+/* Sidebar */
+.layout-left-column .layout-left-header, .compact-sidebar-dock .layout-left-header {
+    background: transparent;
+    color: @studio_white;
+    box-shadow: none;
+}
+.layout-left-column .layout-left-header button, .compact-sidebar-dock .layout-left-header button,
+.layout-left-column .app-title { color: @studio_white; }
+.layout-left-column .layout-left-header button:hover,
+.compact-sidebar-dock .layout-left-header button:hover { background: alpha(@studio_white, 0.12); }
+.navigation-sidebar.compact-sidebar-dock .heading { color: @studio_white; }
+.layout-left-column .brand-dot, .compact-sidebar-dock .brand-dot { background-color: @studio_beige; }
+.layout-left-column .navigation-sidebar, .navigation-sidebar.compact-sidebar-dock { color: @studio_white; }
+.layout-left-column .navigation-sidebar row,
+.compact-sidebar-dock .compact-sidebar-button,
+.compact-sidebar-dock .compact-sidebar-option { color: @studio_white; }
+.layout-left-column .navigation-sidebar .heading,
+.layout-left-column .navigation-sidebar .dim-label,
+.layout-left-column .navigation-sidebar .folder-count,
+.layout-left-column .folder-disclosure,
+.layout-left-column .sidebar-count { color: @studio_beige; }
+.layout-left-column .navigation-sidebar row:selected {
+    background-color: @studio_beige;
+    color: @studio_black;
+}
+.layout-left-column .navigation-sidebar row:selected label,
+.layout-left-column .navigation-sidebar row:selected image,
+.layout-left-column .navigation-sidebar row:selected .sidebar-count,
+.layout-left-column .navigation-sidebar row:selected .folder-count,
+.layout-left-column .navigation-sidebar row:selected .folder-disclosure { color: @studio_black; }
+.layout-left-column .navigation-sidebar row:focus-visible { outline-color: @studio_white; }
+.layout-left-column .navigation-sidebar row:selected:focus-visible { outline-color: @studio_black; }
+.layout-left-column .navigation-sidebar row.sidebar-scroll-location:not(:selected) { color: @studio_white; }
+.navigation-sidebar row.sidebar-navigation-row.sidebar-photo-drop,
+.sidebar-section-heading.sidebar-photo-drop { outline-color: @studio_beige; }
+
+/* Scrollbars on black */
+.layout-left-column scrollbar slider, .edit-panel-pages scrollbar slider, .scrapbook-inspector scrollbar slider {
+    background: alpha(@studio_white, 0.30);
+    background-clip: padding-box;
+    outline-color: transparent;
+}
+.layout-left-column scrollbar slider:hover, .edit-panel-pages scrollbar slider:hover,
+.scrapbook-inspector scrollbar slider:hover { background: alpha(@studio_white, 0.55); background-clip: padding-box; }
+
+/* Bottom bar */
+.photo-info-bar .info-title, .photo-info-bar .metric-val { color: @studio_white; }
+.photo-info-bar .metric-key, .photo-info-bar .dim-label { color: @studio_beige; }
+.photo-info-bar .info-preview { background: transparent; box-shadow: none; border-radius: 8px; }
+.photo-info-bar .favorite-btn.active, .photo-info-bar .favorite-btn.active image { color: @studio_beige; }
+.photo-info-bar button.pic-toolbar-action:checked:not(.compare-action):not(.compare-pin) image,
+.photo-info-bar button.pic-toolbar-action:checked:not(.compare-action):not(.compare-pin) label,
+.photo-info-bar button.pic-toolbar-action.properties-active image,
+.photo-info-bar button.pic-toolbar-action.properties-active label,
+.photo-info-bar menubutton.pic-toolbar-action > button:checked image,
+.photo-info-bar menubutton.pic-toolbar-action > button:checked label { color: @studio_black; }
+
+/* Sliders on black */
+.photo-info-bar scale trough, .edit-panel-pages scale trough { background-color: alpha(@studio_white, 0.28); }
+.photo-info-bar scale highlight, .edit-panel-pages scale highlight { background-color: @studio_white; }
+.photo-info-bar scale slider, .edit-panel-pages scale slider,
+.photo-info-bar scale slider:hover, .edit-panel-pages scale slider:hover { background-color: @studio_white; }
+.photo-info-bar scale:focus-visible slider, .edit-panel-pages scale:focus-visible slider { box-shadow: 0 0 0 2px @studio_black, 0 0 0 4px @studio_beige; }
+.edit-panel-pages scale > trough { color: @studio_white; }
+
+/* Tools panel */
+.edit-panel-pages .edit-adjustment-group { background: transparent; color: @studio_white; }
+.edit-panel-pages .edit-section-label, .edit-panel-pages .dim-label { color: @studio_beige; opacity: 1; }
+.edit-panel-pages .overlay-list { background: transparent; border-color: @panel_edge; color: @studio_white; }
+.edit-panel-pages .overlay-list row:selected,
+.pic-editor-panel .overlay-list row:selected label,
+.pic-editor-panel .overlay-list row:selected image { color: @studio_black; }
+.pic-editor-panel button.editor-row-delete:hover { color: @studio_white; background: alpha(@studio_white, 0.14); }
+.pic-editor-panel .overlay-list row:selected button.editor-row-delete:hover { color: @studio_black; background: alpha(@studio_black, 0.14); }
+.edit-panel-pages entry, .edit-panel-pages spinbutton {
+    color: @studio_white;
+    background: transparent;
+    box-shadow: inset 0 0 0 1px @panel_edge;
+}
+.edit-panel-pages switch { box-shadow: inset 0 0 0 1px alpha(@studio_white, 0.6); }
+.edit-panel-pages switch slider { background: @studio_white; }
+.edit-panel-pages switch:checked { background: @studio_beige; box-shadow: none; }
+.edit-panel-pages switch:checked slider { background: @studio_black; }
+.edit-panel-pages check, .edit-panel-pages radio { box-shadow: inset 0 0 0 1px alpha(@studio_white, 0.6); }
+.edit-panel-pages check:checked, .edit-panel-pages radio:checked { background: @studio_beige; color: @studio_black; box-shadow: none; }
+.edit-panel-pages button.crop-aspect-button, .edit-panel-pages .crop-orientation-row button { border-radius: 9px; }
+/* The panel's main button is white, its neighbour outlined; both are pills. */
+.edit-panel-pages button.suggested-action, .edit-panel-pages button.crop-apply-button {
+    color: @studio_black;
+    background-color: @studio_white;
+}
+.edit-panel-pages button.suggested-action:hover, .edit-panel-pages button.crop-apply-button:hover { color: @studio_black; background-color: @studio_beige; }
+.edit-panel-pages button.suggested-action:disabled, .edit-panel-pages button.crop-apply-button:disabled {
+    color: alpha(@studio_white, 0.55);
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px @panel_edge;
+}
+.edit-panel-pages .crop-action-row button, .edit-panel-pages .editor-action-row button,
+.edit-panel-pages .tools-footer button { border-radius: 999px; }
+
+/* Properties */
+.scrapbook-inspector .scrapbook-inspector-page { background: transparent; color: @studio_white; }
+.scrapbook-inspector-page .dim-label { color: @studio_beige; }
+.scrapbook-inspector-page .properties-section-heading,
+.scrapbook-inspector-page .scrapbook-inspector-paper-title { color: @studio_white; }
+
+/* The top: pill-shaped search, tabs and Done */
+.search-field,
+.edit-mode-toolbar .edit-panel-tabs:not(.edit-action-tabs):not(.edit-finish-tabs) > button.flat,
+.edit-mode-toolbar .edit-toolbar-actions button.edit-toolbar-done { border-radius: 999px; }
+.search-field { box-shadow: inset 0 0 0 1px @studio_white; }
+.search-field:focus-within { box-shadow: inset 0 0 0 2px @studio_black; }
+/* The panels' own edges part the areas; no lines between them. */
+.layout-right-header, .edit-mode-toolbar { box-shadow: none; border-color: transparent; }
+.photo-info-bar.photostrip { border-top-color: transparent; }
+
+/* Menus opened from a panel are menus, not panels. */
+.layout-left-column popover .dim-label, .photo-info-bar popover .dim-label,
+.edit-panel-pages popover .dim-label { color: @studio_soft_black; }
+.photo-info-bar popover button.pic-toolbar-action:checked image,
+.photo-info-bar popover button.pic-toolbar-action.properties-active image { color: @studio_white; }
+.photo-info-bar popover .favorite-btn.active image { color: @studio_black; }

@@ -10,14 +10,14 @@
 /* Tabs: the text size of the row above, and the accent as text for the open
  * one (`editor_selected_fg` is for a solid button in some themes). */
 .pic-editor-panel .tools-tabs {
-  border-bottom: 2px solid alpha(@theme_fg_color, 0.12);
+  border-bottom: 2px solid alpha(@pic_panel_fg, 0.12);
 }
 .pic-editor-panel button.tools-tab {
   min-width: 0;
   min-height: 40px;
   margin: 0 0 -2px;
   padding: 2px 0 0;
-  color: alpha(@theme_fg_color, 0.62);
+  color: alpha(@pic_panel_fg, 0.62);
   background-color: transparent;
   background-image: none;
   border: none;
@@ -28,23 +28,23 @@
 }
 .pic-editor-panel button.tools-tab label { font-size: inherit; font-weight: 600; }
 .pic-editor-panel button.tools-tab label.tools-tab-count { font-size: 11px; font-weight: 600; }
-.pic-editor-panel button.tools-tab:hover { color: @theme_fg_color; }
+.pic-editor-panel button.tools-tab:hover { color: @pic_panel_fg; }
 .pic-editor-panel button.tools-tab:checked,
 .pic-editor-panel button.tools-tab:checked:hover {
-  color: @accent_color;
+  color: @pic_panel_accent_text;
   background-color: transparent;
   background-image: none;
-  border-bottom-color: @accent_color;
+  border-bottom-color: @pic_panel_accent_text;
 }
 .pic-editor-panel button.tools-tab:focus-visible {
-  outline: 2px solid @accent_bg_color;
+  outline: 2px solid @pic_panel_accent;
   outline-offset: -3px;
 }
 
 /* Resets under the tabs */
 .pic-editor-panel .tools-footer {
   padding: 10px 16px;
-  border-top: 1px solid alpha(@theme_fg_color, 0.12);
+  border-top: 1px solid alpha(@pic_panel_fg, 0.12);
 }
 .pic-editor-panel .tools-footer button.editor-neutral-button {
   padding: 4px 4px;
@@ -53,7 +53,7 @@
 
 /* The curve over the faders, in one rounded box */
 .pic-editor-panel .light-graphs {
-  background-color: alpha(@theme_fg_color, 0.05);
+  background-color: alpha(@pic_panel_fg, 0.05);
   border-radius: 8px;
 }
 .pic-editor-panel .light-graphs .editor-curve-graph {
@@ -61,8 +61,8 @@
   border-radius: 0;
 }
 .pic-editor-panel .fader-graph {
-  color: @theme_fg_color;
-  border-top: 1px solid alpha(@theme_fg_color, 0.24);
+  color: @pic_panel_fg;
+  border-top: 1px solid alpha(@pic_panel_fg, 0.24);
 }
 
 /* Adjust and Grading, and the five shapes in one row, also in the narrowest
@@ -96,29 +96,29 @@
 
 /* Marks and resets in the text colour: a gold accent would read as Auto. */
 .pic-editor-panel .tools-pages label.editor-change-dot,
-.pic-editor-panel .tools-pages button.editor-link-button { color: @theme_fg_color; }
+.pic-editor-panel .tools-pages button.editor-link-button { color: @pic_panel_fg; }
 
 /* Words and numbers */
 .pic-editor-panel .tools-caption { font-size: 12px; }
 .pic-editor-panel .tools-legend { min-width: 10px; min-height: 10px; border-radius: 2px; }
 .pic-editor-panel .legend-auto { background-color: @pic_auto; }
-.pic-editor-panel .legend-you { background-color: @theme_fg_color; }
+.pic-editor-panel .legend-you { background-color: @pic_panel_fg; }
 .pic-editor-panel .tools-row { min-height: 32px; margin-bottom: 0; }
 .pic-editor-panel .tools-row > label { font-size: 13px; }
 .pic-editor-panel .tools-value,
 .pic-editor-panel .fader-value,
 .pic-editor-panel .fader-auto { font-variant-numeric: tabular-nums; }
 .pic-editor-panel .tools-value.is-zero,
-.pic-editor-panel .fader-value.is-zero { color: alpha(@theme_fg_color, 0.62); }
-.pic-editor-panel .fader-name { font-size: 11px; color: alpha(@theme_fg_color, 0.8); }
+.pic-editor-panel .fader-value.is-zero { color: alpha(@pic_panel_fg, 0.62); }
+.pic-editor-panel .fader-name { font-size: 11px; color: alpha(@pic_panel_fg, 0.8); }
 .pic-editor-panel .fader-value { font-size: 13px; font-weight: 700; }
 .pic-editor-panel .fader-auto { font-size: 11px; }
 
 /* Neutral sliders: a white handle, as on the Crop tab, and a fill in the
  * text colour. */
 .pic-editor-panel scale.neutral-slider > trough {
-  color: @theme_fg_color;
-  background-color: alpha(@theme_fg_color, 0.24);
+  color: @pic_panel_fg;
+  background-color: alpha(@pic_panel_fg, 0.24);
   border: none;
   border-radius: 2px;
   box-shadow: none;
@@ -138,11 +138,11 @@
 }
 .pic-editor-panel scale.neutral-slider:focus-visible > trough > slider,
 .pic-editor-panel scale.neutral-slider.has-wheel > trough > slider {
-  box-shadow: 0 0 0 1px alpha(black, 0.14), 0 0 0 3px @accent_bg_color;
+  box-shadow: 0 0 0 1px alpha(black, 0.14), 0 0 0 3px @pic_panel_accent;
 }
 .pic-editor-panel scale.neutral-slider.from-zero > trough > highlight {
   min-height: 4px;
-  background-color: @theme_fg_color;
+  background-color: @pic_panel_fg;
   background-image: none;
   border: none;
   border-radius: 2px;

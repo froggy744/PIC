@@ -1,8 +1,8 @@
-/* The selected theme styles .search-field on the shared outer container. */
+/* The selected theme styles .search-field on the shared outer container; its
+   radius is the theme's too, unless Corner Style (+13) sets one. */
 .search-status-area.search-field {
   padding: 0;
   min-height: 34px;
-  border-radius: 8px;
 }
 .search-status-area.search-field:focus-within {
   outline: 2px solid alpha(@accent_bg_color, 0.65);

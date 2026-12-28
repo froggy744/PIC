@@ -5,7 +5,7 @@
     .edit-toolbar-actions separator { min-width: 1px; background: alpha(@theme_fg_color, 0.14); }
     .edit-panel-pages { background: @window_bg_color; }
     paned.edit-body-paned > separator { min-width: 6px; background: transparent; border: 0; border-left: 1px solid alpha(@theme_fg_color, 0.28); box-shadow: none; }
-    .edit-section-label { font-size: 12px; font-weight: 600; color: alpha(@theme_fg_color, 0.62); }
+    .edit-section-label { font-size: 12px; font-weight: 600; color: alpha(@pic_panel_fg, 0.62); }
     .edit-adjustment-group { margin-bottom: 6px; }
     .edit-adjustment-row { margin-bottom: 3px; }
     .edit-adjustment-value { font-variant-numeric: tabular-nums; min-width: 42px; }
@@ -15,8 +15,8 @@
        Here, below the themes, so a theme with its own handle keeps it. */
     .pic-editor-panel scale > trough > slider { border-radius: 50%; transform: none; box-shadow: 0 1px 3px alpha(black, 0.35); }
     /* The colour of a two-sided slider's fill; a theme can set its own. */
-    .pic-editor-panel scale > trough { color: @accent_bg_color; }
-    .pic-editor-panel scale:focus-visible > trough > slider { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.55), 0 1px 3px alpha(black, 0.35); }
+    .pic-editor-panel scale > trough { color: @pic_panel_accent; }
+    .pic-editor-panel scale:focus-visible > trough > slider { box-shadow: 0 0 0 2px alpha(@pic_panel_accent, 0.55), 0 1px 3px alpha(black, 0.35); }
     .edit-preview, .edit-canvas-stage { background: @window_bg_color; border: 0; border-radius: 0; box-shadow: none; }
     .thumbnail-filename { font-size: 11px; }
     .edit-canvas-stage, .edit-canvas-stage viewport { background: transparent; }
@@ -27,9 +27,9 @@
     .crop-straighten { margin-bottom: 2px; }
     .crop-straighten .edit-adjustment-row { margin-bottom: 0; }
     .crop-reset-button, .crop-apply-button { min-height: 32px; margin-top: 4px; }
-    .overlay-list { background: alpha(@theme_fg_color, 0.03); border: 1px solid alpha(@theme_fg_color, 0.07); border-radius: 8px; }
+    .overlay-list { background: alpha(@pic_panel_fg, 0.03); border: 1px solid alpha(@pic_panel_fg, 0.07); border-radius: 8px; }
     .overlay-list row { min-height: 34px; padding: 4px 8px; }
-    .overlay-list row:selected { background: alpha(@accent_bg_color, 0.18); }
+    .overlay-list row:selected { background: alpha(@pic_panel_accent, 0.18); }
     .overlay-selected-section { margin-top: 4px; }
     spinbutton.edit-offset-spin { min-width: 0; }
     .edit-fit-row button { min-width: 0; padding: 3px 5px; font-size: 11px; }
@@ -41,10 +41,10 @@
     .quick-fix-row button { min-height: 32px; padding: 4px 8px; }
     .filter-grid > flowboxchild { padding: 0; margin: 0; min-width: 0; background: transparent; }
     button.filter-tile, button.filter-tile:hover, button.filter-tile:active, button.filter-tile:checked { min-width: 0; padding: 0; border: none; background: transparent; box-shadow: none; outline: none; }
-    .filter-tile-preview { padding: 0; border: 2px solid transparent; border-radius: 9px; background: alpha(@theme_fg_color, 0.04); box-shadow: none; }
-    button.filter-tile:hover .filter-tile-preview { border-color: alpha(@theme_fg_color, 0.18); }
-    button.filter-tile:checked .filter-tile-preview { border-color: @accent_bg_color; }
-button.filter-tile:focus-visible .filter-tile-preview { border-color: @accent_bg_color; outline: 2px solid @accent_bg_color; outline-offset: 2px; }
+    .filter-tile-preview { padding: 0; border: 2px solid transparent; border-radius: 9px; background: alpha(@pic_panel_fg, 0.04); box-shadow: none; }
+    button.filter-tile:hover .filter-tile-preview { border-color: alpha(@pic_panel_fg, 0.18); }
+    button.filter-tile:checked .filter-tile-preview { border-color: @pic_panel_accent; }
+button.filter-tile:focus-visible .filter-tile-preview { border-color: @pic_panel_accent; outline: 2px solid @pic_panel_accent; outline-offset: 2px; }
     .filter-tile-label { font-size: 12px; font-weight: 600; }
     .text-font-picker { min-width: 0; }
 
@@ -91,7 +91,13 @@ paned.sidebar-section-paned > separator:hover {
 
 /* Colours that were written into single rules or drawing code. A theme may
  * redefine any of them; these defaults are what every other theme shows. */
-@define-color pic_page_fill @theme_bg_color; /* Home's title area and the cover between two views; see-through when the theme paints them itself */
+@define-color pic_page_fill @theme_bg_color; /* Home's title area. See-through when the window's own background is the page; the fade between two views then paints that */
+/* The sidebar, the editor's tools panel and Properties. A theme whose panels
+ * have another surface than its pages names their colours here. */
+@define-color pic_panel_bg @window_bg_color;
+@define-color pic_panel_fg @theme_fg_color;
+@define-color pic_panel_accent @accent_bg_color;       /* Hover, focus, chosen filter */
+@define-color pic_panel_accent_text @accent_color;     /* The open tab, small links */
 @define-color pic_choice #3584e4;            /* Collage: chosen layout and swatch, focus */
 @define-color pic_drop_target #4d9fdb;       /* Collage: the photo a drag lands on */
 @define-color pic_overlay_frame rgba(64, 158, 255, 0.95); /* Frame round a chosen text or overlay */
@@ -364,12 +370,12 @@ button.infobar-selected-thumb:hover {
 /* Editable photo tags are metadata shared by every PIC appearance. The
    scrapbook theme may further decorate these native widgets as stickers. */
 .photo-tags-global {
-  color: @theme_fg_color;
+  color: @pic_panel_fg;
 }
 .photo-tags-global .scrapbook-inspector-paper-title {
   font-size: 14px;
   font-weight: 650;
-  color: @theme_fg_color;
+  color: @pic_panel_fg;
 }
 .photo-tags-global .scrapbook-tags > flowboxchild {
   padding: 0;
@@ -382,8 +388,8 @@ button.infobar-selected-thumb:hover {
   min-height: 0;
   min-width: 0;
   font-weight: normal;
-  color: @theme_fg_color;
-  background: alpha(@theme_fg_color, .07);
+  color: @pic_panel_fg;
+  background: alpha(@pic_panel_fg, .07);
 }
 .photo-tags-global .scrapbook-tag-chip .properties-tag-remove { opacity: 0.55; }
 .photo-tags-global .scrapbook-tag-chip:hover .properties-tag-remove { opacity: 1; }
@@ -392,12 +398,12 @@ button.infobar-selected-thumb:hover {
   padding: 3px 10px;
   min-height: 0;
   font-weight: normal;
-  color: @theme_fg_color;
-  background: alpha(@theme_fg_color, .07);
+  color: @pic_panel_fg;
+  background: alpha(@pic_panel_fg, .07);
 }
 .photo-tags-global .scrapbook-tag-chip:hover,
 .photo-tags-global .scrapbook-tag-add:hover {
-  background: alpha(@accent_bg_color, .16);
+  background: alpha(@pic_panel_accent, .16);
 }
 
 /* Photo Properties uses the same surface and restrained section hierarchy as

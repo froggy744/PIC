@@ -997,8 +997,8 @@ window.background {
    numbers are the window's, converted to the part's place in a 1911 x 1080
    window with a 313 px sidebar, 46 px header, 57 px InfoBar and 78 px strip;
    at other sizes the parts meet a little less exactly. */
-/* Viewer (the editor stands on it), Compare, and the cover between two views. */
-.lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view, .page-cover {
+/* Viewer (the editor stands on it) and Compare. */
+.lightbox-backdrop, .lightbox-picture.photo-grid, .compare-view {
     background-color: @studio_beige;
     background-image:
         radial-gradient(ellipse 55.0% 68.5% at -14.8% -11.3%, alpha(@studio_sun, 1.00) 0%, alpha(@studio_sun, 0.80) 25%, alpha(@studio_sun, 0.42) 50%, alpha(@studio_sun, 0.11) 76%, alpha(@studio_sun, 0.00) 100%),

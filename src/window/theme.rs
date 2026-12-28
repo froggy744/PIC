@@ -527,6 +527,7 @@ mod tests {
                     | "studio"
                     | "four-colour-test"
                     | "four-colour-dark"
+                    | "studio-panels"
             ) {
                 3
             } else {
@@ -560,7 +561,7 @@ mod tests {
     #[test]
     fn every_shipped_theme_activates_as_before_theme_manifests() {
         let themes = shipped_themes();
-        assert_eq!(themes.len(), 36);
+        assert_eq!(themes.len(), 37);
         let base = themes.iter().find(|theme| theme.manifest.is_base).unwrap();
         assert_eq!(base.id, "iDark");
         for theme in &themes {

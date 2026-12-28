@@ -1,6 +1,46 @@
 include!("dialogs.rs");
 include!("navigation.rs");
 
+/// The part of the window's own background that lies behind `page`, with
+/// `content` on it. None when the theme's pages are solid (`pic_page_fill`),
+/// as in most themes.
+fn window_surface_behind(
+    page: &gtk::Overlay,
+    content: Option<&gtk::gdk::Paintable>,
+) -> Option<gtk::gdk::Paintable> {
+    let fill = crate::coverflow::lookup_theme_color(page.upcast_ref(), "pic_page_fill")?;
+    if fill.alpha() >= 1.0 {
+        return None;
+    }
+    let (width, height) = (f64::from(page.width()), f64::from(page.height()));
+    if width <= 1.0 || height <= 1.0 {
+        return None;
+    }
+    let window = page.root()?;
+    let origin = page.compute_point(&window, &gtk::graphene::Point::zero())?;
+    let (x, y) = (f64::from(origin.x()), f64::from(origin.y()));
+    let snapshot = gtk::Snapshot::new();
+    snapshot.push_clip(&gtk::graphene::Rect::new(
+        0.0,
+        0.0,
+        width as f32,
+        height as f32,
+    ));
+    #[allow(deprecated)] // GTK has no other way to draw a widget's background.
+    snapshot.render_background(
+        &window.style_context(),
+        -x,
+        -y,
+        f64::from(window.width()),
+        f64::from(window.height()),
+    );
+    if let Some(content) = content {
+        content.snapshot(&snapshot, width, height);
+    }
+    snapshot.pop();
+    snapshot.to_paintable(Some(&gtk::graphene::Size::new(width as f32, height as f32)))
+}
+
 pub fn build(app: &adw::Application, connection: Connection) -> adw::ApplicationWindow {
     let build_started = Instant::now();
     crate::startup_trace::mark("window_build_start", None);
@@ -2090,21 +2130,22 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 if frozen.intrinsic_width() <= 1 || frozen.intrinsic_height() <= 1 {
                     return;
                 }
-                gtk::Picture::for_paintable(&frozen)
+                // Where the theme's pages are see-through, the old photos need
+                // the window's surface behind them to hide the new layout.
+                match window_surface_behind(&page_overlay, Some(&frozen)) {
+                    Some(opaque) => gtk::Picture::for_paintable(&opaque),
+                    None => gtk::Picture::for_paintable(&frozen),
+                }
+            } else if let Some(surface) = window_surface_behind(&page_overlay, None) {
+                gtk::Picture::for_paintable(&surface)
             } else {
                 // Keep the outgoing album or index from showing while its
                 // replacement is loading. The solid texture uses PIC's active
                 // theme surface color; Grid and Photo Wall rendering stay as-is.
                 let background = crate::coverflow::lookup_theme_color(
                     main_stack.upcast_ref(),
-                    "pic_page_fill",
+                    "theme_bg_color",
                 )
-                    .or_else(|| {
-                        crate::coverflow::lookup_theme_color(
-                            main_stack.upcast_ref(),
-                            "theme_bg_color",
-                        )
-                    })
                     .or_else(|| {
                         crate::coverflow::lookup_theme_color(
                             main_stack.upcast_ref(),
@@ -2123,7 +2164,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     channel(background.red()),
                     channel(background.green()),
                     channel(background.blue()),
-                    channel(background.alpha()),
+                    255,
                 ]);
                 let texture = gtk::gdk::MemoryTexture::new(
                     1,
@@ -2132,10 +2173,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     &pixels,
                     4,
                 );
-                let cover = gtk::Picture::for_paintable(&texture);
-                // A theme with a see-through `pic_page_fill` paints this.
-                cover.add_css_class("page-cover");
-                cover
+                gtk::Picture::for_paintable(&texture)
             };
             outgoing.set_content_fit(gtk::ContentFit::Fill);
             outgoing.set_hexpand(true);

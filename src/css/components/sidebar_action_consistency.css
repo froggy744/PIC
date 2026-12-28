@@ -37,14 +37,14 @@
 .scrapbook-inspector button.sidebar-section-action:hover {
     border-color: transparent;
     border-radius: 6px;
-    background: alpha(@theme_fg_color, 0.09);
+    background: alpha(@pic_panel_fg, 0.09);
     background-image: none;
     box-shadow: none;
 }
 
 .navigation-sidebar button.sidebar-section-action:active,
 .scrapbook-inspector button.sidebar-section-action:active {
-    background: alpha(@theme_fg_color, 0.15);
+    background: alpha(@pic_panel_fg, 0.15);
     background-image: none;
     box-shadow: none;
 }
@@ -53,7 +53,7 @@
 .scrapbook-inspector button.sidebar-section-action:focus-visible,
 .scrapbook-inspector button.properties-collapsible-header:focus-visible,
 .scrapbook-inspector button.properties-action:focus-visible {
-    outline: 2px solid @accent_bg_color;
+    outline: 2px solid @pic_panel_accent;
     outline-offset: -2px;
 }
 
@@ -111,7 +111,7 @@
     box-shadow: none;
 }
 .navigation-sidebar row.sidebar-navigation-row:not(:selected):hover {
-    background: alpha(@accent_bg_color, 0.12);
+    background: alpha(@pic_panel_accent, 0.12);
 }
 .navigation-sidebar row.sidebar-navigation-row:selected {
     border-radius: 5px;
@@ -135,13 +135,13 @@
 .navigation-sidebar button.compact-sidebar-option:hover,
 .scrapbook-inspector button.properties-collapsible-header:hover,
 .scrapbook-inspector button.properties-action:hover {
-    background: alpha(@accent_bg_color, 0.12);
+    background: alpha(@pic_panel_accent, 0.12);
 }
 .navigation-sidebar button.compact-sidebar-button:active,
 .navigation-sidebar button.compact-sidebar-option:active,
 .scrapbook-inspector button.properties-collapsible-header:active,
 .scrapbook-inspector button.properties-action:active {
-    background: alpha(@accent_bg_color, 0.20);
+    background: alpha(@pic_panel_accent, 0.20);
 }
 
 
@@ -171,7 +171,7 @@
     border-radius: 5px;
 }
 .scrapbook-inspector .properties-item:hover {
-    background: alpha(@accent_bg_color, 0.12);
+    background: alpha(@pic_panel_accent, 0.12);
 }
 .scrapbook-inspector .properties-item label {
     font-weight: 400;
@@ -202,6 +202,6 @@
 }
 .scrapbook-inspector .properties-item button.properties-item-open:focus-visible,
 .scrapbook-inspector .properties-item button.properties-item-remove:focus-visible {
-    outline: 2px solid @accent_bg_color;
+    outline: 2px solid @pic_panel_accent;
     outline-offset: 1px;
 }

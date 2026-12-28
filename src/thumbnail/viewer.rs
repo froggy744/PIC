@@ -1212,6 +1212,30 @@ fn scene2_viewer_frames() -> std::sync::MutexGuard<'static, Scene2ViewerFrames> 
         .unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the camera JPEG inside a local RAW is large enough for this
+/// viewport, so Fit needs no develop.
+fn camera_jpeg_covers(reference: &str, width: u32, height: u32) -> bool {
+    nef_embedded_preview_dimensions(Path::new(reference))
+        .ok()
+        .flatten()
+        .is_some_and(|(preview_width, preview_height)| {
+            !viewer_requests_native_pixels(
+                preview_width,
+                preview_height,
+                exif_orientation(reference),
+                width,
+                height,
+            )
+        })
+}
+
+/// Whether Fit shows this local photo in a moment, so that several may load
+/// at once: a JPEG, or a RAW shown from its camera JPEG. Others decode every
+/// pixel or develop, which takes long or much memory.
+pub fn viewer_fit_is_quick(reference: &str, width: u32, height: u32) -> bool {
+    is_jpeg(reference) || (is_raw(reference) && camera_jpeg_covers(reference, width, height))
+}
+
 fn develop_scene2_for_viewer_float(
     reference: &str,
     settings: &crate::develop::Scene2Settings,
@@ -1226,23 +1250,11 @@ fn develop_scene2_for_viewer_float(
     }
     let (width, height) = (viewport_width.max(1), viewport_height.max(1));
     let native = (width, height) == (u32::MAX, u32::MAX);
-    if !native && !edited {
-        if reference.contains("://") {
-            return Ok(None);
-        }
-        if let Some((preview_width, preview_height)) =
-            nef_embedded_preview_dimensions(Path::new(reference)).ok().flatten()
-        {
-            if !viewer_requests_native_pixels(
-                preview_width,
-                preview_height,
-                exif_orientation(reference),
-                width,
-                height,
-            ) {
-                return Ok(None);
-            }
-        }
+    if !native
+        && !edited
+        && (reference.contains("://") || camera_jpeg_covers(reference, width, height))
+    {
+        return Ok(None);
     }
     let size = if crate::develop::scene2_half_size_long_edge(Path::new(reference))
         .is_ok_and(|half| half as u64 >= u64::from(width.max(height)))

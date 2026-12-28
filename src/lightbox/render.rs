@@ -367,7 +367,30 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
             let queued = std::time::Instant::now();
             let gate = VIEWER_DECODE_GATE
                 .get_or_init(|| DecodeSemaphore::new(MAX_CONCURRENT_VIEWER_DECODES));
-            let Some(_permit) = gate.acquire_while(|| request_for_worker.has_consumers()) else {
+            let foreground = || request_for_worker.foreground.load(Ordering::Acquire);
+            // Passing by: a photo that takes long waits until the user gets
+            // to it or rests beside it.
+            let passing = || {
+                request_for_worker.has_consumers()
+                    && !foreground()
+                    && !request_for_worker.at_rest.load(Ordering::Acquire)
+            };
+            if passing()
+                && (crate::edit::original_view::always_develops(&worker_key.pixels.edit_recipe)
+                    || !crate::thumbnail::viewer_fit_is_quick(
+                        &worker_key.pixels.path,
+                        worker_key.target_width,
+                        worker_key.target_height,
+                    ))
+            {
+                while passing() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let Some(_permit) = gate.acquire_while(
+                || request_for_worker.has_consumers(),
+                || usize::from(!foreground()),
+            ) else {
                 finish_viewer_request(
                     &worker_key,
                     &request_for_worker,
@@ -376,8 +399,9 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                 return;
             };
             if !request_for_worker.has_consumers()
-                || (viewer_foreground_pending()
-                    && !request_for_worker.foreground.load(Ordering::Acquire))
+                || (worker_key.pixels.path.contains("://")
+                    && viewer_foreground_pending()
+                    && !foreground())
             {
                 finish_viewer_request(
                     &worker_key,
@@ -636,6 +660,8 @@ thread_local! {
     // `ViewerPane`.
     static PREFETCH_SOURCE: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
     static PREFETCH_CANCEL: RefCell<Vec<Arc<ViewerRequestLease>>> = const { RefCell::new(Vec::new()) };
+    // What the user is stepping towards: these loads outlive a step.
+    static PREFETCH_WANTED: RefCell<Vec<ViewerRequestKey>> = const { RefCell::new(Vec::new()) };
     // The RAW being developed ahead, and the flag that stops it.
     static DEVELOP_AHEAD: RefCell<Option<(String, Arc<AtomicBool>)>> = const { RefCell::new(None) };
 }
@@ -643,14 +669,15 @@ thread_local! {
 /// How long the user rests on a RAW before it is developed ahead.
 const DEVELOP_AHEAD_REST: Duration = Duration::from_millis(500);
 
-/// Cancel the pending prefetch timer and any in-flight prefetch decode.
-/// Called on every navigation (so a stale prefetch never competes with the
-/// photo the user actually moved to) and when the lightbox closes.
+/// Cancel the pending prefetch timer and every in-flight prefetch decode,
+/// for instance when the lightbox closes.
 fn cancel_lightbox_prefetch() {
+    PREFETCH_WANTED.with(|wanted| wanted.borrow_mut().clear());
     cancel_lightbox_prefetch_except(None);
 }
 
-/// Cancel speculative leases except for the exact request that the foreground
+/// Cancel speculative leases except those the user steps towards
+/// (`PREFETCH_WANTED`) and the exact request that the foreground
 /// is about to claim. Retaining that lease makes foreground promotion safe:
 /// cancelling the old prefetch cannot discard the selected image's result.
 fn cancel_lightbox_prefetch_except(keep: Option<&ViewerRequestKey>) {
@@ -660,28 +687,14 @@ fn cancel_lightbox_prefetch_except(keep: Option<&ViewerRequestKey>) {
         }
     });
     PREFETCH_CANCEL.with(|slot| {
-        let mut leases = slot.borrow_mut();
-        leases.retain(|lease| {
-            let retain = keep.is_some_and(|key| {
-                // The request itself is the canonical key; compare through
-                // the registry's pointer only after the foreground claim.
-                // Before that, an exact key match is represented by the
-                // matching result request held by this lease.
-                let requests = VIEWER_REQUESTS.get_or_init(|| Mutex::new(HashMap::new()));
-                requests
-                    .lock()
-                    .unwrap()
-                    .get(key)
-                    .is_some_and(|request| Arc::ptr_eq(request, &lease.request))
-            });
-            if !retain {
+        slot.borrow_mut().retain(|lease| {
+            let wanted = keep == Some(&lease.key)
+                || PREFETCH_WANTED.with(|wanted| wanted.borrow().contains(&lease.key));
+            if !wanted {
                 lease.cancel();
             }
-            retain
+            wanted && !lease.released.load(Ordering::Acquire)
         });
-        if keep.is_none() {
-            leases.clear();
-        }
     });
 }
 
@@ -691,7 +704,7 @@ impl ViewerPane {
     /// so rapid stepping does not schedule a decode per keypress, and cancelled on
     /// the next navigation or when the viewer closes.
     fn prefetch_neighbours(&self, direction: i32) {
-        cancel_lightbox_prefetch();
+        cancel_lightbox_prefetch_except(None);
         self.develop_ahead();
         if !self.root.is_visible() {
             return;
@@ -723,20 +736,56 @@ impl ViewerPane {
             } else {
                 [next, previous]
             };
-            for target in targets.into_iter().flatten() {
-                prefetch_display_texture(
-                    &photos,
-                    target,
-                    &pane.root,
-                    pane.zoom.get(),
-                    pane.textures.clone(),
-                );
+            let targets: Vec<usize> = targets.into_iter().flatten().collect();
+            // Stepping is over: of the photos ahead only the neighbours stay.
+            let neighbours = targets.iter().map(|&place| pane.fit_key(&photos[place]));
+            PREFETCH_WANTED.with(|wanted| wanted.replace(neighbours.collect()));
+            cancel_lightbox_prefetch_except(None);
+            PREFETCH_WANTED.with(|wanted| wanted.borrow_mut().clear());
+            for target in targets {
+                pane.prefetch_display_texture(&photos[target], true);
             }
             glib::ControlFlow::Break
         });
         PREFETCH_SOURCE.with(|slot| {
             slot.borrow_mut().replace(source);
         });
+    }
+
+    /// The photos the user reaches next by stepping on in `direction`. Loads
+    /// of these go on when the next photo is shown; all others end.
+    fn want_ahead(&self, direction: i32) -> Vec<PhotoObject> {
+        static COUNT: OnceLock<usize> = OnceLock::new();
+        let count = *COUNT.get_or_init(|| {
+            photos_ahead(std::thread::available_parallelism().map_or(1, usize::from))
+        });
+        let photos = self.photos.borrow();
+        let ahead: Vec<PhotoObject> =
+            places_ahead(self.index.get(), direction, photos.len(), count)
+                .into_iter()
+                .map(|place| photos[place].clone())
+                // A share serves one read at a time.
+                .filter(|photo| !photo.path().contains("://"))
+                .collect();
+        let keys = ahead.iter().map(|photo| self.fit_key(photo)).collect();
+        PREFETCH_WANTED.with(|wanted| wanted.replace(keys));
+        ahead
+    }
+
+    /// Load the photos of [`Self::want_ahead`] at once, beside the one the
+    /// user waits for. Resting is not needed: held arrow keys never rest.
+    fn load_ahead(&self, ahead: &[PhotoObject]) {
+        if self.root.is_visible() {
+            for photo in ahead {
+                self.prefetch_display_texture(photo, false);
+            }
+        }
+    }
+
+    /// The pixels Fit shows of `photo` in this pane.
+    fn fit_key(&self, photo: &PhotoObject) -> ViewerRequestKey {
+        let (width, height, ..) = viewer_decode_target(&self.root, photo.rotation(), false);
+        ViewerRequestKey::new(photo, (width, height))
     }
 }
 
@@ -809,75 +858,81 @@ impl ViewerPane {
     }
 }
 
-/// Decode a neighbor photo into the display cache without touching the visible
-/// picture. Uses the shared decode gate so a burst of prefetches cannot spawn
-/// unbounded full-resolution RAW decodes, and bails out as soon as its cancel
-/// token is set.
-fn prefetch_display_texture(
-    photos: &[PhotoObject],
-    index: usize,
-    root: &gtk::Overlay,
-    zoom: ViewerZoom,
-    textures: ViewerTextures,
-) {
-    let Some(photo) = photos.get(index) else {
-        return;
-    };
-    if !photo.original_readable() {
-        return;
-    }
-    if zoom == ViewerZoom::Native {
-        return;
-    }
-    let (target_width, target_height, _, _, _, _) =
-        viewer_decode_target(root, photo.rotation(), false);
-    let path = photo.path();
-    let key = ViewerRequestKey::new(photo, (target_width, target_height));
-    if textures.get(&key).is_some() {
-        viewer_trace(format!(
-            "cache_hit lane=prefetch uri={}",
-            viewer_trace_uri(&path)
-        ));
-        return;
-    }
-    let (request, lease, claim) = claim_viewer_request(&key, false);
-    viewer_trace(format!(
-        "request lane=prefetch action={} uri={} variant={}x{}",
-        match claim {
-            ViewerRequestClaim::New => "new",
-            ViewerRequestClaim::JoinedForeground => "join",
-            ViewerRequestClaim::PromotedPrefetch => "promote",
-        },
-        viewer_trace_uri(&path),
-        target_width,
-        target_height,
-    ));
-    PREFETCH_CANCEL.with(|slot| slot.borrow_mut().push(lease.clone()));
-    if matches!(claim, ViewerRequestClaim::New) {
-        start_viewer_request(key, request.clone());
-    }
-    let cache_path = path.clone();
-
-    glib::MainContext::default().spawn_local(async move {
-        let result = ViewerResultSlot::wait(request.result.clone()).await;
-        if lease.cancelled() {
+impl ViewerPane {
+    /// Decode a neighbor photo into the display cache without touching the visible
+    /// picture. Uses the shared decode gate so a burst of prefetches cannot spawn
+    /// unbounded full-resolution RAW decodes, and bails out as soon as its cancel
+    /// token is set. `at_rest`: the user rests, so it may be one that takes long.
+    fn prefetch_display_texture(&self, photo: &PhotoObject, at_rest: bool) {
+        if !photo.original_readable() || self.zoom.get() == ViewerZoom::Native {
+            return;
+        }
+        let textures = self.textures.clone();
+        let path = photo.path();
+        let key = self.fit_key(photo);
+        let (target_width, target_height) = (key.target_width, key.target_height);
+        if textures.get(&key).is_some() {
             viewer_trace(format!(
-                "display_discard lane=prefetch uri={} reason=cancelled",
-                viewer_trace_uri(&cache_path),
+                "cache_hit lane=prefetch uri={}",
+                viewer_trace_uri(&path)
             ));
-            lease.release();
             return;
         }
-        let Ok(result) = result else {
-            lease.release();
+        let loading = PREFETCH_CANCEL.with(|slot| {
+            let leases = slot.borrow();
+            let lease = leases
+                .iter()
+                .find(|lease| lease.key == key && !lease.released.load(Ordering::Acquire));
+            if let Some(lease) = lease.filter(|_| at_rest) {
+                lease.request.at_rest.store(true, Ordering::Release);
+            }
+            lease.is_some()
+        });
+        if loading {
             return;
-        };
-        let texture = viewer_result_texture(&result);
-        if !result.stand_in {
-            textures.keep(lease.key.clone(), texture);
         }
-        lease.release();
-    });
+        let (request, lease, claim) = claim_viewer_request(&key, false);
+        if at_rest {
+            request.at_rest.store(true, Ordering::Release);
+        }
+        viewer_trace(format!(
+            "request lane=prefetch action={} uri={} variant={}x{}",
+            match claim {
+                ViewerRequestClaim::New => "new",
+                ViewerRequestClaim::JoinedForeground => "join",
+                ViewerRequestClaim::PromotedPrefetch => "promote",
+            },
+            viewer_trace_uri(&path),
+            target_width,
+            target_height,
+        ));
+        PREFETCH_CANCEL.with(|slot| slot.borrow_mut().push(lease.clone()));
+        if matches!(claim, ViewerRequestClaim::New) {
+            start_viewer_request(key, request.clone());
+        }
+        let cache_path = path.clone();
+
+        glib::MainContext::default().spawn_local(async move {
+            let result = ViewerResultSlot::wait(request.result.clone()).await;
+            if lease.cancelled() {
+                viewer_trace(format!(
+                    "display_discard lane=prefetch uri={} reason=cancelled",
+                    viewer_trace_uri(&cache_path),
+                ));
+                lease.release();
+                return;
+            }
+            let Ok(result) = result else {
+                lease.release();
+                return;
+            };
+            let texture = viewer_result_texture(&result);
+            if !result.stand_in {
+                textures.keep(lease.key.clone(), texture);
+            }
+            lease.release();
+        });
+    }
 }
 
 fn set_fit_geometry_from_intrinsic(

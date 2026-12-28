@@ -4,11 +4,14 @@
 //!
 //! PIC_BENCH_LIGHTBOX_SCENARIO  cold_fit | fit_100 | fit_100_fit_100 |
 //!                              toggle_repeat | png_jpeg_raw | png_cached |
-//!                              rapid | sustained | close_decoding
+//!                              rapid | sustained | held | close_decoding
 //! PIC_BENCH_LIGHTBOX_PNG       large PNG
 //! PIC_BENCH_LIGHTBOX_JPEG      JPEG
 //! PIC_BENCH_LIGHTBOX_RAW       RAW
 //! PIC_BENCH_LIGHTBOX_SET       '|'-separated photos for rapid navigation
+//! PIC_BENCH_LIGHTBOX_HELD      '|'-separated photos stepped through with a held
+//!                              arrow key; PIC_BENCH_LIGHTBOX_RECIPE edits them,
+//!                              PIC_BENCH_LIGHTBOX_AHEAD=off loads none ahead
 //! PIC_BENCH_LIGHTBOX_SUSTAINED '|'-separated large photos for sustained navigation
 //!
 //! `scripts/bench-lightbox-large-images.sh` runs every scenario five times and
@@ -409,6 +412,60 @@ fn bench_lightbox_large_images() {
                 "BENCH scenario={scenario} kind=threads max_threads={max_threads} max_drop_threads={max_dropping} max_rss_mb={max_rss}"
             );
             report(&scenario, "all", Some(started.elapsed().as_millis()));
+        }
+        "held" => {
+            let recipe = std::env::var("PIC_BENCH_LIGHTBOX_RECIPE").unwrap_or_default();
+            let ahead = std::env::var("PIC_BENCH_LIGHTBOX_AHEAD").as_deref() != Ok("off");
+            let photos: Vec<PhotoObject> = bench_env("PIC_BENCH_LIGHTBOX_HELD")
+                .split('|')
+                .enumerate()
+                .map(|(index, path)| {
+                    let photo = bench_photo(path, 10 + index as i64);
+                    photo.set_edit_recipe(recipe.clone());
+                    photo
+                })
+                .collect();
+            let count = photos.len();
+            lightbox.open(photos, 0);
+            wait_texture(&lightbox, None, |_| true);
+            pump(Duration::from_millis(600));
+            let context = glib::MainContext::default();
+            let started = Instant::now();
+            let mut times = Vec::new();
+            for _ in 1..count {
+                let before = shown(&lightbox);
+                let step = Instant::now();
+                lightbox.navigate_photo(1);
+                if !ahead {
+                    cancel_lightbox_prefetch();
+                }
+                let mut display = None;
+                // The arrow key repeats every 30 ms at best.
+                while display.is_none() || step.elapsed() < Duration::from_millis(30) {
+                    while context.pending() {
+                        context.iteration(false);
+                    }
+                    if display.is_none() && shown(&lightbox) != before {
+                        display = Some(step.elapsed().as_millis());
+                    }
+                    assert!(
+                        step.elapsed() < Duration::from_secs(30),
+                        "photo never shown"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                times.extend(display);
+            }
+            let per_second = times.len() as f64 / started.elapsed().as_secs_f64();
+            times.sort_unstable();
+            println!(
+                "BENCH scenario=held ahead={ahead} steps={} per_second={per_second:.1} median_ms={} max_ms={} rss_mb={} peak_mb={}",
+                times.len(),
+                times[times.len() / 2],
+                times[times.len() - 1],
+                proc_mb("VmRSS:"),
+                proc_mb("VmHWM:"),
+            );
         }
         "close_decoding" => {
             lightbox.open(vec![png()], 0);

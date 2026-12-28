@@ -23,6 +23,14 @@ Not a bug: a RAW's edit pasted on its JPEG does not look like the RAW, because t
 
 Checked: full suite, RAW golden and gallery/Fit/editor match, CPU against GPU, five real JPEGs, and the owner's own paste. Tests: `negative_highlights_keep_lighter_tones_lighter`, `negative_highlights_match_the_cpu`, `one_thread_at_a_time_makes_a_stored_thumbnail`, `a_raw_edit_stands_in_until_its_develop_is_stored_and_then_loses_the_raw_stage`.
 
+### Holding an arrow key in the viewer: photos load ahead (2026-12-28, owner tried it)
+
+- **Cause.** Neighbours loaded only after a rest of 250 ms, so a held key or a turning wheel loaded every photo on arrival, one at a time.
+- **Now.** `load_ahead` starts the next photos in the direction of travel beside the awaited one: three from 12 threads up, two from 8, else one. One decode slot stays free for the awaited photo. A step on keeps these loads, a turn ends them.
+- **Left as it was:** network photos, RAWs that need a develop, and formats that decode every pixel (PNG, HEIC, TIFF) load on arrival or at rest. Several at once would take seconds of every core, or much memory.
+- **Abandoned loads** are never joined again (`claim_viewer_request`): after a quick turn the photo would have got the old load's error and looked unavailable.
+- **Measured** (42 edited JPEGs and NEFs, 1600x900, `held` in `lightbox/bench_tests.rs`): 12.4 to 27.9 new photos per second, same memory. Owner's own try: about 27, with a key repeat of 33.
+
 ### Stand-ins that stayed for good after a mass paste (2026-12-28, found in review)
 
 - **Kept too long.** A develop stored while no tile showed its photo (warmed ahead, scrolled past) left the stand-in in the gallery's memory cache, where it counted as final. `Gallery::forget_stand_ins` now drops it by photo path. Marking stand-ins as stale instead would ask again on every frame. Honeycomb keeps no stored mask of a stand-in, and the Info bar updates its preview.

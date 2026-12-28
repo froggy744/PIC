@@ -505,8 +505,11 @@ impl ViewerSteps {
         self.pane.index.set(next);
         self.pane.leave_photo();
         notify_photo_changed(&self.photo_changed, &self.pane.photos.borrow(), next);
+        // Before the photo is shown, which drops every load not wanted.
+        let ahead = self.pane.want_ahead(direction);
         self.pane.show_new(false, None);
         self.pane.prefetch_neighbours(direction);
+        self.pane.load_ahead(&ahead);
     }
 
     fn wheel_to(&self, source: &str, next: usize, direction: i32) {

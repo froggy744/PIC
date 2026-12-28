@@ -359,6 +359,68 @@ mod viewer_presentation_tests {
     }
 
     #[test]
+    fn an_abandoned_load_is_not_joined_again() {
+        let key = request_key("abandoned");
+        let (left, lease, _) = claim_viewer_request(&key, false);
+        lease.cancel();
+        let (request, foreground, claim) = claim_viewer_request(&key, true);
+        assert!(matches!(claim, ViewerRequestClaim::New));
+
+        // The old worker ends late, and must not take the new load with it.
+        finish_viewer_request(&key, &left, Err(Arc::from("cancelled")));
+        assert!(!request.result.ready());
+        let (joined, second, _) = claim_viewer_request(&key, true);
+        assert!(Arc::ptr_eq(&request, &joined));
+        finish_viewer_request(&key, &request, Err(Arc::from("test complete")));
+        foreground.release();
+        second.release();
+    }
+
+    #[test]
+    fn places_ahead_follow_the_direction_and_stop_at_the_ends() {
+        assert_eq!(places_ahead(4, 1, 10, 3), [5, 6, 7]);
+        assert_eq!(places_ahead(4, -1, 10, 3), [3, 2, 1]);
+        assert_eq!(places_ahead(8, 1, 10, 3), [9]);
+        assert_eq!(places_ahead(1, -1, 10, 3), [0]);
+        assert_eq!([2, 4, 8, 12, 64].map(photos_ahead), [1, 1, 2, 3, 3]);
+    }
+
+    #[test]
+    fn a_step_keeps_the_loads_it_moves_towards_and_ends_the_others() {
+        let [near, far, behind] = ["near", "far", "behind"].map(request_key);
+        let leases = [&near, &far, &behind].map(|key| {
+            let (_, lease, _) = claim_viewer_request(key, false);
+            PREFETCH_CANCEL.with(|slot| slot.borrow_mut().push(lease.clone()));
+            lease
+        });
+        PREFETCH_WANTED.with(|wanted| wanted.replace(vec![far]));
+
+        // The step to `near`: the photo it shows, and the one after it.
+        cancel_lightbox_prefetch_except(Some(&near));
+        assert_eq!(
+            leases.each_ref().map(|lease| lease.cancelled()),
+            [false, false, true]
+        );
+
+        // Closing the viewer ends every load, wanted or not.
+        cancel_lightbox_prefetch();
+        assert!(leases.iter().all(|lease| lease.cancelled()));
+        for lease in leases {
+            finish_viewer_request(&lease.key, &lease.request, Err(Arc::from("test complete")));
+        }
+    }
+
+    #[test]
+    fn photos_loaded_ahead_leave_a_decode_free_for_the_awaited_photo() {
+        let gate = DecodeSemaphore::new(2);
+        let _ahead = gate.acquire_while(|| true, || 1).expect("two are free");
+        let asked = Cell::new(0);
+        let second = gate.acquire_while(|| asked.replace(asked.get() + 1) < 2, || 1);
+        assert!(second.is_none(), "the last one is not for photos ahead");
+        assert!(gate.acquire_while(|| true, || 0).is_some());
+    }
+
+    #[test]
     fn identical_foregrounds_join_one_inflight_request() {
         let key = request_key("foreground-join");
         let (first_request, first, created) = claim_viewer_request(&key, true);

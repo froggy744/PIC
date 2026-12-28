@@ -41,9 +41,15 @@ impl DecodeSemaphore {
         }
     }
 
-    fn acquire_while(&self, keep_running: impl Fn() -> bool) -> Option<DecodePermit<'_>> {
+    /// A permit once more than `spare()` are free: photos loaded ahead leave
+    /// one for the photo the user waits for.
+    fn acquire_while(
+        &self,
+        keep_running: impl Fn() -> bool,
+        spare: impl Fn() -> usize,
+    ) -> Option<DecodePermit<'_>> {
         let mut available = self.available.lock().unwrap();
-        while *available == 0 {
+        while *available <= spare() {
             if !keep_running() {
                 return None;
             }
@@ -73,12 +79,15 @@ impl Drop for DecodePermit<'_> {
     }
 }
 
-const MAX_CONCURRENT_VIEWER_DECODES: usize = 3;
+/// The most photos loaded ahead while the user steps.
+const MAX_PHOTOS_AHEAD: usize = 3;
+const MAX_CONCURRENT_VIEWER_DECODES: usize = MAX_PHOTOS_AHEAD + 1;
 const VIEWER_PADDING: i32 = 0;
 static VIEWER_DECODE_GATE: OnceLock<DecodeSemaphore> = OnceLock::new();
 // Per viewer pane: the load generation of its foreground decode while one is
-// outstanding. Prefetch must not use decode slots while the user is waiting
-// for a photo in any pane. Generations are only compared within one pane.
+// outstanding. While the user waits for a photo in any pane, only quick local
+// photos in the direction of travel load beside it (`load_ahead`).
+// Generations are only compared within one pane.
 static VIEWER_FOREGROUND: Mutex<Vec<(crate::thumbnail::ViewerPaneId, u64)>> =
     Mutex::new(Vec::new());
 
@@ -179,6 +188,8 @@ struct ViewerRequest {
     id: u64,
     consumers: AtomicUsize,
     foreground: AtomicBool,
+    /// Asked for by a user who rests on a photo, so it may take long.
+    at_rest: AtomicBool,
     result: Arc<ViewerResultSlot>,
 }
 
@@ -266,7 +277,9 @@ fn claim_viewer_request(
 ) {
     let requests = VIEWER_REQUESTS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut requests = requests.lock().unwrap();
-    if let Some(request) = requests.get(key).cloned() {
+    // One that everybody left is ending in an error: start anew instead.
+    let running = requests.get(key).filter(|request| request.has_consumers());
+    if let Some(request) = running.cloned() {
         let was_foreground = request.foreground.load(Ordering::Acquire);
         let lease = ViewerRequestLease::new(key.clone(), request.clone(), foreground);
         let claim = if foreground && !was_foreground {
@@ -282,6 +295,7 @@ fn claim_viewer_request(
         id: NEXT_VIEWER_REQUEST_ID.fetch_add(1, Ordering::Relaxed),
         consumers: AtomicUsize::new(0),
         foreground: AtomicBool::new(foreground),
+        at_rest: AtomicBool::new(false),
         result: ViewerResultSlot::new(),
     });
     requests.insert(key.clone(), request.clone());
@@ -357,6 +371,25 @@ fn navigation_step(current: usize, direction: i32, len: usize) -> usize {
     } else {
         current
     }
+}
+
+/// How many photos to load ahead on a computer with this many threads: one
+/// decode keeps a few of them busy, and the photo on its way comes first.
+fn photos_ahead(threads: usize) -> usize {
+    (threads / 4).clamp(1, MAX_PHOTOS_AHEAD)
+}
+
+/// The next `count` places in the direction of travel, nearest first.
+fn places_ahead(current: usize, direction: i32, len: usize, count: usize) -> Vec<usize> {
+    (1..=count)
+        .filter_map(|step| {
+            if direction < 0 {
+                current.checked_sub(step)
+            } else {
+                current.checked_add(step).filter(|&place| place < len)
+            }
+        })
+        .collect()
 }
 
 /// Where the viewer stands after its photos changed from `old` to `new`:

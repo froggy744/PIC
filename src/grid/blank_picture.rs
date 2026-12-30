@@ -15,6 +15,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk4 as gtk;
 
+use super::small_pictures::SmallPicture;
+
 /// Seen on both light and dark themes, close to their empty tiles.
 const GREY: gtk::gdk::RGBA = gtk::gdk::RGBA::new(0.5, 0.5, 0.5, 0.16);
 
@@ -34,6 +36,8 @@ mod imp {
     pub struct BlankPicture {
         pub size: std::cell::Cell<(i32, i32)>,
         pub icon: RefCell<Option<(gtk::IconPaintable, gtk::gdk::RGBA)>>,
+        /// A small picture of the tile's own photo, instead of the grey.
+        pub photo: RefCell<Option<gtk::gdk::MemoryTexture>>,
     }
 
     #[glib::object_subclass]
@@ -61,6 +65,10 @@ mod imp {
         fn snapshot(&self, snapshot: &gtk::gdk::Snapshot, width: f64, height: f64) {
             if let Some(snapshot) = snapshot.downcast_ref::<gtk::Snapshot>() {
                 let bounds = gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                if let Some(photo) = self.photo.borrow().as_ref() {
+                    snapshot.append_texture(photo, &bounds);
+                    return;
+                }
                 snapshot.append_color(&GREY, &bounds);
                 if let Some((icon, color)) = self.icon.borrow().as_ref() {
                     // A cropped picture is drawn larger than its tile, but
@@ -132,11 +140,27 @@ fn icon(widget: &gtk::Picture) -> gtk::IconPaintable {
 
 /// Replace the photo `picture` shows, if any, by a blank of the same size.
 pub(super) fn blank(picture: &gtk::Picture) {
-    let Some(shown) = picture.paintable().filter(|shown| !is_blank(shown)) else {
+    let Some(shown) = picture.paintable().filter(|shown| !is_grey(shown)) else {
         return;
     };
     let size = (shown.intrinsic_width(), shown.intrinsic_height());
     picture.set_paintable(Some(&BlankPicture::for_picture(picture, size)));
+}
+
+/// Show `small`, the picture of the tile's own photo, until its thumbnail
+/// arrives.
+pub(super) fn show_small(picture: &gtk::Picture, small: &SmallPicture) {
+    let blank: BlankPicture = glib::Object::new();
+    blank.imp().size.set(small.shown_size());
+    blank.imp().photo.replace(Some(small.texture()));
+    picture.set_paintable(Some(&blank));
+}
+
+/// A blank picture without a photo of its own.
+pub(super) fn is_grey(paintable: &gtk::gdk::Paintable) -> bool {
+    paintable
+        .downcast_ref::<BlankPicture>()
+        .is_some_and(|blank| blank.imp().photo.borrow().is_none())
 }
 
 pub(super) fn is_blank(paintable: &gtk::gdk::Paintable) -> bool {

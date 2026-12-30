@@ -127,6 +127,11 @@ struct SectionedFolderView {
     mask_generation: Cell<u64>,
 }
 
+/// The scroll position that puts a row in the middle of the viewport.
+fn centered_scroll(row_top: f64, row_height: f64, page: f64) -> f64 {
+    row_top + row_height * 0.5 - page * 0.5
+}
+
 impl SectionedFolderView {
     fn new(
         current_photos: Rc<RefCell<Vec<PhotoObject>>>,
@@ -2086,6 +2091,33 @@ impl SectionedFolderView {
         true
     }
 
+    /// The photos on screen once [`Self::scroll_to_index_centered_now`] has
+    /// brought `index` to the middle.
+    fn photos_around(&self, index: u32) -> Vec<usize> {
+        let Some(adjustment) = self.scroll.borrow().as_ref().map(|scroll| scroll.vadjustment())
+        else {
+            return Vec::new();
+        };
+        let page = adjustment.page_size();
+        let row = if self.is_wall() {
+            let wall = &self.wall_state.borrow().layout;
+            wall.item(index as usize)
+                .map(|item| (item.y, wall.rows[item.row].block_height))
+        } else {
+            self.y_for_index(index)
+                .map(|y| (y, f64::from(self.line_height())))
+        };
+        let Some((y, height)) = row else {
+            return Vec::new();
+        };
+        let last = (adjustment.upper() - page).max(adjustment.lower());
+        let top = centered_scroll(y, height, page).clamp(adjustment.lower(), last);
+        self.with_layout(|layout| layout.visible(top, top + page))
+            .into_iter()
+            .map(|photo| photo.index)
+            .collect()
+    }
+
     fn scroll_to_index_centered_now(self: &Rc<Self>, index: u32) -> bool {
         if self.is_wall() {
             return self.wall_scroll_to(index, false, true);
@@ -2120,10 +2152,9 @@ impl SectionedFolderView {
         }
 
         let row_height = f64::from(self.line_height());
-        let row_center = row_top + row_height * 0.5;
         let lower = adjustment.lower();
         let upper = (adjustment.upper() - page).max(lower);
-        let target = (row_center - page * 0.5).clamp(lower, upper);
+        let target = centered_scroll(row_top, row_height, page).clamp(lower, upper);
         self.cancel_scroll_animation();
         if target_photo.as_ref().is_some_and(|photo| {
             self.pending_exact_photo_reveal.get() == Some(photo.0)

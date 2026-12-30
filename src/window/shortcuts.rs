@@ -272,6 +272,18 @@
         let dispatch = dispatch.clone();
         move |_, key, _, modifiers| dispatch(key, modifiers, 0)
     });
+    let gallery_keys_for_release = gallery_keys_slot.clone();
+    window_keys.connect_key_released(move |_, key, _, _| {
+        if matches!(key, gtk::gdk::Key::Page_Up | gtk::gdk::Key::Page_Down) {
+            let page_released = gallery_keys_for_release
+                .borrow()
+                .as_ref()
+                .map(|keys| keys.page_released.clone());
+            if let Some(page_released) = page_released {
+                page_released();
+            }
+        }
+    });
     window.add_controller(window_keys);
 
     // Capture phase, like the keys: the gallery, viewer or editor under the

@@ -152,6 +152,8 @@ pub(super) struct GalleryKeys {
     /// Carry out a gallery command for `key`; false when nothing moved, so
     /// the key goes on to the focused widget.
     pub(super) run: Rc<dyn Fn(KeyCommand, Key) -> bool>,
+    /// Page Up or Page Down went up again.
+    pub(super) page_released: Rc<dyn Fn()>,
 }
 
 fn held(mods: ModifierType) -> (bool, bool, bool) {

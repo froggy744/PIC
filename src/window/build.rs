@@ -4533,6 +4533,7 @@ fn start_photo_export_single(
     // key is which command through `key_dispatch::key_command`).
     {
         let gallery_for_keys = gallery.clone();
+        let gallery_for_release = gallery.clone();
         let window_for_keys = window.clone();
         let filter_for_keys = filter.clone();
         let marks_for_keys = action_context.clone();
@@ -4613,7 +4614,11 @@ fn start_photo_export_single(
                 }
                 _ => false,
             });
-        gallery_keys_slot.replace(Some(key_dispatch::GalleryKeys { focus_in_gallery, run }));
+        gallery_keys_slot.replace(Some(key_dispatch::GalleryKeys {
+            focus_in_gallery,
+            run,
+            page_released: Rc::new(move || gallery_for_release.page_key_released()),
+        }));
     }
 
     // Compare opens on the gallery selection (Shift+C, or the selection strip's

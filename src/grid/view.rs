@@ -127,6 +127,12 @@ pub struct Gallery {
     fit_whole_photo: Rc<Cell<bool>>,
     show_file_names: Rc<Cell<bool>>,
     sectioned_folder: Rc<SectionedFolderView>,
+    page_hold: RefCell<page_hold::PageHold>,
+    /// The photo the next page turn starts from, while one waits.
+    page_from: Cell<Option<i64>>,
+    /// The next page's thumbnails by key while its turn waits, `None`
+    /// until loaded: a page can be larger than the RAM cache.
+    page_ahead: RefCell<HashMap<String, Option<gtk::gdk::Paintable>>>,
     on_zoom_changed: Rc<dyn Fn(i32)>,
 }
 
@@ -608,8 +614,15 @@ impl Gallery {
             fit_whole_photo,
             show_file_names,
             sectioned_folder,
+            page_hold: RefCell::default(),
+            page_from: Cell::default(),
+            page_ahead: RefCell::default(),
             on_zoom_changed,
         };
+        gallery.store.connect_items_changed({
+            let photos = gallery.current_photos.clone();
+            move |_, _, _, _| small_pictures::photos_changed(&photos)
+        });
         gallery.replace(photos);
         gallery
     }

@@ -753,7 +753,14 @@ impl Gallery {
     /// matters: completions are judged against the current target.
     pub fn present_frame(&self) -> usize {
         self.sync_presentation_target();
-        self.drain_thumbnail_display_completions()
+        let delivered = self.drain_thumbnail_display_completions();
+        self.turn_page_when_loaded();
+        delivered
+    }
+
+    /// Small pictures for photos edited or given a thumbnail since.
+    pub(crate) fn fill_small_pictures(&self) {
+        small_pictures::fill(&self.current_photos);
     }
 
     /// How many thumbnails one settle's background prefetch may add.
@@ -954,6 +961,9 @@ impl Gallery {
                                 }
                             }
                         }
+                    }
+                    if let Some(ahead) = self.page_ahead.borrow_mut().get_mut(&completion.key) {
+                        *ahead = Some(paintable.clone());
                     }
                     loaded.insert(completion.key, paintable);
                 }

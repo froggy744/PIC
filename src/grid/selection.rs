@@ -87,6 +87,24 @@ impl Gallery {
             .unwrap_or(0)
             .min(photos.len() - 1);
 
+        // All Photos Grid is GTK's own list, which keeps its photos.
+        if self.using_virtual_photo_surface() {
+            let direction = match key {
+                gtk::gdk::Key::Page_Up => -1,
+                gtk::gdk::Key::Page_Down => 1,
+                _ => 0,
+            };
+            if direction != 0 {
+                self.page_hold.borrow_mut().pressed(direction, Instant::now());
+                if self.page_from.get().is_none() {
+                    self.page_from.set(Some(photos[current].id_direct()));
+                }
+                self.turn_page_when_loaded();
+                return true;
+            }
+            self.stop_page_turns();
+        }
+
         let ranges = self.group_ranges.borrow();
         let count = photos.len();
         let target = match (key, control) {
@@ -141,6 +159,88 @@ impl Gallery {
             );
         }
         true
+    }
+
+    /// Page Up or Page Down went up again.
+    pub(crate) fn page_key_released(&self) {
+        self.page_hold.borrow_mut().released();
+    }
+
+    fn stop_page_turns(&self) {
+        self.page_hold.borrow_mut().drop_wanted();
+        self.page_from.set(None);
+        self.page_ahead.borrow_mut().clear();
+    }
+
+    /// Turn the page Page Up or Page Down asked for, once its photos are
+    /// loaded (`page_hold.rs`). Runs at the key and then every frame.
+    fn turn_page_when_loaded(&self) {
+        let Some(direction) = self.page_hold.borrow().next() else {
+            return;
+        };
+        let photos = self.current_photos.borrow();
+        let turn = self
+            .page_from
+            .get()
+            .and_then(|id| photos.iter().position(|photo| photo.id_direct() == id))
+            .filter(|_| self.using_virtual_photo_surface())
+            .and_then(|from| {
+                let target = self
+                    .sectioned_folder
+                    .page_navigation_target(from as u32, direction)?;
+                (target != from as u32).then_some((from, target))
+            });
+        let Some((from, target)) = turn else {
+            drop(photos);
+            self.stop_page_turns();
+            return;
+        };
+        let missing = self.load_page_around(target);
+        if !self.page_hold.borrow_mut().turns(missing, Instant::now()) {
+            return;
+        }
+        let photo = photos[target as usize].clone();
+        if std::env::var_os("PICASA_TRACE").is_some() {
+            eprintln!(
+                "PIC_NAV browse_page direction={direction} from={} to={} missing={missing}",
+                photos[from].id(),
+                photo.id()
+            );
+        }
+        drop(photos);
+        self.focus_keyboard_photo(&photo);
+        if self.page_hold.borrow().next().is_some() {
+            self.page_from.set(Some(photo.id_direct()));
+        } else {
+            self.page_from.set(None);
+            self.page_ahead.borrow_mut().clear();
+        }
+    }
+
+    /// Ask for the photos a page turn to `index` will show and keep those that
+    /// are there. Returns how many are not.
+    fn load_page_around(&self, index: u32) -> usize {
+        let photos = self.current_photos.borrow();
+        let mut page = HashMap::new();
+        let mut requests = Vec::new();
+        for index in self.sectioned_folder.photos_around(index) {
+            let Some(photo) = photos.get(index).filter(|photo| !photo.corrupt()) else {
+                continue;
+            };
+            let Some(mut request) = photo_presentation_request(photo, true) else {
+                continue;
+            };
+            let ready = folder_thumbnail_cache_get(&request.key);
+            page.insert(request.key.clone(), ready.clone());
+            if ready.is_none() {
+                request.display_width = self.tile_width.get();
+                requests.push(request);
+            }
+        }
+        let missing = requests.len();
+        self.page_ahead.replace(page);
+        crate::thumbnail_display::replace_visible_requests(requests);
+        missing
     }
 
     fn focus_keyboard_photo(&self, photo: &PhotoObject) {

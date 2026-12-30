@@ -313,7 +313,7 @@ impl SectionedFolderView {
             return false;
         }
         let target = if center {
-            y + height * 0.5 - page * 0.5
+            centered_scroll(y, height, page)
         } else if header {
             // A folder destination: its heading at the top with its photos
             // below, as in the Grid layout (#310).

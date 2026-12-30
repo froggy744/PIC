@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// about 30.
 const PAGES_PER_SECOND: f64 = 30.0;
 /// Masonry has no rows to line up, so it shakes more: fewer pages.
-const MASONRY_PAGES_PER_SECOND: f64 = 12.0;
+const MASONRY_PAGES_PER_SECOND: f64 = 20.0;
 
 /// A page is asked for as its tiles are rebuilt, before the frame that shows it.
 const ASK_AHEAD: Duration = Duration::from_millis(12);
@@ -137,7 +137,7 @@ mod tests {
         // Medium drags, 0.4 rows a frame, flickered longest.
         for (rows_per_frame, masonry, most) in [
             (0.4, false, 30),
-            (0.4, true, 12),
+            (0.4, true, 20),
             (0.02, false, 30),
             (6.0, false, 30),
         ] {

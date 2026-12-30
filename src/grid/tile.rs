@@ -45,6 +45,10 @@ fn queue_photo_presentation_async(photo: &PhotoObject, visible_priority: bool) -
     crate::thumbnail_display::submit(request)
 }
 
+/// How long the highlight of the photo under the pointer fades in or out. The
+/// other views fade in CSS: `.hover-fades` in `photo_wall.css`, same time.
+const HOVER_FADE_MS: u32 = 200;
+
 thread_local! {
     static TILE_UNDER_POINTER: glib::WeakRef<SquareTile> = glib::WeakRef::new();
 }
@@ -294,6 +298,9 @@ mod square_tile {
         pub hex_width: Cell<f64>,
         pub hex_height: Cell<f64>,
         pub hex_selected: Cell<bool>,
+        /// How much of the hexagon's hover edge shows, 0 to 1.
+        pub hex_hover: Cell<f32>,
+        pub hex_hover_fade: RefCell<Option<libadwaita::TimedAnimation>>,
         pub hex_mask: RefCell<Option<(i32, i32, gtk::gsk::RenderNode)>>,
         pub honeycomb_mask_cached: Cell<bool>,
         pub honeycomb_mask_original: RefCell<Option<gtk::gdk::Paintable>>,
@@ -433,6 +440,45 @@ mod square_tile {
                 .replace(mask.to_node().map(|node| (w, h, node)));
         }
 
+        /// A line along the hexagon's edge, its middle `inset` px inside it.
+        fn stroke_hexagon(
+            &self,
+            snapshot: &gtk::Snapshot,
+            colour: &str,
+            opacity: f32,
+            inset: f64,
+            line: f64,
+        ) {
+            let obj = self.obj();
+            let (w, h) = (obj.width() as f64, obj.height() as f64);
+            #[allow(deprecated)] // Theme colour lookup has no GTK 4.12 replacement.
+            let colour = obj
+                .style_context()
+                .lookup_color(colour)
+                .unwrap_or_else(|| obj.color());
+            let cr = snapshot.append_cairo(&gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
+            let factor = ((w - 2.0 * inset) / w).max(0.0);
+            let points = super::honeycomb::vertices(
+                self.hex_width.get().max(1.0),
+                self.hex_height.get().max(1.0),
+            );
+            for &(x, y) in &points {
+                cr.line_to(
+                    w / 2.0 + (x - w / 2.0) * factor,
+                    h / 2.0 + (y - h / 2.0) * factor,
+                );
+            }
+            cr.close_path();
+            cr.set_source_rgba(
+                colour.red() as f64,
+                colour.green() as f64,
+                colour.blue() as f64,
+                opacity as f64,
+            );
+            cr.set_line_width(line);
+            let _ = cr.stroke();
+        }
+
         fn snapshot_hexagon(&self, snapshot: &gtk::Snapshot) {
             let obj = self.obj();
             let w = obj.width();
@@ -440,7 +486,6 @@ mod square_tile {
             if w <= 0 || h <= 0 {
                 return;
             }
-            let bounds = gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
             if !self.honeycomb_mask_cached.get() {
                 self.ensure_hex_mask(w, h);
                 snapshot.push_mask(gtk::gsk::MaskMode::Alpha);
@@ -463,38 +508,14 @@ mod square_tile {
             // hex mask or the pre-masked texture), so the gallery background
             // shows through. Borderless keeps the same masks and hit-testing.
             let selected = self.hex_selected.get();
-            let hover = obj.state_flags().contains(gtk::StateFlags::PRELIGHT);
-            if selected || hover {
-                #[allow(deprecated)] // Theme accent lookup has no GTK 4.12 replacement.
-                let color = obj
-                    .style_context()
-                    .lookup_color("accent_bg_color")
-                    .unwrap_or_else(|| obj.color());
-                let cr = snapshot.append_cairo(&bounds);
-                let inset = if selected { 2.0 } else { 1.0 };
-                let factor = ((w as f64 - 2.0 * inset) / w as f64).max(0.0);
-                let points = super::honeycomb::vertices(
-                    self.hex_width.get().max(1.0),
-                    self.hex_height.get().max(1.0),
-                );
-                for (i, &(x, y)) in points.iter().enumerate() {
-                    let x = w as f64 / 2.0 + (x - w as f64 / 2.0) * factor;
-                    let y = h as f64 / 2.0 + (y - h as f64 / 2.0) * factor;
-                    if i == 0 {
-                        cr.move_to(x, y);
-                    } else {
-                        cr.line_to(x, y);
-                    }
-                }
-                cr.close_path();
-                cr.set_source_rgba(
-                    color.red() as f64,
-                    color.green() as f64,
-                    color.blue() as f64,
-                    if selected { 1.0 } else { 0.55 },
-                );
-                cr.set_line_width(if selected { 3.0 } else { 1.5 });
-                let _ = cr.stroke();
+            let hover = self.hex_hover.get();
+            if selected {
+                self.stroke_hexagon(snapshot, "accent_bg_color", 1.0, 2.0, 3.0);
+            } else if hover > 0.0 {
+                // The marks of `photo_wall.css`: the hover colour, and the
+                // page's colour inside it.
+                self.stroke_hexagon(snapshot, "theme_bg_color", 0.8 * hover, 4.0, 2.0);
+                self.stroke_hexagon(snapshot, "pic_photo_pointed", 0.9 * hover, 1.5, 2.5);
             }
             if !self.honeycomb_mask_cached.get() {
                 snapshot.pop();
@@ -939,7 +960,18 @@ impl SquareTile {
         if under {
             TILE_UNDER_POINTER.with(|tile| tile.set(Some(self)));
         }
-        let pointed = under && !motion::scrolling();
+        let still = !motion::scrolling();
+        // CSS fades the highlight only on tiles with this class.
+        let fades = still && (under || self.has_css_class("hover-fades"));
+        if fades != self.has_css_class("hover-fades") {
+            if fades {
+                self.add_css_class("hover-fades");
+            } else {
+                self.remove_css_class("hover-fades");
+            }
+        }
+        self.fade_hex_hover(under, still);
+        let pointed = under && still;
         if pointed != self.has_css_class("pointed") {
             if pointed {
                 self.add_css_class("pointed");
@@ -947,6 +979,50 @@ impl SquareTile {
                 self.remove_css_class("pointed");
             }
         }
+    }
+
+    /// Honeycomb draws its own hover edge, so it fades here, not in CSS.
+    fn fade_hex_hover(&self, under: bool, still: bool) {
+        use libadwaita::prelude::AnimationExt;
+        let imp = self.imp();
+        let to = f32::from(under);
+        let running = imp.hex_hover_fade.borrow().as_ref().map(|fade| {
+            (
+                fade.state() == libadwaita::AnimationState::Playing,
+                fade.value_to() as f32,
+            )
+        });
+        let heading = match running {
+            Some((true, target)) => target,
+            _ => imp.hex_hover.get(),
+        };
+        if heading == to {
+            return;
+        }
+        if let Some(fade) = imp.hex_hover_fade.take() {
+            fade.pause();
+        }
+        if !imp.honeycomb.get() || !still {
+            imp.hex_hover.set(to);
+            self.queue_draw();
+            return;
+        }
+        let tile = self.downgrade();
+        let target = libadwaita::CallbackAnimationTarget::new(move |level| {
+            if let Some(tile) = tile.upgrade() {
+                tile.imp().hex_hover.set(level as f32);
+                tile.queue_draw();
+            }
+        });
+        let fade = libadwaita::TimedAnimation::new(
+            self,
+            imp.hex_hover.get() as f64,
+            to as f64,
+            HOVER_FADE_MS,
+            target,
+        );
+        fade.play();
+        imp.hex_hover_fade.replace(Some(fade));
     }
 
     /// The photo's file name; for similar photos, whose names repeat, also

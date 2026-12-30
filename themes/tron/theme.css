@@ -158,14 +158,6 @@ window {
         box-shadow: none;
         transition: box-shadow 180ms ease-out, border-color 180ms ease-out;
     }
-    .photo-tile:hover {
-        border-color: #F1FEFF;
-        box-shadow: 0 0 0 1px alpha(@accent_bg_color, 0.96),
-                    0 0 8px alpha(#EAF9FF, 0.78),
-                    0 0 20px alpha(@accent_bg_color, 0.78),
-                    0 0 42px alpha(@tron_blue, 0.52);
-        transition: box-shadow 180ms ease-out, border-color 180ms ease-out;
-    }
     .thumbnail { border-radius: 2px; }
     .missing-thumbnail { background: alpha(@theme_fg_color, 0.05); }
 

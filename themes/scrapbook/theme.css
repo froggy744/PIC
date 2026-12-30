@@ -31,6 +31,7 @@
 @define-color scrapbook_purple #76529a;
 @define-color scrapbook_gold #d6a947;
 @define-color accent_bg_color @scrapbook_purple;
+@define-color pic_photo_pointed mix(@scrapbook_lavender, @scrapbook_purple, 0.35); /* the same round the photo under the pointer */
 @define-color pic_row_highlight alpha(@scrapbook_lavender, 0.60); /* under the pointer: sidebar rows, right-click menus */
 @define-color accent_fg_color #ffffff;
 @define-color accent_color @scrapbook_purple;
@@ -174,10 +175,6 @@ gridview.section-grid > item:focus, gridview.section-grid > item:active,
   border: 3px solid #fffdf7;
   border-radius: 7px;
   box-shadow: 0 2px 5px rgba(64,44,27,.16), 0 0 0 1px rgba(117,85,55,.16);
-}
-.photo-tile:hover {
-  border-color: #fff4c5;
-  box-shadow: 0 5px 12px rgba(64,44,27,.22), 0 0 0 2px #dfb77e;
 }
 gridview.section-grid > child:selected .photo-tile,
 gridview.section-grid > item:selected .photo-tile,

@@ -151,7 +151,6 @@ window, .layout-left-column, .navigation-sidebar { background: #F5F6FA; color: #
         background: #FFFFFF;
         box-shadow: 0 1px 4px alpha(#1B2A4A, 0.35);
     }
-    .photo-tile:hover { border-color: #FFFFFF; box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.45), 0 2px 8px alpha(#1B2A4A, 0.4); }
     .thumbnail { border-radius: 1px; }
     .missing-thumbnail { background: #E3E6EE; }
 

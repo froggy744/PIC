@@ -39,7 +39,6 @@ gridview.section-grid > child, gridview.section-grid > item { padding: 6px; marg
 gridview.section-grid > child:hover, gridview.section-grid > child:selected, gridview.section-grid > child:focus, gridview.section-grid > child:active, gridview.section-grid > item:hover, gridview.section-grid > item:selected, gridview.section-grid > item:focus, gridview.section-grid > item:active { background: transparent; background-image: none; outline: none; box-shadow: none; }
 .photo-frame { box-shadow: 0 2px 5px rgba(0,0,0,0.62), 0 0 0 1px rgba(255,255,255,0.12); }
 .photo-tile { border-radius: 7px; border: 2px solid transparent; background: #3a3a3a; }
-.photo-tile:hover { border-color: rgba(140,196,237,0.70); box-shadow: 0 3px 10px rgba(0,0,0,0.75), 0 0 0 1px rgba(255,255,255,0.18); }
 .folder-photo-line { background: transparent; }
 .folder-photo-selected.photo-tile { border-color: #78b9e8; box-shadow: 0 0 0 1px #c6e6ff, 0 3px 10px rgba(0,0,0,0.75); }
 .folder-photo-selected .selection-badge { opacity: 1; }

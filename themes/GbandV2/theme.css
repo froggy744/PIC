@@ -187,10 +187,6 @@ window,
     box-shadow: 0 1px 3px rgba(0,0,0,0.62);
 }
 
-.photo-tile:hover {
-    border-color: alpha(@aqua_gel_light, 0.72);
-    box-shadow: 0 0 0 1px alpha(@aqua_focus, 0.30), 0 2px 5px rgba(0,0,0,0.18);
-}
 
 .thumbnail { border-radius: 6px; }
 .missing-thumbnail { background: #292B2E; }

@@ -81,7 +81,6 @@ window, .layout-left-column, .navigation-sidebar { background: @window_bg_color;
     .group-heading-bar { background: transparent; padding: 0; }
     .photo-frame { box-shadow: none; }
     .photo-tile { border-radius: 10px; border: 2px solid transparent; background: alpha(@accent_bg_color, 0.06); box-shadow: none; }
-    .photo-tile:hover { border-color: alpha(@accent_bg_color, 0.45); box-shadow: none; }
     .folder-photo-flow > flowboxchild { padding: 6px; margin: 0; min-height: 0; background: transparent; background-image: none; box-shadow: none; }
     .folder-photo-flow > flowboxchild:hover,
     .folder-photo-flow > flowboxchild:focus,

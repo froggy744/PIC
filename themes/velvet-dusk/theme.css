@@ -91,10 +91,6 @@ window, .layout-left-column, .navigation-sidebar { background: @window_bg_color;
         background: alpha(@theme_fg_color, 0.04);
         box-shadow: none;
     }
-    .photo-tile:hover {
-        border-color: alpha(@accent_bg_color, 0.55);
-        box-shadow: 0 4px 14px alpha(#000000, 0.30);
-    }
     .thumbnail { border-radius: 8px; }
     .missing-thumbnail { background: alpha(@theme_fg_color, 0.06); }
 

@@ -206,7 +206,6 @@ scrollbar slider:active { background: alpha(@pic_text_color, 0.55); background-c
 }
 .thumbnail { border-radius: 2px; }
 .missing-thumbnail { background: @pic_background_control; }
-.photo-tile:hover { border-color: alpha(@pic_button_color, 0.5); box-shadow: 0 2px 8px alpha(black, 0.4); }
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,
 gridview.section-grid > item:selected .photo-tile {

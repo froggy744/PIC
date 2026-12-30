@@ -96,7 +96,6 @@ window, .layout-left-column, .navigation-sidebar { background: @nord0; color: @n
     .group-heading-bar { background: transparent; padding: 0; }
     .photo-frame { box-shadow: none; }
     .photo-tile { border-radius: 0; border: 2px solid @nord0; background: @nord2; box-shadow: inset 1px 1px 0 0 @nord6, inset -1px -1px 0 0 @nord4; }
-    .photo-tile:hover { border-color: @nord1; box-shadow: inset 1px 1px 0 0 @nord6, inset -1px -1px 0 0 @nord4; }
     .folder-photo-flow > flowboxchild { padding: 6px; margin: 0; min-height: 0; background: transparent; background-image: none; box-shadow: none; }
     .folder-photo-flow > flowboxchild:hover,
     .folder-photo-flow > flowboxchild:focus,
@@ -452,10 +451,6 @@ paned.horizontal > separator:hover,
     box-shadow: 1px 1px 0 @win95_dark;
 }
 
-.photo-tile:hover {
-    border-color: @win95_blue;
-    box-shadow: 1px 1px 0 @win95_dark;
-}
 
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,

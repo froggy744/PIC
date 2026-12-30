@@ -104,6 +104,7 @@
 @define-color pic_section_bg #DDE6F0;
 @define-color pic_section_border #B8C8DA;
 @define-color pic_photo_text #1B3557;
+@define-color pic_photo_pointed @pic_photo_text; /* round the photo under the pointer: the photo page is light */
 @define-color pic_photo_muted #5A6E86;
 @define-color pic_photo_border #B8C8DA;
 @define-color pic_photo_hover #e6edf5;
@@ -321,7 +322,6 @@ scrollbar slider:active { background: alpha(@pic_text, 0.60); background-clip: p
 }
 .thumbnail { border-radius: 2px; }
 .missing-thumbnail { background: @pic_photo_tile; }
-.photo-tile:hover { border-color: alpha(@pic_accent, 0.55); box-shadow: 0 2px 7px @pic_shadow_soft; }
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,
 gridview.section-grid > item:selected .photo-tile {
@@ -1112,13 +1112,6 @@ scrolledwindow.pic-gallery-scroller > listview.photo-grid { background: transpar
         0 4px 10px @pic_print_shadow;
 }
 .thumbnail { border-radius: 1px; }
-.photo-tile:hover {
-    border-color: #f4f8fc;
-    box-shadow:
-        0 0 0 1px alpha(#8fb3d9, 0.55),
-        0 2px 4px @pic_print_shadow,
-        0 7px 16px @pic_print_shadow_deep;
-}
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,
 gridview.section-grid > item:selected .photo-tile {

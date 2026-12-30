@@ -28,6 +28,7 @@
 /* What each one is for */
 @define-color pic_edge alpha(@studio_black, 0.25);   /* outline of an ordinary button */
 @define-color pic_press alpha(@studio_black, 0.14);
+@define-color pic_photo_pointed #C08A45; /* the same sand round the photo under the pointer */
 @define-color pic_row_highlight alpha(#C08A45, 0.36); /* warm sand under the pointer: sidebar rows, right-click menus */
 @define-color pic_line alpha(@studio_white, 0.55);   /* decoration only */
 
@@ -253,7 +254,6 @@ scrollbar slider:active { background: alpha(@studio_black, 0.68); background-cli
 }
 .thumbnail { border-radius: 2px; }
 .missing-thumbnail { background: transparent; }
-.photo-tile:hover { border-color: alpha(@studio_black, 0.55); box-shadow: none; }
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,
 gridview.section-grid > item:selected .photo-tile {

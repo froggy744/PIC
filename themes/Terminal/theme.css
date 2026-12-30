@@ -67,6 +67,7 @@
 @define-color theme_bg_color @view_bg_color;
 @define-color headerbar_bg_color @pic_bar_color;
 @define-color theme_fg_color @pic_text_color;
+@define-color pic_photo_pointed mix(@theme_fg_color, @theme_bg_color, 0.45); /* round the photo under the pointer: softer than the chosen one */
 /* libadwaita foregrounds default to white on dark: keep every text green
    (welcome page title-1, cards, dialogs, popovers). */
 @define-color window_fg_color @pic_text_color;
@@ -224,7 +225,6 @@ scrollbar slider:active { background: alpha(@pic_text_color, 0.55); background-c
 }
 .thumbnail { border-radius: 0; }
 .missing-thumbnail { background: @pic_background_control; }
-.photo-tile:hover { border-color: alpha(@pic_button_color, 0.5); box-shadow: none; }
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,
 gridview.section-grid > item:selected .photo-tile {
@@ -874,7 +874,6 @@ window, .settings-window, dialog, popover, tooltip {
 .collage-editor-paned entry:focus-within, .settings-window entry:focus-within,
 dialog entry:focus-within, spinbutton:focus-within { border-color: @pic_focus; }
 .photo-tile { border: 1px solid @pic_background_border; }
-.photo-tile:hover { border-color: @pic_focus; }
 .folder-photo-selected.photo-tile,
 gridview.section-grid > child:selected .photo-tile,
 gridview.section-grid > item:selected .photo-tile { border: 2px solid @pic_button_color; }

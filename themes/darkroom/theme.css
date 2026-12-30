@@ -115,7 +115,6 @@ window, .layout-left-column, .navigation-sidebar { background: @dr_panel; color:
     background: @dr_panel;
     box-shadow: none;
 }
-.photo-tile:hover { border-color: alpha(@dr_text, 0.35); box-shadow: none; }
 .thumbnail { border-radius: 4px; }
 .missing-thumbnail { background: @dr_bar; }
 

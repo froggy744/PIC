@@ -3467,18 +3467,23 @@ fn a_photo_is_highlighted_only_once_the_gallery_stands_still() {
     gtk::init().unwrap();
     let tiles = [(); 2].map(|()| SquareTile::new(100, 100, &gtk::Overlay::new()));
     let highlighted = || [0, 1].map(|index: usize| tiles[index].has_css_class("pointed"));
+    // Only a tile the pointer meets at rest may fade its highlight.
+    let fades = || [0, 1].map(|index: usize| tiles[index].has_css_class("hover-fades"));
     let hover = gtk::StateFlags::PRELIGHT;
     tiles[0].set_state_flags(hover, false);
     assert_eq!(highlighted(), [true, false], "at once when nothing moves");
+    assert_eq!(fades(), [true, false]);
 
     motion::scroll_moved(false);
     tiles[0].unset_state_flags(hover);
     tiles[1].set_state_flags(hover, false);
     assert_eq!(highlighted(), [false, false], "photos slide past");
+    assert_eq!(fades(), [false, false], "no fade for each passing photo");
     assert!(tiles[1].can_target(), "still takes clicks");
     motion::scroll_settled();
     highlight_tile_under_pointer();
     assert_eq!(highlighted(), [false, true]);
+    assert_eq!(fades(), [false, true]);
 
     // Left the photos during a scroll: nothing to highlight afterwards.
     motion::scroll_moved(false);
@@ -3486,6 +3491,45 @@ fn a_photo_is_highlighted_only_once_the_gallery_stands_still() {
     motion::scroll_settled();
     highlight_tile_under_pointer();
     assert_eq!(highlighted(), [false, false]);
+}
+
+/// Honeycomb draws its own hover edge: it fades at rest, also when the pointer
+/// leaves halfway, and jumps for photos that slide past it.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_hexagons_hover_edge_fades_only_while_the_gallery_stands_still() {
+    libadwaita::init().unwrap();
+    let tile = SquareTile::new(100, 100, &gtk::Overlay::new());
+    tile.imp().honeycomb.set(true);
+    let window = gtk::Window::new();
+    window.set_child(Some(&tile));
+    window.present();
+    let wait = |ms| {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < end {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    wait(300);
+    let level = || tile.imp().hex_hover.get();
+    let hover = gtk::StateFlags::PRELIGHT;
+    tile.set_state_flags(hover, false);
+    wait(60);
+    let halfway = level();
+    assert!(halfway > 0.0 && halfway < 1.0, "fades in: {halfway}");
+    tile.unset_state_flags(hover);
+    assert!((level() - halfway).abs() < 0.2, "turns round where it is");
+    wait(400);
+    assert_eq!(level(), 0.0);
+
+    motion::scroll_moved(false);
+    tile.set_state_flags(hover, false);
+    assert_eq!(level(), 1.0, "no fade in a scroll");
+    tile.unset_state_flags(hover);
+    assert_eq!(level(), 0.0);
+    motion::scroll_settled();
+    window.close();
 }
 
 /// A picture on screen may have left the RAM cache. The walls asked for it

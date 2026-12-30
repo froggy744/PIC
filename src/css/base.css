@@ -116,6 +116,7 @@ paned.sidebar-section-paned > separator:hover {
 @define-color pic_sidebar_divider_hover alpha(@theme_fg_color, 0.45);
 @define-color pic_compare_bg @window_bg_color; /* Behind the two photos of Compare */
 @define-color pic_photostrip_edge alpha(currentColor, 0.18); /* Line above the photostrip */
+@define-color pic_photo_pointed @theme_fg_color; /* Round the photo under the pointer. The sidebar's highlight is a tint of the same colour */
 @define-color pic_choice #3584e4;            /* Collage: chosen layout and swatch, focus */
 @define-color pic_drop_target #4d9fdb;       /* Collage: the photo a drag lands on */
 @define-color pic_overlay_frame rgba(64, 158, 255, 0.95); /* Frame round a chosen text or overlay */

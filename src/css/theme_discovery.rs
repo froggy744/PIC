@@ -719,6 +719,20 @@ mod tests {
         assert!(tron[0].manifest.dark);
     }
 
+    /// The mark round the photo under the pointer is PIC's, the same in every
+    /// view (`photo_wall.css`); a theme chooses its colour, no rule of its own.
+    #[test]
+    fn no_theme_draws_its_own_mark_round_the_photo_under_the_pointer() {
+        let themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
+        for theme in std::fs::read_dir(themes).unwrap() {
+            let sheet = theme.unwrap().path().join("theme.css");
+            let Ok(css) = std::fs::read_to_string(&sheet) else {
+                continue;
+            };
+            assert!(!css.contains(".photo-tile:hover"), "{}", sheet.display());
+        }
+    }
+
     #[test]
     #[allow(deprecated)]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]

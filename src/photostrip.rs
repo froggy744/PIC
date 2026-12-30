@@ -361,6 +361,8 @@ mod imp {
         /// Where the current photo's outline was last drawn.
         pub outline: Cell<Option<graphene::Rect>>,
         pub(super) motion: RefCell<Motion>,
+        /// Where the pointer is, from the left edge of what is on screen.
+        pub pointer: Cell<Option<f64>>,
         /// The pending scroll is for a new height only: draw meanwhile as if
         /// already scrolled, or the strip would blink during the drag.
         pub resizing: Cell<bool>,
@@ -487,6 +489,9 @@ mod imp {
                 let beside = self.beside.get() == Some(index);
                 if (picked || beside) && !current {
                     outline(&frame, beside);
+                } else if !current {
+                    let level = self.motion.borrow().pointed.level(index);
+                    track.draw_pointed(snapshot, &frame, radius, level);
                 }
             }
             // The current photo's, over the others: it glides across them.
@@ -577,9 +582,43 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// How far the mark round each photo under the pointer has faded in, in
+/// percent: the one there now, and those it has left.
+#[derive(Default)]
+struct Pointed(Vec<(usize, Spring)>);
+
+impl Pointed {
+    /// `seconds` later, with the pointer on photo `on`. True while a mark is
+    /// still fading. Without `animate` all are there, or gone, at once.
+    fn step(&mut self, on: Option<usize>, seconds: f64, animate: bool) -> bool {
+        if let Some(on) = on.filter(|on| self.0.iter().all(|(index, _)| index != on)) {
+            self.0.push((on, Spring::at(0.0)));
+        }
+        let mut fading = false;
+        self.0.retain_mut(|(index, level)| {
+            let goal = if Some(*index) == on { 100.0 } else { 0.0 };
+            if !animate {
+                *level = Spring::at(goal);
+            } else if !level.step(goal, seconds, FOLLOW) {
+                fading = true;
+                return true;
+            }
+            goal > 0.0
+        });
+        fading
+    }
+
+    /// From 0 to 1.
+    fn level(&self, index: usize) -> f32 {
+        let mark = self.0.iter().find(|(marked, _)| *marked == index);
+        mark.map_or(0.0, |(_, level)| (level.value / 100.0) as f32)
+    }
+}
+
 /// What moves in the strip, all on one clock.
 #[derive(Default)]
 struct Motion {
+    pointed: Pointed,
     scroll: Option<Scroll>,
     /// The outline's x, y, width and height, on their way to the current
     /// photo's.
@@ -672,9 +711,12 @@ impl Track {
         self.imp().motion.borrow_mut().scroll = None;
     }
 
-    /// The photos' places changed: the outline is on the current one.
+    /// The photos' places changed: the outline is on the current one, and
+    /// what the pointer had marked is gone.
     fn stop_outline(&self) {
-        self.imp().motion.borrow_mut().outline = None;
+        let mut motion = self.imp().motion.borrow_mut();
+        motion.outline = None;
+        motion.pointed = Pointed::default();
     }
 
     fn animates(&self) -> bool {
@@ -739,12 +781,77 @@ impl Track {
             }
         }
         self.queue_draw();
+        let on = self.under_pointer();
         let mut motion = imp.motion.borrow_mut();
-        if motion.scroll.is_none() && motion.outline.is_none() {
+        let fading = motion.pointed.step(on, seconds, true);
+        if motion.scroll.is_none() && motion.outline.is_none() && !fading {
             motion.stepped = None;
             return glib::ControlFlow::Break;
         }
         glib::ControlFlow::Continue
+    }
+
+    /// The photo under the pointer. None while the strip glides: photos that
+    /// slide past are not marked, as in the galleries.
+    fn under_pointer(&self) -> Option<usize> {
+        let imp = self.imp();
+        if imp.motion.borrow().scroll.is_some() || imp.scroll_pending.get() {
+            return None;
+        }
+        let x = self.viewport().0 + imp.pointer.get()?;
+        imp.layout.borrow().at(x)
+    }
+
+    /// The pointer, or the strip under it, has moved.
+    fn point(&self) {
+        let on = self.under_pointer();
+        let animate = self.animates();
+        let fading = self
+            .imp()
+            .motion
+            .borrow_mut()
+            .pointed
+            .step(on, 0.0, animate);
+        if fading {
+            self.start_steps();
+        } else {
+            self.queue_draw();
+        }
+    }
+
+    /// The mark round the photo under the pointer, as the galleries have it
+    /// (`photo_wall.css`): where the strip's other outlines go, and a line in
+    /// the page's colour inside it.
+    fn draw_pointed(
+        &self,
+        snapshot: &gtk::Snapshot,
+        frame: &graphene::Rect,
+        radius: f32,
+        level: f32,
+    ) {
+        if level <= 0.0 {
+            return;
+        }
+        let radius = fitting_radius(frame, radius);
+        #[allow(deprecated)] // Theme colour lookup has no GTK 4.12 replacement.
+        let colour = |name: &str| {
+            let named = self.style_context().lookup_color(name);
+            named.unwrap_or_else(|| self.color())
+        };
+        for (grow, colour) in [
+            (0.0, colour("theme_bg_color").with_alpha(0.8 * level)),
+            (2.0, colour("pic_photo_pointed").with_alpha(0.9 * level)),
+        ] {
+            let edge = graphene::Rect::new(
+                frame.x() - grow,
+                frame.y() - grow,
+                frame.width() + 2.0 * grow,
+                frame.height() + 2.0 * grow,
+            );
+            let radius = if radius > 0.0 { radius + grow } else { 0.0 };
+            let edge = gsk::RoundedRect::from_rect(edge, radius);
+            snapshot.append_border(&edge, &[2.0; 4], &[colour; 4]);
+        }
     }
 
     /// The part of the track on screen.
@@ -1137,6 +1244,18 @@ impl Photostrip {
             }
         });
         track.add_controller(primary);
+        let pointer = gtk::EventControllerMotion::new();
+        let point = |controller: &gtk::EventControllerMotion, x: Option<f64>| {
+            if let Some(track) = controller.widget().and_downcast::<Track>() {
+                let x = x.map(|x| x - track.viewport().0);
+                track.imp().pointer.set(x);
+                track.point();
+            }
+        };
+        pointer.connect_enter(move |controller, x, _| point(controller, Some(x)));
+        pointer.connect_motion(move |controller, x, _| point(controller, Some(x)));
+        pointer.connect_leave(move |controller| point(controller, None));
+        track.add_controller(pointer);
         let secondary = gtk::GestureClick::builder()
             .button(gdk::BUTTON_SECONDARY)
             .build();
@@ -1230,6 +1349,7 @@ impl Photostrip {
             let track = strip.track.downgrade();
             move |_| {
                 if let Some(track) = track.upgrade() {
+                    track.point();
                     track.queue_draw();
                     track.pump();
                 }

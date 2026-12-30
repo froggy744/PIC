@@ -93,3 +93,26 @@ fn quick_steps_make_one_movement() {
     assert!(frames < 45, "{frames} frames");
     assert_eq!(strip.value, 2000.0);
 }
+
+#[test]
+fn the_mark_follows_the_pointer_and_fades() {
+    let frame = 1.0 / 60.0;
+    let mut pointed = Pointed::default();
+    assert!(!pointed.step(None, frame, true), "nothing to do");
+    assert!(pointed.step(Some(3), 0.0, true), "starts to fade in");
+    assert_eq!(pointed.level(3), 0.0);
+    for _ in 0..6 {
+        pointed.step(Some(3), frame, true);
+    }
+    let halfway = pointed.level(3);
+    assert!(halfway > 0.1 && halfway < 0.95, "{halfway}");
+    // On to the next photo: one goes while the other comes.
+    pointed.step(Some(4), frame, true);
+    assert!(pointed.level(3) > 0.0 && pointed.level(4) > 0.0);
+    let frames = (0..90).take_while(|_| pointed.step(Some(4), frame, true));
+    assert!(frames.count() < 45);
+    assert_eq!((pointed.level(3), pointed.level(4)), (0.0, 1.0));
+    // Reduced motion: at once.
+    assert!(!pointed.step(None, 0.0, false));
+    assert_eq!(pointed.level(4), 0.0);
+}

@@ -273,3 +273,20 @@ measured in turn, two runs each: 94-103 fps new and 115-117 again, against 91-97
 5-9 fps, under fast flicks only. The switch was small (one range without a heading for ungrouped photos); selecting,
 arrow keys, opening, returning and zooming worked, and the photos sat closer together (`grid_metrics_for` caps the gap at
 54 px). Not tried: rubber band, dragging, Compare, large libraries. The slowest views already use that surface.
+
+## New photos coming in: two ideas without a clear gain, 2026-12-30 (`bf078eb3`)
+
+Masonry in All Photos, maximised, runs in turn, fps. "Further" is new photos further down.
+
+| | New | Again | Further |
+|---|---:|---:|---:|
+| As it is | 84, 84 | 114, 114 | 88, 88 |
+| At most 3 finished thumbnails a frame | 97, 86 | 112, 109 | 94, 74 |
+| 64 MB thumbnail RAM cache (as it is) | 93, 87, 85 | 115, 114, 114 | 87, 89, 88 |
+| 192 MB | 89, 86, 96 | 115, 115, 116 | 87, 89, 92 |
+
+- The limit: one frame of 83-89 ms in each run, none without it.
+- The cache: peak memory 793 against 653 MB. Loads of new photos fell from 928 to 714 (about 700 different photos), so
+  loading a photo twice is not what costs the frames.
+- Profile, user time only: about a quarter of the long frames in Masonry is copying thumbnails to the GPU, a fifth GTK
+  restyling. Honeycomb has no single cause. Waiting in the kernel or the driver was not measured.

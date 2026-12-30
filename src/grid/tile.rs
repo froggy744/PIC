@@ -241,21 +241,17 @@ fn tile_layout(
     }
 }
 
+/// The label gets no tooltip: it takes no pointer, so the tile's own shows
+/// (`SquareTile::tooltip`). Setting one makes GTK look up what is under the
+/// pointer, for every tile a scroll recycles.
 fn update_filename_label(label: &gtk::Label, filename: &str) {
-    let text_changed = label.text().as_str() != filename;
-    let tooltip_changed = label.tooltip_text().as_deref() != Some(filename);
-    if !text_changed && !tooltip_changed {
+    if label.text().as_str() == filename {
         return;
     }
 
     let tracing = std::env::var_os("PICASA_TRACE").is_some();
     let started = tracing.then(Instant::now);
-    if text_changed {
-        label.set_text(filename);
-    }
-    if tooltip_changed {
-        label.set_tooltip_text(Some(filename));
-    }
+    label.set_text(filename);
     let Some(started) = started else {
         return;
     };
@@ -2262,20 +2258,26 @@ impl SquareTile {
         let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
             return;
         };
-        // Recycling can hide the selection badge.
-        // Opacity is the real on/off switch via CSS, so make the badge visible
-        // again here or recycled tiles lose their indicator.
         if selected {
-            let badge = ensure_selection_badge(&frame);
-            if !badge.is_visible() {
-                badge.set_visible(true);
-            }
+            self.show_selection_badge();
         }
         let has_class = frame.has_css_class("folder-photo-selected");
         if selected && !has_class {
             frame.add_css_class("folder-photo-selected");
         } else if !selected && has_class {
             frame.remove_css_class("folder-photo-selected");
+        }
+    }
+
+    /// Recycling can hide the selection badge. Opacity is the real on/off
+    /// switch via CSS, so a selected tile only has to make sure it is there.
+    fn show_selection_badge(&self) {
+        let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
+            return;
+        };
+        let badge = ensure_selection_badge(&frame);
+        if !badge.is_visible() {
+            badge.set_visible(true);
         }
     }
 

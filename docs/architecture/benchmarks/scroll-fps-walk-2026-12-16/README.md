@@ -233,3 +233,25 @@ events through `org.gnome.Mutter.RemoteDesktop` on the private session bus; `GDK
 Against the build of 2026-12-27, in turn, 36 notches/s: Grid 80-93 (was 61-75, two runs each), Masonry 93-96 (was 58-65,
 one run). Grid now has no `:hover` rules of the themes' own. The first mouse-over of a session cost one frame of 40-65 ms
 in two of four runs.
+
+## All Photos Grid, 2026-12-30 (after `e21162ab`)
+
+Real desktop, Walk library, High quality, zoom 219, 1920x1080 at 120 Hz, 36 notches/s, two runs each, in turn. fps:
+
+| | New photos | Same photos again | Further down |
+|---|---:|---:|---:|
+| All Photos Grid, before | 83-87 | 86 | 66-67 |
+| All Photos Grid, after | 107-108 | 106-107 | 91-94 |
+| Grid by folder | 111-113 | 116-117 | 109 |
+| All Photos Masonry | 102 | 116-119 | 106-112 |
+
+Not the cause: the theme (Standard is 3-4 % faster than Studio Colours) and, on the private display, High quality.
+Two causes, both paid for with every tile a scroll recycles:
+
+- **A tooltip on the file name nobody could see** (15 % of the GTK thread). The label takes no pointer, so the tile's own
+  tooltip shows; but setting one makes GTK look up what is under the pointer. Removing it alone gave 87, 91 and 77 fps.
+- **A selection mark and a warning button on every tile.** GTK restyles all parts of a recycled tile. They are now built
+  when a photo needs them, as folder tiles already did.
+
+`perf` works on a running PIC without a password: `perf record -e cpu-clock:u -F 1500 -t PID --call-graph fp
+--user-callchains`; without `--user-callchains` the system refuses.

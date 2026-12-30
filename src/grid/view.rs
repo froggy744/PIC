@@ -321,50 +321,27 @@ impl Gallery {
             placeholder.set_visible(false);
             frame.add_overlay(&placeholder);
 
-            let checkmark = gtk::Image::from_icon_name("object-select-symbolic");
-            checkmark.set_pixel_size(12);
-            checkmark.set_halign(gtk::Align::End);
-            checkmark.set_valign(gtk::Align::Start);
-            checkmark.set_margin_top(8);
-            checkmark.set_margin_end(8);
-            checkmark.add_css_class("selection-badge");
-            frame.add_overlay(&checkmark);
-
-            // Edited, rating and favourite marks share one status bar that
-            // the tile builds on first use (`refresh_status_bar`).
-
-            let unavailable_badge = gtk::Button::with_label("!");
-            unavailable_badge.set_halign(gtk::Align::Start);
-            unavailable_badge.set_valign(gtk::Align::Start);
-            unavailable_badge.set_margin_top(8);
-            unavailable_badge.set_margin_start(8);
-            unavailable_badge.add_css_class("offline-badge");
-            unavailable_badge.set_tooltip_text(Some("Original photo unavailable"));
-            unavailable_badge.set_visible(false);
-            frame.add_overlay(&unavailable_badge);
-
-            let list_item_for_unavailable = list_item.clone();
-            let unavailable_for_click = unavailable_for_setup.clone();
-            let badge_for_click = unavailable_badge.clone();
-            unavailable_badge.connect_clicked(move |_| {
-                if let Some(photo) = list_item_for_unavailable
-                    .item()
-                    .and_downcast::<PhotoObject>()
-                {
-                    (unavailable_for_click)(photo, badge_for_click.clone().upcast());
-                }
-            });
-
+            // The marks (selection, status bar, warnings) are built when a photo
+            // first needs one: GTK restyles every part of each tile a scroll
+            // recycles, also the parts nobody sees.
             let tile = SquareTile::new(
                 tile_width_for_setup.get(),
                 tile_height_for_setup.get(),
                 &frame,
             );
+            tile.set_unavailable_handler(unavailable_for_setup.clone());
             tile.set_filename_visible(show_file_names_for_setup.get());
             tile.set_hexpand(true);
             tile.set_vexpand(false);
             tile.set_valign(gtk::Align::Start);
             list_item.set_child(Some(&tile));
+            list_item.connect_selected_notify(|list_item| {
+                if list_item.is_selected() {
+                    if let Some(tile) = list_item.child().and_downcast::<SquareTile>() {
+                        tile.show_selection_badge();
+                    }
+                }
+            });
         });
 
         let favorite_indicators_for_grid_bind = favorite_indicators_visible.clone();
@@ -383,6 +360,9 @@ impl Gallery {
                 .set(Some(list_item.position() as usize));
             tile.set_favorite_indicator_visible(favorite_indicators_for_grid_bind.get());
             tile.bind_photo(&photo);
+            if list_item.is_selected() {
+                tile.show_selection_badge();
+            }
         });
 
         let root = gtk::GridView::new(Some(selection.clone()), Some(factory));

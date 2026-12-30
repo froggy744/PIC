@@ -261,6 +261,76 @@ fn a_recycled_tile_never_shows_another_photos_picture_while_scrolling() {
     }
 }
 
+/// Grid built a selection mark and a warning button on every tile, and gave
+/// the file name a tooltip nobody could see. All three were paid for again with
+/// each tile a scroll recycled: a quarter of the frame rate.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_grid_tile_carries_only_the_marks_its_photo_needs() {
+    gtk::init().unwrap();
+    let photos: Vec<PhotoObject> = (0..3_i64)
+        .map(|id| {
+            glib::Object::builder::<PhotoObject>()
+                .property("id", 720 + id)
+                .property("path", format!("/virtual/marks-{id}.jpg"))
+                .property("original-available", true)
+                .build()
+        })
+        .collect();
+    let gallery = Rc::new(Gallery::new(
+        &[],
+        160,
+        |_| {},
+        |_, _, _| {},
+        |_, _, _, _| {},
+        |_, _| {},
+        |_| {},
+    ));
+    gallery.set_show_file_names(true);
+    gallery.current_photos.replace(photos.clone());
+    gallery.store.splice(0, 0, &photos);
+    // Selected before it is first shown: the mark must not need a change.
+    gallery.selection.select_item(0, true);
+    let window = gtk::Window::builder()
+        .default_width(900)
+        .default_height(650)
+        .child(&gallery.root)
+        .build();
+    window.present();
+    settle();
+
+    let marks = |class: &str| -> Vec<i64> {
+        let mut tiles = Vec::new();
+        collect_tiles(gallery.root.upcast_ref(), &mut tiles);
+        let mut ids: Vec<i64> = tiles
+            .iter()
+            .filter(|tile| {
+                let frame = tile.first_child().and_downcast::<gtk::Overlay>().unwrap();
+                find_overlay_child(&frame, class).is_some_and(|mark| mark.is_visible())
+            })
+            .filter_map(|tile| tile.photo().map(|photo| photo.id()))
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(marks("selection-badge"), [720], "selected before it was shown");
+    assert!(marks("offline-badge").is_empty());
+
+    gallery.selection.select_item(2, false);
+    settle();
+    assert_eq!(marks("selection-badge"), [720, 722], "selected while shown");
+
+    let mut tiles = Vec::new();
+    collect_tiles(gallery.root.upcast_ref(), &mut tiles);
+    let names: Vec<gtk::Label> = tiles
+        .iter()
+        .filter_map(|tile| tile.imp().filename_label.borrow().clone())
+        .collect();
+    assert_eq!(names.len(), 3);
+    assert!(names.iter().all(|name| name.tooltip_text().is_none()));
+    window.close();
+}
+
 /// The camera's own small picture is a stand-in: the thumbnail made from the
 /// photo replaces it also at the same size, and is never replaced by it.
 #[test]

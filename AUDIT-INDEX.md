@@ -34,7 +34,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Colour mixer, grading, tone curve, white balance | `edit/colour_mixer.rs`, `edit/colour_grading.rs`, `edit/tone_curve.rs`, `edit/white_balance.rs` | editor |
 | Compare | `window/compare_session.rs` (rules), `window/compare_widgets.rs` | viewer |
 | Context menu on a photo | `window/photo_actions.rs` (`show_photo_context_menu`) | window |
-| Crop, straighten | `edit/crop.rs` | editor |
+| Crop, straighten, perspective | `edit/crop.rs`, `edit/perspective.rs` | editor |
 | Database table, column, migration | `db.rs` (SCHEMA), `db/core.rs` | library |
 | Database save of several steps | `db/core.rs` (`write`) | library |
 | Date browser | `window/date_browser.rs` | gallery |

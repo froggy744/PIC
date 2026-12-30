@@ -108,7 +108,9 @@ pub fn gpu_unsupported_reason(recipe: &EditRecipe) -> Option<&'static str> {
     // the CPU Export reference consistently. Keep automatic corrections on
     // CPU for creative looks and non-identity geometry until strict parity is
     // proven. Standalone/both autos on plain, uncropped photos are verified.
-    let geometry_changes_pixels = !recipe.crop.is_full() || recipe.straighten.abs() >= 0.01;
+    let geometry_changes_pixels = !recipe.crop.is_full()
+        || recipe.straighten.abs() >= 0.01
+        || !recipe.perspective.is_neutral();
     if recipe.auto_brightness {
         Some("auto_brightness")
     } else if recipe.auto_enhance {

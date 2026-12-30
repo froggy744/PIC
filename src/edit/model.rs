@@ -998,6 +998,7 @@ pub fn paste_layers_only(destination: &str, clipboard: &str) -> String {
 pub struct EditRecipe {
     pub crop: CropRect,
     pub straighten: f32,
+    pub perspective: super::perspective::Perspective,
     pub exposure: f32,
     pub contrast: f32,
     pub curves: super::tone_curve::ToneCurves,
@@ -1059,6 +1060,7 @@ impl Default for EditRecipe {
         Self {
             crop: CropRect::default(),
             straighten: 0.0,
+            perspective: Default::default(),
             exposure: 0.0,
             contrast: 0.0,
             curves: super::tone_curve::ToneCurves::default(),
@@ -1152,6 +1154,9 @@ impl EditRecipe {
                     }
                 }
                 "straighten" => recipe.straighten = number().unwrap_or(0.0).clamp(-10.0, 10.0),
+                "persp" => {
+                    recipe.perspective = super::perspective::Perspective::decode(value);
+                }
                 "autocontrast" => recipe.auto_contrast = flag(),
                 "autocolor" => recipe.auto_color = flag(),
                 "autobrightness" => recipe.auto_brightness = flag(),
@@ -1244,6 +1249,10 @@ impl EditRecipe {
             if !always && (adjustment.get)(self) != 0.0 {
                 push(&mut encoded, adjustment);
             }
+        }
+        if let Some(value) = self.perspective.encode() {
+            encoded.push_str("|persp=");
+            encoded.push_str(&value);
         }
         for channel in CurveChannel::EACH {
             let curve = self.curves.get(channel);
@@ -1343,6 +1352,7 @@ impl EditRecipe {
     pub fn is_default(&self) -> bool {
         self.crop.is_full()
             && self.straighten.abs() < 0.0001
+            && self.perspective.is_neutral()
             && super::tone::is_neutral(self)
             && self.overlays.is_empty()
             && self.text_layers.is_empty()

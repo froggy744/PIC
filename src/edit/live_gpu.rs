@@ -19,6 +19,7 @@ use super::adjustments::Values;
 use super::detail::DetailStage;
 use super::filters::{self, FilterPreset};
 use super::model::{CropRect, EditRecipe};
+use super::perspective::Upright;
 use super::recipe_parts::Part;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,6 +394,7 @@ struct SourceKey {
     rotation: i32,
     crop: CropRect,
     straighten: f32,
+    perspective: super::perspective::Perspective,
     raw: RawStageKey,
 }
 
@@ -523,8 +525,8 @@ struct GpuGeometry {
     library_rotation: i32,
     crop_x: f32,
     crop_y: f32,
-    cos_angle: f32,
-    sin_angle: f32,
+    /// Straighten and Perspective.
+    upright: Upright,
 }
 impl GpuGeometry {
     fn for_source_rotation(width: i32, height: i32, rotation: i32, recipe: &EditRecipe) -> Self {
@@ -534,22 +536,9 @@ impl GpuGeometry {
         } else {
             (width, height)
         };
-        let angle = if recipe.straighten.abs() < 0.01 {
-            0.0
-        } else {
-            recipe.straighten.to_radians()
-        };
-        let (straight_width, straight_height) =
-            if angle == 0.0 || oriented_width < 2 || oriented_height < 2 {
-                (oriented_width as f32, oriented_height as f32)
-            } else {
-                let (w, h) = super::render::largest_rotated_rect(
-                    oriented_width as f32,
-                    oriented_height as f32,
-                    angle,
-                );
-                (w.floor().max(1.0), h.floor().max(1.0))
-            };
+        let size = (oriented_width.max(0) as u32, oriented_height.max(0) as u32);
+        let upright = Upright::of(size, recipe);
+        let (straight_width, straight_height) = (upright.width as f32, upright.height as f32);
         let c = recipe.crop.normalized();
         let w = straight_width as i32;
         let h = straight_height as i32;
@@ -567,8 +556,7 @@ impl GpuGeometry {
             library_rotation: rotation / 90,
             crop_x: x as f32,
             crop_y: y as f32,
-            cos_angle: angle.cos(),
-            sin_angle: angle.sin(),
+            upright,
         }
     }
 }
@@ -1084,7 +1072,10 @@ impl LiveGpuCanvas {
                         uniform_2f(objects.program, "uOrientedSize", geo.oriented_width, geo.oriented_height);
                         uniform_1i(objects.program, "uLibraryRotation", geo.library_rotation);
                         uniform_2f(objects.program, "uCropOffset", geo.crop_x, geo.crop_y);
-                        uniform_2f(objects.program, "uAngleCosSin", geo.cos_angle, geo.sin_angle);
+                        let Upright { cos, sin, centre, pull, .. } = geo.upright;
+                        uniform_2f(objects.program, "uAngleCosSin", cos, sin);
+                        uniform_2f(objects.program, "uUprightCentre", centre[0], centre[1]);
+                        uniform_2f(objects.program, "uPerspective", pull[0], pull[1]);
                     }
                     uniform_2f(
                         objects.program,
@@ -1393,7 +1384,8 @@ impl LiveGpuCanvas {
                     && (state.geometry.is_some()
                         || (key.rotation == rotation
                             && key.crop == recipe.crop
-                            && key.straighten == recipe.straighten))
+                            && key.straighten == recipe.straighten
+                            && key.perspective == recipe.perspective))
             })
             && state.failure.is_none()
     }
@@ -1467,6 +1459,7 @@ impl LiveGpuCanvas {
             rotation,
             crop: recipe.crop,
             straighten: recipe.straighten,
+            perspective: recipe.perspective,
             raw: RawStageKey {
                 built_for: recipe.scene2_settings(is_raw_reference(reference)),
                 applied: false,
@@ -2041,6 +2034,8 @@ uniform vec2 uOrientedSize;
 uniform int uLibraryRotation;
 uniform vec2 uCropOffset;
 uniform vec2 uAngleCosSin;
+uniform vec2 uUprightCentre;
+uniform vec2 uPerspective;
 uniform vec2 uViewSize;
 uniform vec2 uScroll;
 uniform vec2 uPadding;
@@ -2270,7 +2265,9 @@ vec4 geometryPixelLod(vec2 outputCoord, float lod) {
         }
         return textureLod(uSource, (vec2(valid) + vec2(0.5)) / uSourceSize, lod);
     }
-    vec2 offset = valid + uCropOffset - (uRotatedSize - vec2(1.0)) * 0.5;
+    // `Upright::to_photo`.
+    vec2 offset = valid + uCropOffset - (uRotatedSize - vec2(1.0)) * 0.5 + uUprightCentre;
+    offset /= 1.0 + uPerspective.x * offset.x + uPerspective.y * offset.y;
     vec2 orientedCoord = vec2(
         uAngleCosSin.x * offset.x + uAngleCosSin.y * offset.y,
         -uAngleCosSin.y * offset.x + uAngleCosSin.x * offset.y
@@ -5733,6 +5730,7 @@ mod tests {
                 ] {
                     let recipe = EditRecipe {
                         straighten: angle,
+                        perspective: super::super::perspective::Perspective::new(angle / 9.0, 0.3),
                         crop,
                         ..EditRecipe::default()
                     };
@@ -6150,10 +6148,11 @@ mod tests {
         };
         let baseline = capture();
         let revision = renderer.uploaded_revision();
-        for (rotation, angle, crop) in [
+        for (rotation, angle, perspective, crop) in [
             (
                 0,
                 0.0,
+                (0.0, 0.0),
                 CropRect {
                     left: 0.25,
                     top: 0.25,
@@ -6161,10 +6160,11 @@ mod tests {
                     bottom: 0.75,
                 },
             ),
-            (0, 4.5, CropRect::default()),
+            (0, 4.5, (0.0, 0.0), CropRect::default()),
             (
                 0,
                 -6.5,
+                (0.0, 0.0),
                 CropRect {
                     left: 0.16,
                     top: 0.13,
@@ -6172,12 +6172,16 @@ mod tests {
                     bottom: 0.85,
                 },
             ),
-            (90, 0.0, CropRect::default()),
-            (180, 0.0, CropRect::default()),
-            (270, 0.0, CropRect::default()),
+            (90, 0.0, (0.0, 0.0), CropRect::default()),
+            (180, 0.0, (0.0, 0.0), CropRect::default()),
+            (270, 0.0, (0.0, 0.0), CropRect::default()),
+            (0, 0.0, (0.8, 0.0), CropRect::default()),
+            (0, 0.0, (0.0, -1.0), CropRect::default()),
+            (270, 3.0, (-0.6, 0.5), CropRect::default()),
             (
                 90,
                 4.5,
+                (0.0, 0.0),
                 CropRect {
                     left: 0.10,
                     top: 0.12,
@@ -6188,6 +6192,7 @@ mod tests {
         ] {
             let recipe = EditRecipe {
                 straighten: angle,
+                perspective: super::super::perspective::Perspective::new(perspective.0, perspective.1),
                 crop,
                 ..EditRecipe::default()
             };
@@ -6217,7 +6222,7 @@ mod tests {
             }
             assert!(
                 max_delta <= 2,
-                "GPU source geometry mismatch rotation={rotation} angle={angle} crop={crop:?} delta={max_delta}"
+                "GPU source geometry mismatch rotation={rotation} angle={angle} perspective={perspective:?} crop={crop:?} delta={max_delta}"
             );
             assert_eq!(
                 renderer.uploaded_revision(),

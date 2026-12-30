@@ -1060,16 +1060,19 @@ pub fn build(
     // fades out over it, so the canvas itself is never drawn translucent. It
     // is drawn at the canvas's exact Fit rectangle (see StandinView).
     let standin = {
-        let (mut width, mut height) = (photo.width().max(1) as f64, photo.height().max(1) as f64);
+        let (mut width, mut height) = (photo.width().max(1) as u32, photo.height().max(1) as u32);
         if matches!(active_rotation.get(), 90 | 270) {
             std::mem::swap(&mut width, &mut height);
         }
-        let crop = session.borrow().recipe.crop.normalized();
-        if !crop.is_full() {
-            width *= f64::from((crop.right - crop.left).max(0.01));
-            height *= f64::from((crop.bottom - crop.top).max(0.01));
-        }
-        StandinView::new(preview_dimensions.clone(), (width, height))
+        let shown = super::render::estimated_output_dimensions(
+            width,
+            height,
+            &session.borrow().recipe,
+        );
+        StandinView::new(
+            preview_dimensions.clone(),
+            (f64::from(shown.0), f64::from(shown.1)),
+        )
     };
     standin.set_hexpand(true);
     standin.set_vexpand(true);
@@ -1509,6 +1512,26 @@ pub fn build(
         });
     straighten.set_digits(1);
     straighten.add_css_class("crop-straighten-scale");
+    editor_section_divider(&crop_box);
+
+    let perspective_section = editor_section(&crop_box, "PERSPECTIVE");
+    let perspective = [
+        ("Vertical", "Walls that lean together: right widens the top, left the bottom"),
+        ("Horizontal", "A wall seen from the side: right widens the right side, left the left side"),
+    ]
+    .map(|(name, tooltip)| {
+        let (scale, _) = editor_slider_column(
+            &perspective_section,
+            name,
+            (-100.0, 100.0, 1.0),
+            0.0,
+            slider_value_text(0, true),
+        );
+        scale.set_digits(0);
+        scale.set_tooltip_text(Some(tooltip));
+        scale.add_css_class("crop-perspective-scale");
+        scale
+    });
 
     let reset_crop = gtk::Button::with_label("Reset Crop");
     reset_crop.set_tooltip_text(Some("Restore full frame"));
@@ -1543,6 +1566,7 @@ pub fn build(
     let controls = Rc::new(Controls {
         is_raw: photo_is_raw,
         straighten,
+        perspective,
         adjustments,
         mixer: colour.mixer.clone(),
         grading: colour.grading.clone(),
@@ -1559,6 +1583,7 @@ pub fn build(
     controls.sync(&session.borrow().recipe);
 
     fill_from_middle(&controls.straighten);
+    controls.perspective.iter().for_each(fill_from_middle);
     let tools_wheel = PanelWheel::install(&tools_scroll);
     for (adjustment, scale) in &controls.adjustments {
         show_slider_track(adjustment, scale);
@@ -2284,27 +2309,32 @@ pub fn build(
     }
 
     {
-        let rotation = active_rotation.clone();
+        use super::perspective::Perspective;
         let source_size = (photo.width().max(1) as u32, photo.height().max(1) as u32);
-        connect_scale(
-            &controls.straighten,
-            &changes,
-            0.0,
-            move |recipe, value| {
+        let [vertical, horizontal] = &controls.perspective;
+        let sliders: [(&gtk::Scale, fn(&mut EditRecipe, f32)); 3] = [
+            (&controls.straighten, |recipe, degrees| {
+                recipe.straighten = degrees;
+            }),
+            (vertical, |recipe, percent| {
+                recipe.perspective =
+                    Perspective::new(percent / 100.0, recipe.perspective.horizontal);
+            }),
+            (horizontal, |recipe, percent| {
+                recipe.perspective =
+                    Perspective::new(recipe.perspective.vertical, percent / 100.0);
+            }),
+        ];
+        for (scale, set) in sliders {
+            let rotation = active_rotation.clone();
+            connect_scale(scale, &changes, 0.0, move |recipe, value| {
                 let mut size = source_size;
                 if matches!(rotation.get().rem_euclid(360), 90 | 270) {
                     size = (size.1, size.0);
                 }
-                super::render::remap_drawings_for_straighten(
-                    &mut recipe.drawings,
-                    size,
-                    recipe.crop,
-                    recipe.straighten,
-                    value,
-                );
-                recipe.straighten = value;
-            },
-        );
+                super::render::change_upright(recipe, size, |recipe| set(recipe, value));
+            });
+        }
     }
     for (adjustment, scale) in &controls.adjustments {
         connect_scale(
@@ -4260,6 +4290,52 @@ mod panel_tests {
         assert_eq!(told.get(), editor.current_manual_zoom_scale());
         editor.undo_button().emit_clicked();
         assert!(!editor.undo_button().is_sensitive(), "two steps in all");
+    }
+
+    /// `PIC_PERSPECTIVE_SHOT=<file.png>` keeps a picture of the window.
+    #[test]
+    #[ignore = "requires a display"]
+    fn perspective_makes_leaning_walls_upright_in_one_undo_step() {
+        adw::init().unwrap();
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        // Two walls that lean together upwards.
+        let open = OpenEditor::with_photo("perspective", &EditRecipe::default(), |x, y| {
+            let lean = 1.0 + 0.175 * (y as f32 - 199.5) / 200.0;
+            let wall = (((x as f32 - 299.5) / lean).abs() - 150.0).abs() < 8.0;
+            if wall { [200, 60, 40] } else { [150, 170, 200] }
+        });
+        open.tab("Crop").set_active(true);
+        open.pump(300);
+        let scales: Vec<gtk::Scale> = descendants(&open.editor.root)
+            .into_iter()
+            .filter(|widget| widget.has_css_class("crop-perspective-scale"))
+            .filter_map(|widget| widget.downcast().ok())
+            .collect();
+        let [vertical, horizontal] = &scales[..] else {
+            panic!("Vertical and Horizontal")
+        };
+        let size = || open.editor.picture.paintable().map(|p| (p.intrinsic_width(), p.intrinsic_height()));
+        let before = size();
+        vertical.set_value(50.0);
+        open.pump(1200);
+        if let Ok(shot) = std::env::var("PIC_PERSPECTIVE_SHOT") {
+            let snapshot = gtk::Snapshot::new();
+            let (width, height) = (open.window.width(), open.window.height());
+            gtk::WidgetPaintable::new(Some(&open.window)).snapshot(
+                &snapshot,
+                f64::from(width),
+                f64::from(height),
+            );
+            let renderer = open.window.renderer().unwrap();
+            let picture = renderer.render_texture(snapshot.to_node().unwrap(), None);
+            picture.save_to_png(shot).unwrap();
+        }
+        assert_ne!(size(), before, "the photo on screen follows");
+        open.editor.undo_button().emit_clicked();
+        open.pump(800);
+        assert_eq!((vertical.value(), horizontal.value()), (0.0, 0.0));
+        assert_eq!(size(), before);
+        assert!(!open.editor.undo_button().is_sensitive(), "one step");
     }
 
     /// `PIC_BALANCE_SHOT=<file.png>` keeps a picture of the window.

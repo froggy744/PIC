@@ -22,6 +22,7 @@ mod original_pane;
 pub mod original_view;
 pub mod overlay_store;
 pub mod overlays;
+pub mod perspective;
 mod photo_proxy;
 pub mod presets;
 pub mod quick_save;

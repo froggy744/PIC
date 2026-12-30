@@ -47,6 +47,15 @@ Is the horizon doing its own thing? The **Straighten slider** on the Crop tab (s
 
 Use the shared zoom slider to inspect framing more closely. Crop and straighten remain part of the edit recipe; export creates a new image with them applied.
 
+## Perspective — Make Leaning Walls Upright
+
+Point the camera up at a building and its walls lean towards each other. Straighten cannot fix that; the two **Perspective** sliders can:
+
+- **Vertical** — for leaning walls. Drag right when they lean together at the top, left when they lean together at the bottom
+- **Horizontal** — for a wall, sign or painting photographed from the side. Drag towards the side that is farther away, until its top and bottom edges are level
+
+PIC trims the edges so that no empty corners show, so the photo's shape changes a little. If the whole photo is also tilted, use Straighten first. Drawings stay on their place in the photo.
+
 ## Apply It — or Change Your Mind
 
 When the crop box looks right:

@@ -127,6 +127,7 @@ struct PreviewGeometry {
     target_height: u32,
     crop: CropRect,
     straighten: f32,
+    perspective: super::perspective::Perspective,
     raw: Option<crate::develop::Scene2Settings>,
     image: super::render::RenderFrame,
     /// Long edge of the decoded base, for the effect scale on a cache hit.
@@ -144,6 +145,7 @@ impl PreviewGeometry {
         target_height: u32,
         crop: CropRect,
         straighten: f32,
+        perspective: super::perspective::Perspective,
         raw: Option<crate::develop::Scene2Settings>,
     ) -> bool {
         self.path == path
@@ -152,6 +154,7 @@ impl PreviewGeometry {
             && self.target_height == target_height
             && self.crop == crop.normalized()
             && self.straighten == straighten
+            && self.perspective == perspective
             && self.raw == raw
     }
 }
@@ -357,7 +360,9 @@ fn render_preview_job_sourced(
 ) -> anyhow::Result<PreviewFrame> {
     let crop = job.recipe.crop.normalized();
     let straighten = job.recipe.straighten;
-    let geometry_needed = straighten.abs() >= 0.01 || !crop.is_full();
+    let perspective = job.recipe.perspective;
+    let geometry_needed =
+        straighten.abs() >= 0.01 || !perspective.is_neutral() || !crop.is_full();
 
     let geometry_hit = geometry_needed
         && geometry_cache.as_ref().is_some_and(|entry| {
@@ -368,6 +373,7 @@ fn render_preview_job_sourced(
                 job.target_height,
                 crop,
                 straighten,
+                perspective,
                 job.raw,
             )
         });
@@ -465,6 +471,7 @@ fn render_preview_job_sourced(
                 target_height: job.target_height,
                 crop,
                 straighten,
+                perspective,
                 raw: job.raw,
                 base_long_edge,
                 image: copy_preview_image(&image),

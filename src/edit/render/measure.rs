@@ -8,6 +8,7 @@ use super::*;
 /// automatic corrections must work on one pixel at a time.
 pub(in crate::edit) fn can_measure(recipe: &EditRecipe) -> bool {
     recipe.straighten.abs() < 0.01
+        && recipe.perspective.is_neutral()
         && (recipe.filter_amount <= 0.0 || filters::works_per_pixel(recipe.filter))
 }
 

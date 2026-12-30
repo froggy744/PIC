@@ -7,6 +7,7 @@
 //!   cropped frame; both describe the photo's content and turn with it.
 //! - `straighten` turns about the centre, which commutes with a quarter turn,
 //!   so it is unchanged.
+//! - `perspective` names the edges it stretches, which turn with the photo.
 //! - `text_layers` and `overlays` are placed on the output frame (anchor plus
 //!   point) and stay upright where they are.
 //!
@@ -49,6 +50,7 @@ pub fn rotate_recipe(recipe: &mut EditRecipe, clockwise_degrees: i32) {
             bottom: 1.0 - c.left,
         },
     };
+    recipe.perspective = recipe.perspective.turned(turns);
     remap_drawings_for_rotation(&mut recipe.drawings, turns);
 }
 

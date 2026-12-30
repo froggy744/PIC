@@ -2,6 +2,8 @@ struct Controls {
     /// A RAW photo, which alone has RAW Noise Reduction.
     is_raw: bool,
     straighten: gtk::Scale,
+    /// Vertical and Horizontal, in percent.
+    perspective: [gtk::Scale; 2],
     /// The Tools tab's sliders, in panel order.
     adjustments: Vec<(&'static Adjustment, gtk::Scale)>,
     mixer: MixerControls,
@@ -22,6 +24,13 @@ struct Controls {
 impl Controls {
     fn sync(&self, recipe: &EditRecipe) {
         self.straighten.set_value(recipe.straighten as f64);
+        let super::perspective::Perspective {
+            vertical,
+            horizontal,
+        } = recipe.perspective;
+        for (scale, value) in self.perspective.iter().zip([vertical, horizontal]) {
+            scale.set_value(f64::from(value) * 100.0);
+        }
         for (adjustment, scale) in &self.adjustments {
             scale.set_value((adjustment.get)(recipe) as f64);
             if adjustment.key == "rawnoise" {

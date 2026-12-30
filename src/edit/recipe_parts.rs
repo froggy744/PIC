@@ -28,7 +28,7 @@ macro_rules! parts {
 }
 
 parts! {
-    Geometry { crop, straighten }
+    Geometry { crop, straighten, perspective }
     /// Image overlays and text: what Paste Text & Overlays Only carries.
     Layers { overlays, text_layers }
     Drawings { drawings }

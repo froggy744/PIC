@@ -1258,6 +1258,7 @@ impl Lightbox {
                     let after = crate::edit::EditRecipe::decode(&shown.edit_recipe);
                     before.crop == after.crop
                         && (before.straighten - after.straighten).abs() < 0.0001
+                        && before.perspective == after.perspective
                 })
             });
         self.pane.show_again(preserve);

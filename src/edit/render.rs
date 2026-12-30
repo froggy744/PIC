@@ -14,6 +14,7 @@ pub(crate) use float_tone::{apply_float_tone_scaled, ToneImage, ToneSample};
 use super::detail::DetailStage;
 use super::filters;
 use super::model::{CropRect, EditRecipe};
+use super::perspective::Upright;
 use super::tone::{AUTO_COLOR_GAIN, AUTO_CONTRAST_RANGE};
 
 pub fn apply_library_rotation<T: RenderChannel + 'static>(
@@ -38,8 +39,9 @@ pub fn apply_geometry<T: RenderChannel + 'static>(
 where
     image::Rgba<T>: image::Pixel<Subpixel = T>,
 {
-    if recipe.straighten.abs() >= 0.01 {
-        image = rotate_autocrop(&image, recipe.straighten.to_radians());
+    let upright = Upright::of(image.dimensions(), recipe);
+    if !upright.is_plain() {
+        image = make_upright(&image, &upright);
     }
     if !recipe.crop.is_full() {
         image = crop_normalized(&image, recipe.crop);
@@ -47,52 +49,35 @@ where
     image
 }
 
-/// Reproject drawings when the Straighten angle changes. Points are first
-/// moved from the current cropped frame back through the old rotation, then
-/// into the newly autocropped frame and back through the recipe crop.
-pub fn remap_drawings_for_straighten(
-    drawings: &mut [super::model::DrawAnnotation],
+/// Change Straighten or Perspective, keeping each drawing on its place in the
+/// photo. `source_size` is the photo's after its library rotation.
+pub fn change_upright(
+    recipe: &mut EditRecipe,
     source_size: (u32, u32),
-    crop: CropRect,
-    old_degrees: f32,
-    new_degrees: f32,
+    change: impl FnOnce(&mut EditRecipe),
 ) {
-    if drawings.is_empty() || (old_degrees - new_degrees).abs() < 0.0001 {
+    let old = Upright::of(source_size, recipe);
+    change(recipe);
+    let new = Upright::of(source_size, recipe);
+    if old == new {
         return;
     }
-    let crop = crop.normalized();
+    let crop = recipe.crop.normalized();
     let crop_w = (crop.right - crop.left).max(0.01);
     let crop_h = (crop.bottom - crop.top).max(0.01);
-    let source_w = source_size.0.max(1) as f32;
-    let source_h = source_size.1.max(1) as f32;
-    let output_size = |degrees: f32| {
-        if degrees.abs() < 0.01 || source_w < 2.0 || source_h < 2.0 {
-            (source_w, source_h)
-        } else {
-            let (w, h) = largest_rotated_rect(source_w, source_h, degrees.to_radians());
-            (w.floor().max(1.0), h.floor().max(1.0))
-        }
-    };
-    let (old_w, old_h) = output_size(old_degrees);
-    let (new_w, new_h) = output_size(new_degrees);
+    let size = |frame: &Upright| (frame.width as f32, frame.height as f32);
+    let ((old_w, old_h), (new_w, new_h)) = (size(&old), size(&new));
     let old_short = (old_w * crop_w).min(old_h * crop_h).max(1.0);
     let new_short = (new_w * crop_w).min(new_h * crop_h).max(1.0);
-    let old_angle = old_degrees.to_radians();
-    let new_angle = new_degrees.to_radians();
-    let (old_cos, old_sin) = (old_angle.cos(), old_angle.sin());
-    let (new_cos, new_sin) = (new_angle.cos(), new_angle.sin());
-    for item in drawings {
+    for item in &mut recipe.drawings {
         for (x, y) in &mut item.points {
-            let old_x = (crop.left + *x * crop_w) * old_w - old_w * 0.5;
-            let old_y = (crop.top + *y * crop_h) * old_h - old_h * 0.5;
-            let source_x = old_cos * old_x + old_sin * old_y + source_w * 0.5;
-            let source_y = -old_sin * old_x + old_cos * old_y + source_h * 0.5;
-            let new_dx = source_x - source_w * 0.5;
-            let new_dy = source_y - source_h * 0.5;
-            let new_x = new_cos * new_dx - new_sin * new_dy + new_w * 0.5;
-            let new_y = new_sin * new_dx + new_cos * new_dy + new_h * 0.5;
-            *x = (new_x / new_w - crop.left) / crop_w;
-            *y = (new_y / new_h - crop.top) / crop_h;
+            let at = old.to_photo([
+                (crop.left + *x * crop_w - 0.5) * old_w,
+                (crop.top + *y * crop_h - 0.5) * old_h,
+            ]);
+            let at = new.from_photo(at);
+            *x = (at[0] / new_w + 0.5 - crop.left) / crop_w;
+            *y = (at[1] / new_h + 0.5 - crop.top) / crop_h;
         }
         item.width = (item.width * old_short / new_short).clamp(0.0001, 0.1);
     }
@@ -262,12 +247,8 @@ pub fn render_sized(
 }
 
 pub fn estimated_output_dimensions(width: u32, height: u32, recipe: &EditRecipe) -> (u32, u32) {
-    let (mut width, mut height) = (width.max(1) as f32, height.max(1) as f32);
-    if recipe.straighten.abs() >= 0.01 {
-        let rotated = largest_rotated_rect(width, height, recipe.straighten.to_radians());
-        width = rotated.0.max(1.0);
-        height = rotated.1.max(1.0);
-    }
+    let upright = Upright::of((width.max(1), height.max(1)), recipe);
+    let (mut width, mut height) = (upright.width as f32, upright.height as f32);
     let crop = recipe.crop.normalized();
     width *= (crop.right - crop.left).max(0.01);
     height *= (crop.bottom - crop.top).max(0.01);
@@ -1834,40 +1815,22 @@ fn auto_brightness_colour_safe_gain<T: ToneSample>(pixel: &[T], requested_gain: 
     lifted.min((253.0 / max).max(1.0))
 }
 
-fn rotate_autocrop<T: RenderChannel + 'static>(source: &Channels<T>, angle: f32) -> Channels<T>
+fn make_upright<T: RenderChannel + 'static>(source: &Channels<T>, upright: &Upright) -> Channels<T>
 where
     image::Rgba<T>: image::Pixel<Subpixel = T>,
 {
-    if angle.abs() < 0.0001 || source.width() < 2 || source.height() < 2 {
-        return source.clone();
-    }
-    let (output_width, output_height) =
-        largest_rotated_rect(source.width() as f32, source.height() as f32, angle);
-    let output_width = output_width.floor().max(1.0) as u32;
-    let output_height = output_height.floor().max(1.0) as u32;
-    let mut output = Channels::<T>::new(output_width, output_height);
-    let cos = angle.cos();
-    let sin = angle.sin();
-    let src_cx = (source.width() as f32 - 1.0) * 0.5;
-    let src_cy = (source.height() as f32 - 1.0) * 0.5;
-    let dst_cx = (output_width as f32 - 1.0) * 0.5;
-    let dst_cy = (output_height as f32 - 1.0) * 0.5;
-
-    let row_bytes = output_width as usize * 4;
+    let mut output = Channels::<T>::new(upright.width, upright.height);
+    let middle = |size: u32| (size as f32 - 1.0) * 0.5;
+    let (src_cx, src_cy) = (middle(source.width()), middle(source.height()));
+    let (dst_cx, dst_cy) = (middle(upright.width), middle(upright.height));
     output
         .as_mut()
-        .par_chunks_mut(row_bytes)
+        .par_chunks_mut(upright.width as usize * 4)
         .enumerate()
         .for_each(|(y, row)| {
-            let y = y as u32;
-            for x in 0..output_width {
-                let dx = x as f32 - dst_cx;
-                let dy = y as f32 - dst_cy;
-                let sx = cos * dx + sin * dy + src_cx;
-                let sy = -sin * dx + cos * dy + src_cy;
-                let pixel = bilinear(source, sx, sy);
-                let offset = x as usize * 4;
-                row[offset..offset + 4].copy_from_slice(&pixel.0);
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                let [sx, sy] = upright.to_photo([x as f32 - dst_cx, y as f32 - dst_cy]);
+                pixel.copy_from_slice(&bilinear(source, sx + src_cx, sy + src_cy).0);
             }
         });
     output
@@ -2145,7 +2108,7 @@ mod tests {
 
     #[test]
     fn straighten_reprojects_drawings_between_image_frames() {
-        let mut drawings = vec![super::super::model::DrawAnnotation {
+        let drawings = vec![super::super::model::DrawAnnotation {
             kind: super::super::model::DrawKind::Line,
             points: vec![(0.42, 0.46), (0.58, 0.54)],
             color: 0xff0000ff,
@@ -2157,9 +2120,14 @@ mod tests {
             corner: 0.0,
         }];
         let original = drawings.clone();
-        remap_drawings_for_straighten(&mut drawings, (1200, 800), CropRect::default(), 0.0, 4.0);
-        assert_ne!(drawings[0].points, original[0].points);
-        remap_drawings_for_straighten(&mut drawings, (1200, 800), CropRect::default(), 4.0, 0.0);
+        let mut recipe = EditRecipe {
+            drawings,
+            ..EditRecipe::default()
+        };
+        change_upright(&mut recipe, (1200, 800), |recipe| recipe.straighten = 4.0);
+        assert_ne!(recipe.drawings[0].points, original[0].points);
+        change_upright(&mut recipe, (1200, 800), |recipe| recipe.straighten = 0.0);
+        let drawings = recipe.drawings;
         for (actual, expected) in drawings[0].points.iter().zip(&original[0].points) {
             assert!(
                 (actual.0 - expected.0).abs() < 0.002,

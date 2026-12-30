@@ -207,7 +207,8 @@ const FILTER_SYNCING_KEY: &str = "picasa-sidebar-filter-syncing";
 const FILTER_COUNT_LABEL_KEY: &str = "picasa-sidebar-filter-count-label";
 const FOLDER_REFRESH_KEY: &str = "picasa-sidebar-folder-refresh";
 const REFRESH_GATE_KEY: &str = "picasa-sidebar-refresh-gate";
-const ALBUM_PANE_ANIMATION_MS: u32 = 250;
+// Every section and divider moves at this pace (owner: 250 felt too fast).
+const ALBUM_PANE_ANIMATION_MS: u32 = 400;
 const STARTUP_VISIBLE_ALBUM_ROWS: usize = 5;
 // Shared opens at up to this many rows until the user drags its divider.
 const STARTUP_VISIBLE_SHARE_ROWS: usize = 3;
@@ -349,6 +350,7 @@ pub fn build(
     );
     let library_revealer = gtk::Revealer::new();
     library_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+    library_revealer.set_transition_duration(ALBUM_PANE_ANIMATION_MS);
     library_revealer.set_reveal_child(true);
     let library_scroll = gtk::ScrolledWindow::new();
     library_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);

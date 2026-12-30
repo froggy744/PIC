@@ -1106,6 +1106,47 @@ fn a_sections_rows_slide_with_its_divider() {
     settle_sidebar_layout(&sidebar);
 }
 
+/// A double click on Library's divider while all its rows already show leaves
+/// it where it is (owner, 2026-12-30: it went up and down a little).
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn fitting_a_fitted_library_does_not_move_it() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(true);
+    set_section_heights(&sidebar, SectionHeights::default().with_library(Some(60)));
+    let window = gtk::Window::new();
+    window.set_default_size(340, 1000);
+    window.set_child(Some(&sidebar));
+    window.present();
+    settle_sidebar_layout(&sidebar);
+    let rows = stored_widget::<gtk::ScrolledWindow>(&sidebar, LIBRARY_SCROLL_KEY).unwrap();
+    let fit = || {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let signal = sidebar.frame_clock().unwrap().connect_after_paint({
+            let (seen, rows) = (seen.clone(), rows.clone());
+            move |_| seen.borrow_mut().push(rows.height())
+        });
+        section_layout::fit_section(&sidebar, Divider::Library);
+        pump_sidebar_frames(u64::from(ALBUM_PANE_ANIMATION_MS) + 150);
+        settle_sidebar_layout(&sidebar);
+        sidebar.frame_clock().unwrap().disconnect(signal);
+        let mut seen = seen.take();
+        seen.dedup();
+        seen
+    };
+
+    let grown = fit();
+    assert!(grown.len() > 3, "it grows to its rows: {grown:?}");
+    assert!(
+        grown.windows(2).all(|pair| pair[0] <= pair[1]),
+        "without a step back: {grown:?}"
+    );
+    assert_eq!(fit(), [rows.height()], "nothing left to fit");
+
+    window.close();
+    settle_sidebar_layout(&sidebar);
+}
+
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn folder_expansion_scrolls_without_moving_dividers() {

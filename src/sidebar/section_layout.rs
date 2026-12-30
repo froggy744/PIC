@@ -364,7 +364,7 @@ fn shown_height(sidebar: &gtk::ScrolledWindow, divider: Divider) -> Option<i32> 
 
 /// A double click on `divider`: it glides to just below the last row of the
 /// section above it, or as near as the room allows, and stays there.
-fn fit_section(sidebar: &gtk::ScrolledWindow, divider: Divider) {
+pub(super) fn fit_section(sidebar: &gtk::ScrolledWindow, divider: Divider) {
     let list = match divider {
         Divider::Library => LIBRARY_LIST_KEY,
         Divider::Albums => ALBUM_LIST_KEY,
@@ -377,7 +377,7 @@ fn fit_section(sidebar: &gtk::ScrolledWindow, divider: Divider) {
     ) else {
         return;
     };
-    let rows = list_natural_height_for_rows(&list, usize::MAX);
+    let rows = all_rows_height(sidebar, divider, &list);
     // The room a divider has, and what its section may become in it.
     let (room, most) = match divider {
         Divider::Library => (rows, rows),
@@ -420,7 +420,7 @@ pub(super) fn reveal_rows(sidebar: &gtk::ScrolledWindow, divider: Divider) {
         return;
     };
     let heights = slot.heights.get();
-    let rows = list_natural_height_for_rows(&list, usize::MAX);
+    let rows = all_rows_height(sidebar, divider, &list);
     let next = heights.revealed(divider, rows);
     let collapsed = divider == Divider::Albums
         && sidebar_state(sidebar).is_some_and(|state| !state.borrow().albums_expanded);
@@ -610,6 +610,19 @@ pub(super) fn slide_shared(
             glib::ControlFlow::Continue
         }
     });
+}
+
+/// The height that shows all rows of `list`, the section above `divider`.
+/// Library rests at what its scroller asks for, padding included; a glide to
+/// anything else would jump at its end.
+fn all_rows_height(sidebar: &gtk::ScrolledWindow, divider: Divider, list: &gtk::ListBox) -> i32 {
+    let library = (divider == Divider::Library)
+        .then(|| stored_widget::<gtk::ScrolledWindow>(sidebar, LIBRARY_SCROLL_KEY))
+        .flatten();
+    match library {
+        Some(scroll) => scroll.measure(gtk::Orientation::Vertical, -1).1,
+        None => list_natural_height_for_rows(list, usize::MAX),
+    }
 }
 
 /// How far the divider of the pane at `key` can move.

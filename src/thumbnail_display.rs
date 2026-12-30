@@ -19,6 +19,10 @@ type Queue = (Mutex<VecDeque<DisplayRequest>>, Condvar);
 static DISPLAY_QUEUE: OnceLock<Arc<Queue>> = OnceLock::new();
 static DISPLAY_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static DISPLAY_COMPLETIONS: OnceLock<Mutex<Vec<DisplayCompletion>>> = OnceLock::new();
+/// The keys last given to [`replace_visible_requests`].
+static DISPLAY_VIEWPORT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// A worker finished a thumbnail; goes with `DISPLAY_PENDING`.
+static DISPLAY_LOADED: Condvar = Condvar::new();
 
 const RETRY_MISSING: std::time::Duration = std::time::Duration::from_secs(1);
 const RETRY_FAILED: std::time::Duration = std::time::Duration::from_secs(30);
@@ -453,6 +457,10 @@ fn submit_with_policy(request: DisplayRequest, newest_visible_first: bool) -> bo
 /// prefetch, promotes matching background requests, and inserts the current
 /// viewport in caller order.
 pub fn replace_visible_requests(mut requests: Vec<DisplayRequest>) -> usize {
+    if let Ok(mut viewport) = DISPLAY_VIEWPORT.lock() {
+        viewport.clear();
+        viewport.extend(requests.iter().map(|request| request.key.clone()));
+    }
     let arrived = crate::thumbnail::retain_visible_generation_requests(&requests);
     if requests.is_empty() {
         return 0;
@@ -560,6 +568,26 @@ pub fn replace_visible_requests(mut requests: Vec<DisplayRequest>) -> usize {
         wake.notify_all();
     }
     inserted
+}
+
+/// Wait until the thumbnails last given to [`replace_visible_requests`] are
+/// loaded, at most until `deadline`. Returns how many are not.
+pub fn wait_for_viewport(deadline: std::time::Instant) -> usize {
+    let Ok(viewport) = DISPLAY_VIEWPORT.lock() else {
+        return 0;
+    };
+    let Ok(pending) = DISPLAY_PENDING
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+    else {
+        return 0;
+    };
+    let missing =
+        |pending: &HashSet<String>| viewport.iter().filter(|key| pending.contains(*key)).count();
+    let wait = deadline.saturating_duration_since(std::time::Instant::now());
+    DISPLAY_LOADED
+        .wait_timeout_while(pending, wait, |pending| missing(pending) > 0)
+        .map_or(0, |(pending, _)| missing(&pending))
 }
 
 /// Thumbnails asked for that the gallery does not have yet.
@@ -689,6 +717,7 @@ fn worker_loop(queue: Arc<Queue>) {
         {
             pending.remove(&request.key);
         }
+        DISPLAY_LOADED.notify_all();
         // The develop may have been stored while this loaded, and the gallery
         // told before it had the stand-in. Only now can it ask again.
         if loaded_stand_in
@@ -1097,6 +1126,32 @@ mod tests {
         // Still there: now the wait counts.
         refused("coming.jpg", DisplayOutcome::Missing);
         assert_eq!(replace_visible_requests(viewport()), 0);
+    }
+
+    #[test]
+    fn a_frame_waits_for_its_thumbnails_but_not_past_the_deadline() {
+        use std::time::{Duration, Instant};
+        let key = "a-frame-waits".to_owned();
+        let pending = || {
+            DISPLAY_PENDING
+                .get_or_init(|| Mutex::new(HashSet::new()))
+                .lock()
+                .unwrap()
+        };
+        pending().insert(key.clone());
+        *DISPLAY_VIEWPORT.lock().unwrap() = vec![key.clone(), "loaded-already".into()];
+        assert_eq!(wait_for_viewport(Instant::now() + Duration::from_millis(5)), 1);
+
+        let started = Instant::now();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            pending().remove(&key);
+            DISPLAY_LOADED.notify_all();
+        });
+        assert_eq!(wait_for_viewport(started + Duration::from_secs(20)), 0);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        worker.join().unwrap();
+        DISPLAY_VIEWPORT.lock().unwrap().clear();
     }
 
     /// Between a worker finishing and the next frame, tiles and the load-ahead

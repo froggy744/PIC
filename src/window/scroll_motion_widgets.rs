@@ -29,11 +29,10 @@ pub(super) fn install(
 
 /// The gallery stopped: recycled tiles may blank again, the photo under the
 /// pointer is highlighted, and the thumbnail upgrades that waited start.
-fn scroll_settled(gallery: &grid::Gallery) {
+fn scroll_settled() {
     grid::motion::scroll_settled();
     grid::highlight_tile_under_pointer();
     crate::thumbnail_display::request_waiting_upgrades();
-    gallery.fill_small_pictures();
 }
 
 fn install_frame_trace(
@@ -178,7 +177,7 @@ fn install_all_photos(gallery: &Rc<grid::Gallery>, grid_scroll: &gtk::ScrolledWi
                         spec.target_tiles,
                     );
                 }
-                scroll_settled(&gallery);
+                scroll_settled();
                 gallery.refresh_visible_grid_tiles();
             });
             settle_check.replace(Some(source));
@@ -380,7 +379,7 @@ fn install_folders(gallery: &Rc<grid::Gallery>, folder_scroll: &gtk::ScrolledWin
                 // End the shared motion state before the visible refresh so
                 // tiles that never received their thumbnail drop the stale
                 // backstop image and return to the normal placeholder state.
-                scroll_settled(&gallery_for_visible);
+                scroll_settled();
                 gallery_for_visible.queue_folder_scroll_target_cached_tiles_async(
                     final_scroll_y.get(),
                     final_page_size,

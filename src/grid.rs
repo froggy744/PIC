@@ -60,7 +60,6 @@ mod metadata_index;
 mod page_hold;
 pub(crate) mod motion;
 mod photo_wall_layout;
-mod small_pictures;
 mod surface_layout;
 pub(crate) mod viewport_restore;
 mod zoom_settle;

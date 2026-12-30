@@ -14,6 +14,11 @@
 // scroll pipeline" (placement vs allocation, visible-queue replacement,
 // prefetch must fit the cache).
 
+/// The longest a frame waits for the thumbnails it is about to show, and how
+/// many it asks for.
+const LOAD_BEFORE_DRAWING: std::time::Duration = std::time::Duration::from_millis(30);
+const LOADED_BEFORE_DRAWING: usize = 192;
+
 /// The gallery scroller a per-frame thumbnail pump belongs to.
 ///
 /// All Photos (`grid_scroll`, the `GtkGridView`) and Folder (`folder_scroll`,
@@ -689,13 +694,22 @@ const EXTRA_PRESENTATION_TARGET: u32 = 512;
 /// larger than the nominal tile; Cover-fit Grid tiles need exactly the width.
 const PRESENTATION_TARGET_HEADROOM: f64 = 1.5;
 
+/// During a fast scrollbar drag every frame shows a new page, which must load
+/// in time: the short edge of a 3:2 photo as wide as its tile, so it is still
+/// drawn pixel for pixel. The larger size follows when the drag ends.
+const FAST_DRAG_HEADROOM: f64 = 2.0 / 3.0;
+
 /// Short edge, in device pixels, gallery thumbnails need for tiles of
 /// `tile_width` logical pixels at `scale_factor`, rounded up to a bucket.
-fn presentation_target_for_tile(tile_width: i32, scale_factor: i32) -> Option<u32> {
+fn presentation_target_for_tile(
+    tile_width: i32,
+    scale_factor: i32,
+    headroom: f64,
+) -> Option<u32> {
     if tile_width <= 0 {
         return None;
     }
-    let needed = f64::from(tile_width) * f64::from(scale_factor.max(1)) * PRESENTATION_TARGET_HEADROOM;
+    let needed = f64::from(tile_width) * f64::from(scale_factor.max(1)) * headroom;
     PRESENTATION_TARGET_BUCKETS
         .into_iter()
         .chain(extra_quality().then_some(EXTRA_PRESENTATION_TARGET))
@@ -752,15 +766,56 @@ impl Gallery {
     /// with the zoom level, then delivers finished thumbnails. The order
     /// matters: completions are judged against the current target.
     pub fn present_frame(&self) -> usize {
+        let moved = self.moved_since_last_frame();
         self.sync_presentation_target();
+        if let Some((y, page)) = moved {
+            self.load_before_drawing(y, page);
+        }
         let delivered = self.drain_thumbnail_display_completions();
         self.turn_page_when_loaded();
         delivered
     }
 
-    /// Small pictures for photos edited or given a thumbnail since.
-    pub(crate) fn fill_small_pictures(&self) {
-        small_pictures::fill(&self.current_photos);
+    /// The gallery moved since the last frame: give the thumbnails now on
+    /// screen a moment to load, so this frame shows them. A fast scrollbar
+    /// drag passes a page per frame; without the wait every page was drawn
+    /// before its photos arrived. Nothing waits when they are in memory.
+    fn load_before_drawing(&self, y: f64, page: f64) {
+        let started = Instant::now();
+        if self.using_virtual_photo_surface() {
+            self.queue_folder_scroll_target_cached_tiles_async(y, page, LOADED_BEFORE_DRAWING);
+        } else {
+            self.queue_grid_scroll_target_cached_tiles_async(y, page, LOADED_BEFORE_DRAWING);
+        }
+        let missing = crate::thumbnail_display::wait_for_viewport(started + LOAD_BEFORE_DRAWING);
+        if std::env::var_os("PICASA_TRACE").is_some() {
+            eprintln!(
+                "PIC_THUMBNAIL load_before_drawing missing={missing} waited_us={}",
+                started.elapsed().as_micros()
+            );
+        }
+    }
+
+    /// The scroll position and page height, when the gallery moved since the
+    /// last frame. Half a page or more in one frame is a fast drag, until the
+    /// gallery stands still.
+    fn moved_since_last_frame(&self) -> Option<(f64, f64)> {
+        let scroll = if self.using_virtual_photo_surface() {
+            let scroll = self.sectioned_folder.scroll.borrow();
+            scroll.as_ref().map(|scroll| scroll.vadjustment())
+        } else {
+            self.root.vadjustment()
+        }?;
+        let (y, page) = (scroll.value(), scroll.page_size());
+        let distance = (self.drawn_scroll_y.replace(y) - y).abs();
+        if !motion::scrolling() || motion::zooming() {
+            self.fast_drag.set(false);
+            return None;
+        }
+        if distance >= page * 0.5 {
+            self.fast_drag.set(true);
+        }
+        (distance > 0.0).then_some((y, page))
     }
 
     /// How many thumbnails one settle's background prefetch may add.
@@ -784,7 +839,13 @@ impl Gallery {
     /// they keep showing the current image until the sharper one arrives.
     fn sync_presentation_target(&self) {
         let root = self.visible_root();
-        let target = presentation_target_for_tile(self.tile_width.get(), root.scale_factor());
+        let headroom = if self.fast_drag.get() {
+            FAST_DRAG_HEADROOM
+        } else {
+            PRESENTATION_TARGET_HEADROOM
+        };
+        let target =
+            presentation_target_for_tile(self.tile_width.get(), root.scale_factor(), headroom);
         if !set_presentation_target(target) {
             return;
         }
@@ -1166,22 +1227,31 @@ mod folder_thumbnail_cache_tests {
     #[test]
     fn presentation_target_rounds_up_to_a_bucket_with_headroom() {
         // The smallest zoom needs 150 device px, and gets no more.
-        assert_eq!(presentation_target_for_tile(100, 1), Some(150));
-        assert_eq!(presentation_target_for_tile(101, 1), Some(192));
-        assert_eq!(presentation_target_for_tile(80, 1), Some(128));
-        assert_eq!(presentation_target_for_tile(170, 1), Some(256));
+        assert_eq!(presentation_target_for_tile(100, 1, PRESENTATION_TARGET_HEADROOM), Some(150));
+        assert_eq!(presentation_target_for_tile(101, 1, PRESENTATION_TARGET_HEADROOM), Some(192));
+        assert_eq!(presentation_target_for_tile(80, 1, PRESENTATION_TARGET_HEADROOM), Some(128));
+        assert_eq!(presentation_target_for_tile(170, 1, PRESENTATION_TARGET_HEADROOM), Some(256));
         // HiDPI doubles the device pixels needed.
-        assert_eq!(presentation_target_for_tile(100, 2), Some(384));
+        assert_eq!(presentation_target_for_tile(100, 2, PRESENTATION_TARGET_HEADROOM), Some(384));
         // Tiles beyond the largest bucket use the full cached thumbnail.
-        assert_eq!(presentation_target_for_tile(300, 1), None);
-        assert_eq!(presentation_target_for_tile(0, 1), None);
+        assert_eq!(presentation_target_for_tile(300, 1, PRESENTATION_TARGET_HEADROOM), None);
+        assert_eq!(presentation_target_for_tile(0, 1, PRESENTATION_TARGET_HEADROOM), None);
 
         // Extra quality keeps mid-sized tiles below its full size.
         let previous = crate::thumbnail::high_quality_thumbnails_enabled();
         crate::thumbnail::set_thumbnail_quality(crate::thumbnail::ThumbnailQuality::Extra);
-        let extra = [300, 640].map(|tile| presentation_target_for_tile(tile, 1));
+        let extra = [300, 640].map(|tile| presentation_target_for_tile(tile, 1, PRESENTATION_TARGET_HEADROOM));
         crate::thumbnail::set_high_quality_thumbnails_enabled(previous);
         assert_eq!(extra, [Some(512), None]);
+    }
+
+    #[test]
+    fn a_fast_drag_decodes_at_the_size_the_tiles_are_drawn() {
+        let target = |tile| presentation_target_for_tile(tile, 1, FAST_DRAG_HEADROOM);
+        // A 3:2 photo 218 px wide is 145 px high.
+        assert_eq!(target(218), Some(150));
+        // Large tiles keep the full thumbnail.
+        assert_eq!(target(698), None);
     }
 
     #[test]

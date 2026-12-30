@@ -1678,7 +1678,7 @@ impl SquareTile {
         // empty on every rebind. The correct thumbnail replaces it when the
         // worker completion arrives. Once scrubbing settles,
         // refresh_visible_grid_tiles() restores the normal placeholder.
-        if !self.show_small_picture(&request.key) && !motion::blanks_recycled_tiles() {
+        if !motion::blanks_recycled_tiles() {
             if let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() {
                 if let Some(picture) = frame.child().and_downcast::<gtk::Picture>() {
                     picture.set_paintable(gtk::gdk::Paintable::NONE);
@@ -1695,33 +1695,6 @@ impl SquareTile {
         }
 
         crate::thumbnail_display::submit(request)
-    }
-
-    /// The small picture of the photo `key` in an empty or grey tile.
-    fn show_small_picture(&self, key: &str) -> bool {
-        let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
-            return false;
-        };
-        let Some(picture) = frame.child().and_downcast::<gtk::Picture>() else {
-            return false;
-        };
-        if let Some(shown) = picture.paintable().filter(|shown| !blank_picture::is_grey(shown)) {
-            // This photo's own small picture, or a real thumbnail.
-            return blank_picture::is_blank(&shown);
-        }
-        let Some(small) = small_pictures::get(key) else {
-            return false;
-        };
-        blank_picture::show_small(&picture, &small);
-        if picture.has_css_class("missing-thumbnail") {
-            picture.remove_css_class("missing-thumbnail");
-        }
-        if let Some(placeholder) = picture.next_sibling().and_downcast::<gtk::Image>() {
-            if placeholder.is_visible() {
-                placeholder.set_visible(false);
-            }
-        }
-        true
     }
 
     fn load_visual(&self) {
@@ -1882,9 +1855,6 @@ impl SquareTile {
             // the wrong image.
             if !same_photo {
                 blank_picture::blank(&picture);
-            }
-            if let Some(key) = presentation_key.as_deref() {
-                self.show_small_picture(key);
             }
             //
             // This is intentionally different from the old Folder design,

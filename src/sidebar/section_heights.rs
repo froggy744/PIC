@@ -85,7 +85,8 @@ impl SectionHeights {
     pub(crate) fn saved(albums: Option<i32>, shared: Option<i32>) -> Self {
         Self {
             albums: albums.map(clamp_height),
-            shared: shared.map(clamp_height),
+            // Clicks used to save 0 by mistake; hiding Shared is collapsing it.
+            shared: shared.map(clamp_height).filter(|height| *height > 0),
             ..Self::default()
         }
     }
@@ -115,6 +116,23 @@ impl SectionHeights {
             Divider::Library => self.with_library(None),
             Divider::Albums => self.with(divider, rows),
             Divider::Shared => self.with(divider, room.saturating_sub(rows)),
+        }
+    }
+
+    /// Reveal All in Library or Albums, the section above `divider`: all its
+    /// `rows` show. It never gets smaller, and Library goes back to following
+    /// its rows.
+    pub(crate) fn revealed(self, divider: Divider, rows: i32) -> Self {
+        let saved = match divider {
+            Divider::Library => self.library.unwrap_or(rows),
+            Divider::Albums => self.albums.unwrap_or(0),
+            // Shared rests at the bottom: see `SharedNow`.
+            Divider::Shared => return self,
+        };
+        match divider {
+            _ if saved >= rows => self,
+            Divider::Library => self.with_library(None),
+            _ => self.with(divider, rows),
         }
     }
 
@@ -187,6 +205,43 @@ impl SectionHeights {
     }
 }
 
+/// What Folders and Shared, which share `room`, have to show. Shared rests at
+/// the height the user chose, small, and is only taller while it is in use:
+/// what these return is shown, never saved.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SharedNow {
+    /// Shared's height when it is not in use.
+    pub(crate) rest: i32,
+    pub(crate) shared_rows: i32,
+    pub(crate) folder_rows: i32,
+    pub(crate) room: i32,
+}
+
+impl SharedNow {
+    /// With a share's branch open Shared shows its rows. Folders gives up what
+    /// it does not need, and keeps half the room when it needs more. `None`:
+    /// its own height is enough.
+    pub(crate) fn in_use(self) -> Option<i32> {
+        let kept = self.folder_rows.min(self.room / 2);
+        self.taller(self.shared_rows.min(self.room - kept))
+    }
+
+    /// Reveal All in Shared: all its rows, as far as there is room.
+    pub(crate) fn revealed(self) -> Option<i32> {
+        self.taller(self.shared_rows.min(self.room))
+    }
+
+    /// Reveal All in Folders: Shared, now `shown` high, gives way for the
+    /// folder rows, but not below `least`.
+    pub(crate) fn gives_way(self, shown: i32, least: i32) -> i32 {
+        shown.min((self.room - self.folder_rows).max(least))
+    }
+
+    fn taller(self, height: i32) -> Option<i32> {
+        (height > self.rest).then_some(height)
+    }
+}
+
 fn clamp_height(height: i32) -> i32 {
     height.clamp(0, MAX_SECTION_HEIGHT)
 }
@@ -239,6 +294,54 @@ mod tests {
             let heights = heights.with_library(library);
             assert_eq!(heights.library_request(210), expected, "{library:?}");
         }
+    }
+
+    #[test]
+    fn reveal_all_shows_every_row_and_never_shrinks_a_section() {
+        let heights = SectionHeights::saved(Some(100), Some(80)).with_library(Some(90));
+        let cases = [
+            (Divider::Library, 210, heights.with_library(None)),
+            (Divider::Library, 60, heights),
+            (Divider::Albums, 300, heights.with(Divider::Albums, 300)),
+            (Divider::Albums, 40, heights),
+        ];
+        for (divider, rows, expected) in cases {
+            assert_eq!(
+                heights.revealed(divider, rows),
+                expected,
+                "{divider:?} {rows}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_grows_while_it_is_used_and_rests_small() {
+        let now = |shared_rows, folder_rows| SharedNow {
+            rest: 80,
+            shared_rows,
+            folder_rows,
+            room: 400,
+        };
+        // Its rows, Folders' rows, then Shared in use and after Reveal All.
+        for (shared, folders, in_use, revealed) in [
+            (60, 100, None, None),
+            (200, 100, Some(200), Some(200)),
+            (900, 100, Some(300), Some(400)),
+            (900, 900, Some(200), Some(400)),
+        ] {
+            let now = now(shared, folders);
+            assert_eq!(now.in_use(), in_use, "{shared} {folders}");
+            assert_eq!(now.revealed(), revealed, "{shared} {folders}");
+        }
+        assert_eq!(now(900, 100).gives_way(400, 90), 300);
+        assert_eq!(now(900, 900).gives_way(400, 90), 90);
+        assert_eq!(now(900, 900).gives_way(70, 90), 70);
+    }
+
+    #[test]
+    fn a_saved_shared_height_of_nothing_is_no_choice() {
+        assert_eq!(SectionHeights::saved(None, Some(0)).shared, None);
+        assert_eq!(SectionHeights::saved(None, Some(40)).shared, Some(40));
     }
 
     #[test]

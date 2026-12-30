@@ -19,8 +19,8 @@ mod section_heights;
 mod section_layout;
 pub use folders::{append_folder, scroll_to_folder, set_scroll_location, update_folder_counts};
 use folders::{
-    folder_ids_with_children, folder_scroll_value, populate_folders, rebuild_folder_list_from_rows,
-    refresh_network_shares, restore_folder_scroll, schedule_folder_expansion,
+    folder_scroll_value, open_all_branches, populate_folders, rebuild_folder_list_from_rows,
+    refresh_network_shares, restore_folder_scroll, schedule_all_folder_rows,
 };
 pub use keyboard::set_keyboard_grid_target;
 pub(crate) use keyboard::{focus_in_row_menu, is_sidebar};
@@ -37,11 +37,11 @@ use rows::{
 };
 pub(crate) use section_heights::SectionHeights;
 pub(crate) use section_heights::SectionsOpen;
-use section_heights::{Divider, PaneSpace};
+use section_heights::{Divider, PaneSpace, SharedNow};
 use section_layout::{
-    after_section_animation, animate_sidebar_pane_position, choose_section_height,
-    install_divider_recorder, schedule_section_heights, section_positions, sections_open_changed,
-    SectionHeightsSlot, SectionSetters,
+    after_section_animation, animate_sidebar_pane_position, install_divider_recorder, reveal_rows,
+    schedule_section_heights, section_positions, sections_open_changed, size_shared,
+    SectionHeightsSlot, SectionSetters, SharedUse,
 };
 pub(crate) use section_layout::{
     connect_section_heights_changed, connect_sections_open_changed, set_section_heights,
@@ -372,6 +372,7 @@ pub fn build(
                     "pan-end-symbolic"
                 },
             );
+            indicator.set_tooltip_text(Some(if expanded { "Collapse" } else { "Expand" }));
             if let Some(sidebar) = sidebar.upgrade() {
                 sections_open_changed(&sidebar);
             }
@@ -401,6 +402,21 @@ pub fn build(
             }
         });
         library_heading.add_controller(double_click);
+    }
+
+    // Right-click the Library heading: Reveal All.
+    {
+        let set_expanded = set_library_expanded.clone();
+        let sidebar = outer.downgrade();
+        attach_section_context_menu(
+            &library_heading,
+            Rc::new(move || {
+                set_expanded(true);
+                if let Some(sidebar) = sidebar.upgrade() {
+                    reveal_rows(&sidebar, Divider::Library);
+                }
+            }),
+        );
     }
 
     // ALBUMS + FOLDERS: use GTK's native vertical split control. GtkPaned
@@ -585,10 +601,26 @@ pub fn build(
         });
         share_heading.add_controller(double_click);
     }
-    // Right-click the Shared heading: Reveal All.
+    // Right-click the Shared heading: Reveal All opens the section and every
+    // branch, and gives it the height of all its rows.
     {
         let set_expanded = set_shares_expanded.clone();
-        attach_section_context_menu(&share_heading, Rc::new(move || set_expanded(true)));
+        let list = share_list.clone();
+        let state = state.clone();
+        let sidebar = outer.downgrade();
+        attach_section_context_menu(
+            &share_heading,
+            Rc::new(move || {
+                // Without its tree, Shared lists the shares only.
+                if state.borrow().network_tree_mode {
+                    open_all_branches(&list, &state);
+                }
+                set_expanded(true);
+                if let Some(sidebar) = sidebar.upgrade() {
+                    size_shared(&sidebar, SharedUse::RevealAll);
+                }
+            }),
+        );
     }
     {
         let toggle = share_mode_toggle.clone();
@@ -612,6 +644,7 @@ pub fn build(
                     .unwrap_or_default()
             };
             refresh_network_shares(&sidebar, &folders, &state, &on_unavailable);
+            size_shared(&sidebar, SharedUse::FewerRows);
         });
     }
     // Shared follows Folders in a second native split, preserving both
@@ -788,25 +821,18 @@ pub fn build(
     }
 
     // Right-click the Albums heading: Reveal All. Albums has no nested
-    // branches, so the section is the whole scope. Reveal All is a height
-    // choice: the pane grows to fit every album row and stays that tall.
+    // branches, so the section is the whole scope.
     {
         let set_expanded = set_albums_expanded.clone();
-        let album_list_for_reveal = album_list.clone();
-        let sidebar_for_reveal = outer.downgrade();
+        let sidebar = outer.downgrade();
         attach_section_context_menu(
             &album_heading,
-            Rc::new({
-                let set_expanded = set_expanded.clone();
-                move || {
-                    // Measure the full album list (works while detached), aim
-                    // the pane there, then let the expand animation target it.
-                    let desired = list_natural_height_for_rows(&album_list_for_reveal, usize::MAX);
-                    if let (true, Some(sidebar)) = (desired > 0, sidebar_for_reveal.upgrade()) {
-                        choose_section_height(&sidebar, Divider::Albums, desired);
-                    }
-                    set_expanded(true);
+            Rc::new(move || {
+                // First the height: a collapsed section opens to it.
+                if let Some(sidebar) = sidebar.upgrade() {
+                    reveal_rows(&sidebar, Divider::Albums);
                 }
+                set_expanded(true);
             }),
         );
     }
@@ -936,25 +962,10 @@ pub fn build(
         attach_section_context_menu(
             &folder_heading,
             Rc::new(move || {
-                {
-                    let mut state = state_for_reveal_action.borrow_mut();
-                    let folders = unsafe {
-                        list_for_reveal_action
-                            .data::<Vec<Folder>>("picasa-folder-cache")
-                            .map(|data| data.as_ref().clone())
-                            .unwrap_or_default()
-                    };
-                    for id in folder_ids_with_children(&folders) {
-                        state.expanded_folders.insert(id);
-                    }
-                }
-                rebuild_folder_list_from_rows(&list_for_reveal_action, &state_for_reveal_action);
-                // Folders already has all the space Albums and Shared do
-                // not keep, so Reveal All opens branches without moving a
-                // divider.
+                open_all_branches(&list_for_reveal_action, &state_for_reveal_action);
                 if let Some(sidebar) = sidebar_for_reveal.upgrade() {
                     set_expanded(true);
-                    schedule_folder_expansion(&sidebar, None);
+                    schedule_all_folder_rows(&sidebar);
                 }
             }),
         );

@@ -1,5 +1,6 @@
+use super::folders::toggle_folder_branch;
 use super::keyboard::{focused_navigation_row, return_to_sidebar};
-use super::section_layout::divider_gestures;
+use super::section_layout::{divider_drag_began, divider_drag_ended, divider_gestures};
 use super::*;
 
 #[test]
@@ -224,7 +225,11 @@ fn disclosure_click_folder(list: &gtk::ListBox, id: i64) {
 }
 
 fn reveal_all_folders(sidebar: &gtk::ScrolledWindow) {
-    let heading = stored_widget::<gtk::Box>(sidebar, FOLDER_HEADING_KEY).unwrap();
+    reveal_all(&stored_widget::<gtk::Box>(sidebar, FOLDER_HEADING_KEY).unwrap());
+}
+
+/// Right-click `heading` and choose Reveal All.
+fn reveal_all(heading: &gtk::Box) {
     let controllers = heading.observe_controllers();
     let right_click = (0..controllers.n_items())
         .filter_map(|i| controllers.item(i))
@@ -426,15 +431,25 @@ fn section_heights_survive_a_squeeze_and_only_a_drag_saves() {
     assert_eq!(folder_scroll.height(), roomy_folders);
     assert!(saved.borrow().is_empty(), "nothing but a drag saves");
 
+    // GtkPaned turns down a press beside its divider, and says so with these
+    // two. The divider moving between two such presses is not a drag.
+    let gesture = divider_gestures(&albums).into_iter().next().unwrap();
+    for position in [150, 170] {
+        albums.set_position(albums.min_position() + position);
+        gesture.emit_by_name::<()>("drag-end", &[&0.0_f64, &0.0_f64]);
+        gesture.emit_by_name::<()>("drag-begin", &[&0.0_f64, &0.0_f64]);
+    }
+    assert!(saved.borrow().is_empty(), "a click elsewhere is no drag");
+    settle_sidebar_layout(&sidebar);
+
     // A press that does not move the divider saves nothing; one that
     // does saves the height it ended at.
-    let gesture = divider_gestures(&albums).into_iter().next().unwrap();
-    gesture.emit_by_name::<()>("drag-begin", &[&0.0_f64, &0.0_f64]);
-    gesture.emit_by_name::<()>("drag-end", &[&0.0_f64, &0.0_f64]);
+    divider_drag_began(&sidebar, &albums, 0);
+    divider_drag_ended(&sidebar, &albums, Divider::Albums, 0, false);
     assert!(saved.borrow().is_empty(), "a click is not a choice");
-    gesture.emit_by_name::<()>("drag-begin", &[&0.0_f64, &0.0_f64]);
+    divider_drag_began(&sidebar, &albums, 0);
     albums.set_position(albums.min_position() + 200);
-    gesture.emit_by_name::<()>("drag-end", &[&0.0_f64, &50.0_f64]);
+    divider_drag_ended(&sidebar, &albums, Divider::Albums, 0, false);
     assert_eq!(
         saved.borrow().as_slice(),
         &[SectionHeights::saved(Some(200), Some(120))]
@@ -1799,4 +1814,121 @@ fn a_click_on_the_selected_row_is_reported() {
     list.emit_by_name::<()>("row-activated", &[&row]);
     let filter = unsafe { *row.data::<SidebarFilter>("picasa-filter").unwrap().as_ref() };
     assert_eq!(clicked.get(), Some(filter));
+}
+
+/// The sidebar with six shares, the first with `inside` folders in it, shown in
+/// a window; Shared rests at 60 pixels.
+fn sidebar_with_a_full_share(inside: i64) -> (gtk::ScrolledWindow, gtk::Window) {
+    let sidebar = expansion_test_sidebar(true);
+    let list = stored_widget::<gtk::ListBox>(&sidebar, SHARE_LIST_KEY).unwrap();
+    let mut folders = unsafe {
+        list.data::<Vec<Folder>>("picasa-folder-cache")
+            .unwrap()
+            .as_ref()
+            .clone()
+    };
+    for id in 300..300 + inside {
+        let child = Folder {
+            id,
+            path: format!("smb://host/200/{id}"),
+            parent_id: Some(200),
+            imported_root: false,
+            ..folders[0].clone()
+        };
+        folders.push(child);
+    }
+    let unavailable: Rc<dyn Fn()> = Rc::new(|| {});
+    let state = sidebar_state(&sidebar).unwrap();
+    refresh_network_shares(&sidebar, &folders, &state, &unavailable);
+    set_section_heights(
+        &sidebar,
+        SectionHeights::saved(Some(0), Some(60)).with_library(Some(50)),
+    );
+    let window = gtk::Window::new();
+    window.set_default_size(340, 1000);
+    window.set_child(Some(&sidebar));
+    window.present();
+    settle_sidebar_layout(&sidebar);
+    (sidebar, window)
+}
+
+fn wait_for_the_glide() {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while std::time::Instant::now() < until {
+        glib::MainContext::default().iteration(false);
+    }
+}
+
+/// Shared rests small at the bottom, and works like Folders while it is used.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn an_open_share_makes_shared_taller_until_it_closes() {
+    use gtk::gdk::{Key, ModifierType};
+    gtk::init().unwrap();
+    let (sidebar, window) = sidebar_with_a_full_share(2);
+    let saves = Rc::new(Cell::new(0));
+    connect_section_heights_changed(&sidebar, {
+        let saves = saves.clone();
+        Rc::new(move |_| saves.set(saves.get() + 1))
+    });
+    let list = stored_widget::<gtk::ListBox>(&sidebar, SHARE_LIST_KEY).unwrap();
+    let scroll = list.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    let rest = scroll.height();
+    let share = || row_for_filter(&list, SidebarFilter::Folder(200)).unwrap();
+    let press = |key| {
+        assert_eq!(
+            handle_keyboard_navigation(&sidebar, key, ModifierType::empty()),
+            glib::Propagation::Stop
+        );
+        wait_for_the_glide();
+    };
+
+    set_active_filter(&sidebar, SidebarFilter::Folder(200));
+    share().grab_focus();
+    press(Key::Right);
+    assert_eq!(folder_rows(&list).len(), 8);
+    assert_eq!(scroll.height(), list.height(), "all rows, and no more");
+    press(Key::Left);
+    assert_eq!(folder_rows(&list).len(), 6);
+    assert_eq!(scroll.height(), rest, "back to the bottom");
+
+    toggle_folder_branch(&list, &sidebar_state(&sidebar).unwrap(), 200);
+    wait_for_the_glide();
+    let paned = stored_widget::<gtk::Paned>(&sidebar, FOLDER_SHARE_PANED_KEY).unwrap();
+    paned.emit_by_name::<bool>("move-handle", &[&gtk::ScrollType::StepLeft]);
+    assert_eq!(saves.get(), 0, "nothing the user did not choose is saved");
+    assert!(scroll.height() > rest);
+    window.close();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn reveal_all_makes_room_in_every_section() {
+    gtk::init().unwrap();
+    let (sidebar, window) = sidebar_with_a_full_share(1);
+    let list = stored_widget::<gtk::ListBox>(&sidebar, SHARE_LIST_KEY).unwrap();
+    assert_eq!(folder_rows(&list).len(), 6);
+
+    let section = list.ancestor(gtk::Revealer::static_type()).unwrap();
+    let heading = section.prev_sibling().and_downcast::<gtk::Box>().unwrap();
+    let reveal = |heading: &gtk::Box| {
+        reveal_all(heading);
+        wait_for_the_glide();
+    };
+    reveal(&heading);
+    assert_eq!(folder_rows(&list).len(), 7, "the branch is open");
+    let scroll = list.ancestor(gtk::ScrolledWindow::static_type()).unwrap();
+    assert_eq!(scroll.height(), list.height(), "all rows, and no more");
+
+    // Folders has more rows than fit: Shared gives way, down to its default.
+    reveal(&stored_widget::<gtk::Box>(&sidebar, FOLDER_HEADING_KEY).unwrap());
+    let three = list_natural_height_for_rows(&list, STARTUP_VISIBLE_SHARE_ROWS);
+    let least = scroll.measure(gtk::Orientation::Vertical, -1).0;
+    assert_eq!(scroll.height(), three + least);
+
+    reveal(&stored_widget::<gtk::Box>(&sidebar, LIBRARY_HEADING_KEY).unwrap());
+    let shown = stored_widget::<gtk::ScrolledWindow>(&sidebar, LIBRARY_SCROLL_KEY).unwrap();
+    let scroll = shown.vadjustment();
+    assert_eq!(scroll.upper(), scroll.page_size(), "nothing left to scroll");
+    window.close();
 }

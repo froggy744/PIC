@@ -3,6 +3,7 @@
 //! sections, Tab from the grid back again, the focused row's menu and rename,
 //! and F8 for the section dividers.
 
+use super::folders::toggle_folder_branch;
 use super::rows::{RowMenu, ROW_MENU_KEY};
 use super::section_layout::{dividers, move_divider};
 use super::*;
@@ -273,8 +274,7 @@ pub(super) fn handle_keyboard_navigation(
 
             if key == gtk::gdk::Key::Right {
                 if has_children && !expanded {
-                    state.borrow_mut().expanded_folders.insert(folder.id);
-                    rebuild_folder_list_from_rows(&list, &state);
+                    toggle_folder_branch(&list, &state, folder.id);
                     set_active_filter(scrolled, SidebarFilter::Folder(folder.id));
                     focus_folder();
                 } else if has_children {
@@ -289,8 +289,7 @@ pub(super) fn handle_keyboard_navigation(
                     }
                 }
             } else if has_children && expanded {
-                state.borrow_mut().expanded_folders.remove(&folder.id);
-                rebuild_folder_list_from_rows(&list, &state);
+                toggle_folder_branch(&list, &state, folder.id);
                 set_active_filter(scrolled, SidebarFilter::Folder(folder.id));
                 focus_folder();
             } else if let Some(parent_id) = folder.parent_id {
@@ -378,13 +377,19 @@ pub(super) fn focused_navigation_row(scrolled: &gtk::ScrolledWindow) -> Option<g
 fn focused_or_selected_folder_navigation_row(
     scrolled: &gtk::ScrolledWindow,
 ) -> Option<(gtk::ListBox, gtk::ListBoxRow)> {
-    let list = stored_widget::<gtk::ListBox>(scrolled, FOLDER_LIST_KEY)?;
+    let lists = [FOLDER_LIST_KEY, SHARE_LIST_KEY]
+        .map(|key| stored_widget::<gtk::ListBox>(scrolled, key))
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     if let Some(row) = focused_navigation_row(scrolled) {
-        if folder_rows(&list).iter().any(|candidate| candidate == &row) {
-            return Some((list, row));
+        if let Some(list) = lists.iter().find(|list| folder_rows(list).contains(&row)) {
+            return Some((list.clone(), row));
         }
     }
-    Some((list.clone(), list.selected_row()?))
+    lists
+        .into_iter()
+        .find_map(|list| Some((list.clone(), list.selected_row()?)))
 }
 
 /// `Some(false)` for Tab, `Some(true)` for Shift+Tab; `None` for anything

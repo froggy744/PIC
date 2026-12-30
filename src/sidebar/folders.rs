@@ -1,6 +1,7 @@
 //! The sidebar folder tree: folder and network share rows, branches and their
 //! expansion, the folder context menu, and the folder scroll location.
 
+use super::section_layout::{section_gliding, size_shared, SharedUse};
 use super::*;
 use crate::right_click_menu::RightClickMenu;
 
@@ -883,12 +884,19 @@ fn cancel_folder_expansion(sidebar: &gtk::ScrolledWindow) -> Option<(Rc<Cell<u64
 enum FolderReveal {
     ExpandedBranch(i64),
     Destination(i64),
+    /// Every row, as far as there is room.
+    AllRows,
 }
 
 /// Wait for GTK allocation and any section reveal animation before growing.
 /// A second frame places the branch using its new, allocated row bounds.
 pub(super) fn schedule_folder_expansion(sidebar: &gtk::ScrolledWindow, branch: Option<i64>) {
     schedule_folder_layout(sidebar, branch.map(FolderReveal::ExpandedBranch));
+}
+
+/// Reveal All: once the branches are open, make room for their rows.
+pub(super) fn schedule_all_folder_rows(sidebar: &gtk::ScrolledWindow) {
+    schedule_folder_layout(sidebar, Some(FolderReveal::AllRows));
 }
 
 fn schedule_folder_layout(sidebar: &gtk::ScrolledWindow, reveal: Option<FolderReveal>) {
@@ -930,19 +938,25 @@ fn schedule_folder_layout(sidebar: &gtk::ScrolledWindow, reveal: Option<FolderRe
             return glib::ControlFlow::Continue;
         }
         match reveal {
-            Some(FolderReveal::ExpandedBranch(id)) => reveal_expanded_branch(&sidebar, id),
+            Some(FolderReveal::ExpandedBranch(id)) => {
+                reveal_expanded_branch(&sidebar, FOLDER_LIST_KEY, id);
+            }
             Some(FolderReveal::Destination(id)) => focus_folder_destination(&sidebar, id),
+            Some(FolderReveal::AllRows) => size_shared(&sidebar, SharedUse::RevealFolders),
             None => {}
         }
         glib::ControlFlow::Break
     });
 }
 
-fn reveal_expanded_branch(sidebar: &gtk::ScrolledWindow, id: i64) {
-    let Some(list) = stored_widget::<gtk::ListBox>(sidebar, FOLDER_LIST_KEY) else {
+fn reveal_expanded_branch(sidebar: &gtk::ScrolledWindow, list: &str, id: i64) {
+    let Some(list) = stored_widget::<gtk::ListBox>(sidebar, list) else {
         return;
     };
-    let Some(scroll) = stored_widget::<gtk::ScrolledWindow>(sidebar, FOLDER_SCROLL_KEY) else {
+    let scroll = list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>();
+    let Some(scroll) = scroll else {
         return;
     };
     let Some(parent) = row_for_filter(&list, SidebarFilter::Folder(id)) else {
@@ -970,7 +984,12 @@ fn reveal_expanded_branch(sidebar: &gtk::ScrolledWindow, id: i64) {
     adjustment.set_value(value.clamp(adjustment.lower(), upper));
 }
 
-fn toggle_folder_branch(list: &gtk::ListBox, state: &Rc<RefCell<SidebarState>>, id: i64) {
+/// Open or close a branch, in Folders or Shared.
+pub(super) fn toggle_folder_branch(
+    list: &gtk::ListBox,
+    state: &Rc<RefCell<SidebarState>>,
+    id: i64,
+) {
     let expanded = {
         let mut state = state.borrow_mut();
         if state.expanded_folders.remove(&id) {
@@ -981,21 +1000,40 @@ fn toggle_folder_branch(list: &gtk::ListBox, state: &Rc<RefCell<SidebarState>>, 
         }
     };
     rebuild_folder_list_from_rows(list, state);
-    let local = unsafe {
-        !list
-            .data::<bool>("picasa-network-share-tree")
-            .is_some_and(|s| *s.as_ref())
+    let shared = unsafe {
+        list.data::<bool>("picasa-network-share-tree")
+            .is_some_and(|shared| *shared.as_ref())
     };
-    if expanded && local {
-        if let Some(sidebar) = list
-            .ancestor(gtk::ScrolledWindow::static_type())
-            .and_then(|scroll| scroll.parent())
-            .and_then(|parent| parent.ancestor(gtk::ScrolledWindow::static_type()))
-            .and_then(|outer| outer.downcast::<gtk::ScrolledWindow>().ok())
-        {
-            schedule_folder_expansion(&sidebar, Some(id));
+    let sidebar = list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_then(|scroll| scroll.parent())
+        .and_then(|parent| parent.ancestor(gtk::ScrolledWindow::static_type()))
+        .and_downcast::<gtk::ScrolledWindow>();
+    let Some(sidebar) = sidebar else {
+        return;
+    };
+    match (shared, expanded) {
+        (true, true) => {
+            size_shared(&sidebar, SharedUse::BranchOpened);
+            show_shared_branch(&sidebar, id);
         }
+        (true, false) => size_shared(&sidebar, SharedUse::FewerRows),
+        (false, true) => schedule_folder_expansion(&sidebar, Some(id)),
+        (false, false) => {}
     }
+}
+
+/// Scroll to a share's opened branch, once Shared has its new height.
+fn show_shared_branch(sidebar: &gtk::ScrolledWindow, id: i64) {
+    let settled = Cell::new(false);
+    sidebar.add_tick_callback(move |sidebar, _| {
+        // One more frame gives the rows their places.
+        if section_gliding(sidebar) || !settled.replace(true) {
+            return glib::ControlFlow::Continue;
+        }
+        reveal_expanded_branch(sidebar, SHARE_LIST_KEY, id);
+        glib::ControlFlow::Break
+    });
 }
 
 // Folder expansion must be immediate, but the public toggle callback does not
@@ -1053,7 +1091,21 @@ pub(super) fn rebuild_folder_list_from_rows(
 
 /// Folder ids that have at least one child, computed from the cached folder
 /// list; these are the nested branches the Reveal All action acts on.
-pub(super) fn folder_ids_with_children(folders: &[Folder]) -> Vec<i64> {
+/// Reveal All: show every folder of `list`, with all branches open.
+pub(super) fn open_all_branches(list: &gtk::ListBox, state: &Rc<RefCell<SidebarState>>) {
+    let folders = unsafe {
+        list.data::<Vec<Folder>>("picasa-folder-cache")
+            .map(|folders| folders.as_ref().clone())
+            .unwrap_or_default()
+    };
+    state
+        .borrow_mut()
+        .expanded_folders
+        .extend(folder_ids_with_children(&folders));
+    rebuild_folder_list_from_rows(list, state);
+}
+
+fn folder_ids_with_children(folders: &[Folder]) -> Vec<i64> {
     let mut parents: Vec<i64> = folders
         .iter()
         .filter_map(|folder| folder.parent_id)

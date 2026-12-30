@@ -315,6 +315,17 @@ fn submit_with_policy(request: DisplayRequest, newest_visible_first: bool) -> bo
         crate::thumbnail_trace::event(&request.source_path, "display_submit", "duplicate_pending");
         return false;
     }
+    // After the pending check: a worker hands in its result before it clears
+    // the pending mark, so the photo is always found in one of the two.
+    if waits_for_delivery(&request) {
+        pending.remove(&request.key);
+        crate::thumbnail_trace::event(
+            &request.source_path,
+            "display_submit",
+            "duplicate_undelivered",
+        );
+        return false;
+    }
     drop(pending);
 
     let queue = DISPLAY_QUEUE.get_or_init(|| {
@@ -517,7 +528,7 @@ pub fn replace_visible_requests(mut requests: Vec<DisplayRequest>) -> usize {
 
         // If the key is still pending after stale queued work was removed, one
         // of the workers is already decoding it. Do not enqueue a duplicate.
-        if pending.contains(&request.key) {
+        if pending.contains(&request.key) || waits_for_delivery(&request) {
             continue;
         }
 
@@ -551,12 +562,42 @@ pub fn replace_visible_requests(mut requests: Vec<DisplayRequest>) -> usize {
     inserted
 }
 
+/// Thumbnails asked for that the gallery does not have yet.
 pub fn pending_count() -> usize {
-    DISPLAY_PENDING
+    let loading = DISPLAY_PENDING
         .get_or_init(|| Mutex::new(HashSet::new()))
         .lock()
         .map(|pending| pending.len())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let undelivered = DISPLAY_COMPLETIONS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|completions| completions.len())
+        .unwrap_or_default();
+    loading + undelivered
+}
+
+/// Whether this very thumbnail is loaded and only waits for the next frame's
+/// [`take_completions`]. It is no longer pending and not in the gallery's RAM
+/// cache yet, so without this check it is loaded a second time. Another size,
+/// a stand-in, a quick preview or a failure does not answer the request.
+fn waits_for_delivery(request: &DisplayRequest) -> bool {
+    DISPLAY_COMPLETIONS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .is_ok_and(|completions| {
+            completions.iter().any(|completion| {
+                completion.key == request.key
+                    && completion.target_short_edge == request.target_short_edge
+                    && matches!(
+                        completion.outcome,
+                        DisplayOutcome::Loaded {
+                            stand_in: false,
+                            ..
+                        }
+                    )
+            })
+        })
 }
 
 /// The `target_short_edge` of a quick preview: smaller than any real one, so
@@ -1056,6 +1097,46 @@ mod tests {
         // Still there: now the wait counts.
         refused("coming.jpg", DisplayOutcome::Missing);
         assert_eq!(replace_visible_requests(viewport()), 0);
+    }
+
+    /// Between a worker finishing and the next frame, tiles and the load-ahead
+    /// ask again. Loaded already, so it must not be loaded a second time.
+    #[test]
+    fn a_thumbnail_waiting_for_the_next_frame_is_not_loaded_again() {
+        let (cached, source) = ("/absent/done-thumb".to_owned(), "/absent/done.jpg");
+        let request = request_for(cached, source.into(), 1, 1, 0, String::new(), 40, 30, true);
+        let finish = |stand_in, target_short_edge| {
+            take_completions();
+            DISPLAY_COMPLETIONS
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .push(DisplayCompletion {
+                    key: request.key.clone(),
+                    source_path: request.source_path.clone(),
+                    outcome: DisplayOutcome::Loaded {
+                        width: 1,
+                        height: 1,
+                        pixels: vec![0; 4],
+                        stand_in,
+                    },
+                    target_short_edge,
+                });
+        };
+        finish(false, None);
+        assert!(!submit(request.clone()));
+        assert!(!submit_latest_visible(request.clone()));
+        assert_eq!(replace_visible_requests(vec![request.clone()]), 0);
+        assert!(pending_count() > 0, "the load-ahead would stop too early");
+        // These do not answer the request.
+        finish(true, None);
+        assert!(!waits_for_delivery(&request));
+        finish(false, QUICK_PREVIEW_TARGET);
+        assert!(!waits_for_delivery(&request));
+        // Handed over: a photo that left the RAM cache may be asked for again.
+        finish(false, None);
+        take_completions();
+        assert!(!waits_for_delivery(&request));
     }
 
     #[test]

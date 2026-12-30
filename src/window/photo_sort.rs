@@ -22,7 +22,7 @@ use super::{
     HISTORY_SORT_FIELD_SETTING_KEY, SORT_DIRECTION_SETTING_KEY, SORT_FIELD_SETTING_KEY,
 };
 use crate::db;
-use crate::grid::{group_label, history_group_label, GroupDate, GroupMode};
+use crate::grid::{added_seconds, group_label, history_group_label, GroupDate, GroupMode};
 use crate::photo_object::PhotoObject;
 use crate::sidebar::SidebarFilter;
 
@@ -118,9 +118,7 @@ pub(super) fn group_date_for_sort(sort: PhotoSort) -> Option<GroupDate> {
 pub(super) fn place_in(field: SortField, photo: &PhotoObject, way: f64) -> String {
     match field {
         SortField::DateTaken => group_label(photo, GroupMode::Month, GroupDate::Taken),
-        // Sorted by when PIC added it (seconds), not by the file's own time,
-        // which `GroupDate::Added` reads.
-        SortField::DateAdded => history_group_label(photo.added_at() * 1000),
+        SortField::DateAdded => history_group_label(added_seconds(photo).unwrap_or(0) * 1000),
         SortField::DateEdited => history_group_label(photo.edited_at()),
         SortField::Rating => match photo.rating() {
             stars @ 1.. => "★".repeat(stars as usize),

@@ -1058,7 +1058,7 @@ impl Gallery {
         if let Some(photo) = photo {
             if self.stream_building.get() &&
                 (photo.taken_at() != updated.taken_at
-                    || photo.mtime() != updated.mtime.unwrap_or_default()
+                    || photo.added_at() != updated.added_at
                     || photo.edited_at() != updated.edited_at
                     || photo.folder_id() != updated.folder_id.unwrap_or_default()
                     || photo.folder_path() != updated.folder_path)

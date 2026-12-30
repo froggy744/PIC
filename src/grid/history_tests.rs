@@ -67,6 +67,27 @@ fn date_browser_subset_reuses_objects_and_preserves_selection() {
     assert_eq!(gallery.photo_objects().len(), 3);
 }
 
+/// Sorted by when PIC added the photos, headed by the files' own dates, the
+/// headings were wrong and came back again and again.
+#[test]
+fn date_added_headings_read_when_pic_added_the_photo() {
+    let at = |year, month| {
+        let noon = Local.with_ymd_and_hms(year, month, 15, 12, 0, 0);
+        noon.single().unwrap().timestamp()
+    };
+    let photo = |added_at: i64| {
+        glib::Object::builder::<PhotoObject>()
+            .property("mtime", at(2019, 3))
+            .property("added-at", added_at)
+            .build()
+    };
+    let heading = |added_at| group_label(&photo(added_at), GroupMode::Month, GroupDate::Added);
+    assert_eq!(heading(at(2025, 8)), "Aug 2025");
+    // A photo from before PIC kept the date has its row number there.
+    assert_eq!(heading(174_600), "Unknown Date");
+    assert_eq!(heading(0), "Unknown Date");
+}
+
 #[test]
 fn history_group_labels_bucket_by_edit_age_not_import_date() {
     let today = Local::now().date_naive();

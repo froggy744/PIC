@@ -481,12 +481,8 @@ pub(crate) fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate)
 
     let value = match date {
         GroupDate::Taken => photo.taken_at().and_then(|value| parse_photo_date(&value)),
-        GroupDate::Added => {
-            let mtime = photo.mtime();
-            (mtime > 0)
-                .then(|| Local.timestamp_opt(mtime, 0).single())
-                .flatten()
-        }
+        GroupDate::Added => added_seconds(photo)
+            .and_then(|seconds| Local.timestamp_opt(seconds, 0).single()),
     };
 
     let Some(value) = value else {
@@ -514,6 +510,14 @@ pub(crate) fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate)
             }
         }
     }
+}
+
+/// When PIC added the photo, which "Date added" sorts by; not the file's own
+/// date. `None` for a photo from before PIC kept it: `added_at` then holds its
+/// row number, for the order only (`db/core.rs`).
+pub(crate) fn added_seconds(photo: &PhotoObject) -> Option<i64> {
+    const YEAR_2000: i64 = 946_684_800;
+    Some(photo.added_at()).filter(|seconds| *seconds >= YEAR_2000)
 }
 
 /// Sticky History heading buckets from the last edit time, newest bucket

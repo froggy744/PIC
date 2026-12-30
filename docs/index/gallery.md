@@ -45,7 +45,7 @@ See also: decoding in [thumbnails and RAW](thumbnails-raw.md); which photos are 
 | `src/grid/honeycomb_raster.rs` | Honeycomb hex-mask rasterization workers + budgeted cache (4 workers, 64 MB cache / 96 MB pending). |
 | `src/grid/honeycomb.rs` | Pointy-top hexagon math: fitted bounds, vertices, point-in-hex. |
 | `src/grid/honeycomb_surface.rs` | `PicHoneycombClip` widget: width-constrained clip around the native `GtkFixed` photo surface. |
-| `src/grid/grouping.rs` | `GroupMode`/`GroupDate` - date grouping ranges + group headers. |
+| `src/grid/grouping.rs` | `GroupMode`/`GroupDate` - date grouping ranges + group headers. "Date added" is when PIC added the photo (`added_seconds`), never the file's date. |
 | `src/grid/navigation.rs` | Scroll restore, row heights, realized-row tracking. |
 | `src/grid/page_hold.rs` | **Page Up/Down**: `PageHold` decides when the gallery turns the page: once its photos are loaded, or after 150 ms. Every press turns one page; a held key asks again only after the turn. Pure, table test. `selection.rs` loads the page (`load_page_around`), keeps it in `page_ahead`, as a page can be larger than the RAM cache, and turns it (`turn_page_when_loaded`, at the key and every frame). Not for All Photos Grid. |
 | `src/grid/calm_drag.rs` | **Scrollbar drag**, pure: which page a frame shows (`CalmDrag::frame`), on which row it stops (`row_near`), and the pages per second (`PAGES_PER_SECOND`, Masonry apart). Table tests inline. |

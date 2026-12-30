@@ -14,7 +14,7 @@ const COLOUR_GROUPS: [(&str, [&str; 2]); 2] = [
 struct ColourPanel {
     mixer: MixerControls,
     grading: GradingControls,
-    white_balance: gtk::ToggleButton,
+    white_balance: WhiteBalanceButtons,
     resets: Vec<SectionReset>,
     /// Adjust and Grading.
     choices: Vec<gtk::ToggleButton>,
@@ -46,12 +46,14 @@ impl ColourPanel {
             COLOUR_VIEW_SETTING,
         );
 
-        let white_balance = white_balance_button();
+        let white_balance = WhiteBalanceButtons::new();
         let mut resets = Vec::new();
         for (heading, keys) in COLOUR_GROUPS {
             let own = keys.map(|key| by_key(key).expect("a Tools slider"));
-            let pick = keys.contains(&"temp").then_some(&white_balance);
-            resets.push(slider_group(&adjust, heading, own.into(), pick, sliders));
+            let buttons = keys
+                .contains(&"temp")
+                .then_some(white_balance.root.upcast_ref());
+            resets.push(slider_group(&adjust, heading, own.into(), buttons, sliders));
         }
 
         let reset = SectionReset::new(

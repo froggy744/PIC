@@ -88,6 +88,7 @@
 .pic-editor-panel .tools-group-heading { min-height: 28px; }
 /* Capitals as in Filters and Crop; screen readers get the plain words. */
 .pic-editor-panel .tools-group-title { text-transform: uppercase; }
+.pic-editor-panel .tools-group-heading button.editor-heading-button,
 .pic-editor-panel .tools-group-heading button.editor-pick-button {
   min-height: 28px;
   padding: 0 10px;

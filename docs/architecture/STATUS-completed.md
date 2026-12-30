@@ -10,6 +10,15 @@ Contact sheet (owner feature request): a photographer's contact sheet of the sel
 
 State: saved for later (owner, 2026-12-14), not started. Open decisions: (1) entry point: a "Contact Sheet…" Info bar button beside Print (proposed), a layout inside the Print dialog, or another menu; (2) output: Print/PDF only, or also save pages as JPEG/PNG through the collage export encoder; (3) the caption fields. About half a day to a day.
 
+### Auto white balance (2026-12-30, owner request)
+
+**Auto** beside Pick in Colour > Adjust sets Warmth and Tint in one Undo step, or says why nothing changes. The greys of a photo gather round one cast (red against blue, green against both), whatever the light; so do sand, sky and blossom. `Greys` takes the gathering that is most likely a light: warm and green ones are, blue and pink ones hardly, and a few greys near neutral count for more than many pixels far off. `neutralise`, shared with Pick, then measures those pixels through the real rendering, so RAW and other photos both end up neutral.
+
+- **Tried and rejected:** the rule of Filters > Auto Colour (weighted mean of pale midtones), widened or narrowed in rounds. It turned cherry blossom white and a green field purple, and ran to the ends of the sliders on photos without greys.
+- **Tried on** 40 photos and 12 RAWs of the owner or in the RAW fixtures (portraits, a party, a sports day, landscapes) and 12 with a warm or green cast added. Photos that were right hardly move. Refused: 14 of the 40 photos and 2 of the RAWs, among them fire, fruit, blossom and autumn woods, and 6 of the 12 casts.
+- **Known limits:** a cream wall or paper becomes white, since nothing in the photo says it is cream. The strongest orange light is beyond the end of Warmth, or refused.
+- **Time:** 5-315 ms on the 512 px copy, RAW included (debug build, five runs at once), off the GTK thread.
+
 ### Mass paste: white, slow thumbnails and patchy JPEGs (2026-12-28, owner report, `d1a4db2e`, `f04fffbc`)
 
 Reported after pasting one RAW's edit on a whole folder: the thumbnails turned white and changed slowly, and the JPEGs showed grey and red patches.

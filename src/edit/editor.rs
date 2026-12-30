@@ -2528,11 +2528,18 @@ pub fn build(
 
     {
         let changes = changes.clone();
-        connect_white_balance(&colour.white_balance, &canvas_pick, &proxy, move |warmth, tint| {
+        let set = move |warmth, tint| {
             changes.edit(EditChange::Values, |recipe| {
                 recipe.temperature = warmth;
                 recipe.tint = tint;
             });
+        };
+        let buttons = &colour.white_balance;
+        connect_white_balance(&buttons.pick, &canvas_pick, &proxy, set.clone());
+        let status = status.clone();
+        connect_auto_white_balance(&buttons.auto, &proxy, set, move |message| {
+            status.set_text(message);
+            status.set_visible(true);
         });
     }
 
@@ -4010,10 +4017,19 @@ mod panel_tests {
 
     impl OpenEditor {
         fn new(name: &str, recipe: &EditRecipe) -> Self {
+            Self::with_photo(name, recipe, |x, _| [200, (x / 4) as u8, 40])
+        }
+
+        /// `colour` of each point of a photo of 600 by 400.
+        fn with_photo(
+            name: &str,
+            recipe: &EditRecipe,
+            colour: impl Fn(u32, u32) -> [u8; 3],
+        ) -> Self {
             adw::init().unwrap();
             let file =
                 std::env::temp_dir().join(format!("pic-{name}-{}.png", std::process::id()));
-            image::RgbImage::from_fn(600, 400, |x, _| image::Rgb([200, (x / 4) as u8, 40]))
+            image::RgbImage::from_fn(600, 400, |x, y| image::Rgb(colour(x, y)))
                 .save(&file)
                 .unwrap();
             let photo: crate::photo_object::PhotoObject = glib::Object::new();
@@ -4244,6 +4260,80 @@ mod panel_tests {
         assert_eq!(told.get(), editor.current_manual_zoom_scale());
         editor.undo_button().emit_clicked();
         assert!(!editor.undo_button().is_sensitive(), "two steps in all");
+    }
+
+    /// `PIC_BALANCE_SHOT=<file.png>` keeps a picture of the window.
+    #[test]
+    #[ignore = "requires a display"]
+    fn auto_white_balance_is_one_undo_step_and_says_why_nothing_changes() {
+        let parts = |open: &OpenEditor| {
+            let widgets = descendants(&open.editor.root);
+            let auto = widgets
+                .iter()
+                .filter(|widget| widget.has_css_class("editor-heading-button"))
+                .find_map(|widget| widget.clone().downcast::<gtk::Button>().ok())
+                .unwrap();
+            (widgets, auto)
+        };
+        // Grass, skin and a white shirt in warm light.
+        let open = OpenEditor::with_photo("auto-white", &EditRecipe::default(), |x, _| match x {
+            0..240 => [70, 109, 19],
+            240..420 => [214, 126, 63],
+            _ => [214, 190, 140],
+        });
+        crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
+        click_tools(&open.editor, "tools-tabs", "Colour");
+        let (widgets, auto) = parts(&open);
+        let slider = |name: &str| {
+            let rows = widgets.iter().filter(|w| w.has_css_class("edit-adjustment-row"));
+            rows.map(descendants)
+                .find(|row| {
+                    let mut labels = row.iter().filter_map(|w| w.downcast_ref::<gtk::Label>());
+                    labels.any(|label| label.text() == name)
+                })
+                .and_then(|row| row.iter().find_map(|w| w.clone().downcast::<gtk::Scale>().ok()))
+                .unwrap()
+        };
+        let (warmth, tint) = (slider("Warmth"), slider("Tint"));
+        let says = |widgets: &[gtk::Widget], text: &str| {
+            let mut labels = widgets.iter().filter_map(|w| w.downcast_ref::<gtk::Label>());
+            labels.any(|label| label.is_visible() && label.text() == text)
+        };
+        auto.emit_clicked();
+        auto.emit_clicked();
+        open.pump(1500);
+        let set = (warmth.value(), tint.value());
+        eprintln!("Auto: {set:?}");
+        assert!(set.0 < -0.3, "cooler");
+        if let Ok(shot) = std::env::var("PIC_BALANCE_SHOT") {
+            let snapshot = gtk::Snapshot::new();
+            let (width, height) = (open.window.width(), open.window.height());
+            gtk::WidgetPaintable::new(Some(&open.window)).snapshot(
+                &snapshot,
+                f64::from(width),
+                f64::from(height),
+            );
+            let renderer = open.window.renderer().unwrap();
+            let picture = renderer.render_texture(snapshot.to_node().unwrap(), None);
+            picture.save_to_png(shot).unwrap();
+        }
+        // Again: the same answer, so no second step.
+        auto.emit_clicked();
+        open.pump(800);
+        assert_eq!((warmth.value(), tint.value()), set);
+        assert!(says(&widgets, "The white balance is already right"));
+        open.editor.undo_button().emit_clicked();
+        open.pump(300);
+        assert_eq!((warmth.value(), tint.value()), (0.0, 0.0));
+        assert!(!open.editor.undo_button().is_sensitive(), "one step");
+        drop(open);
+
+        let open = OpenEditor::new("auto-white-none", &EditRecipe::default());
+        let (widgets, auto) = parts(&open);
+        auto.emit_clicked();
+        open.pump(800);
+        assert!(says(&widgets, "Auto found nothing grey or white to go by. Try Pick."));
+        assert!(!open.editor.undo_button().is_sensitive(), "nothing changed");
     }
 
     #[test]

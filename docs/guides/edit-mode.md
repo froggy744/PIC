@@ -59,6 +59,7 @@ After **RAW Auto**, **Auto, area by area** sets its strength, and amber marks be
 The small percentages in the corners say how much of the photo is pure black or pure white in at least one colour. The mark lights up when it matters, in the colour that is lost (or plain when all of them are). They are measured on a small copy, so tiny spots are not counted. Colour and Detail show the same under a small histogram.
 
 **Colour** has two screens, **Adjust** and **Grading**. A dot on a screen's button means it holds changes. Adjust starts with:
+- **Auto**, beside White balance — PIC looks for the grey and white parts of the photo and sets Warmth and Tint to make them neutral, in one Undo step. If it finds none, as in a photo of only leaves or blossom, it says so and changes nothing; use Pick then
 - **Pick**, beside White balance — click something that should be grey or white, and PIC sets Warmth and Tint to make it neutral. The ring shows red, green and blue in percent; equal values are neutral. Right-click the photo or press Esc to stop
 - **Warmth** — cooler blues or golden warmth
 - **Tint** — shift between green and magenta

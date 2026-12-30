@@ -85,7 +85,7 @@ impl MixerControls {
             "Click a colour in the photo to choose it here",
         );
         pick.add_css_class("mixer-pick");
-        let content = tools_group(parent, "Colour mixer", reset, Some(&pick));
+        let content = tools_group(parent, "Colour mixer", reset, Some(pick.upcast_ref()));
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.set_homogeneous(true);

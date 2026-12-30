@@ -19,6 +19,7 @@ use gtk4::glib;
 use super::model::EditRecipe;
 use super::recipe_parts::PAINTED;
 use super::render::{EditBase, NoObserver, RenderSize};
+use super::white_balance::Automatic;
 
 /// Long edge of the small copy.
 const PROXY_EDGE: u32 = 512;
@@ -121,6 +122,8 @@ enum Job {
     PickSource(ProxyRequest, Sender<Option<image::RgbaImage>>),
     /// The Warmth and Tint that make a point of that picture neutral.
     Neutral(ProxyRequest, (f64, f64), Sender<Option<(f32, f32)>>),
+    /// Those that make the greys of the photo neutral.
+    AutoWhiteBalance(ProxyRequest, Sender<Option<Automatic>>),
 }
 
 /// Renders on its own thread, newest request first; the thread and its small
@@ -148,6 +151,9 @@ impl ProxyWorker {
                         }
                         Job::Neutral(request, at, reply) => {
                             let _ = reply.send(neutral(request, at, &mut proxy));
+                        }
+                        Job::AutoWhiteBalance(request, reply) => {
+                            let _ = reply.send(auto_white_balance(request, &mut proxy));
                         }
                     }
                 }
@@ -256,13 +262,7 @@ fn neutral(
 ) -> Option<(f32, f32)> {
     let started = std::time::Instant::now();
     let found = super::white_balance::neutralise(|warmth, tint| {
-        // A RAW takes them in its develop, any other photo in the recipe.
-        request.recipe.temperature = warmth;
-        request.recipe.tint = tint;
-        if let Some(raw) = &mut request.raw {
-            raw.temperature = warmth;
-            raw.tint = tint;
-        }
+        balance(&mut request, warmth, tint);
         PickStage::WhiteBalance.colour_in(&render_image(&request, proxy)?, at)
     });
     if std::env::var_os("PICASA_TRACE").is_some() {
@@ -272,6 +272,32 @@ fn neutral(
         );
     }
     found
+}
+
+/// `request` comes from [`PickStage::of`].
+fn auto_white_balance(mut request: ProxyRequest, proxy: &mut Option<Base>) -> Option<Automatic> {
+    let started = std::time::Instant::now();
+    let found = super::white_balance::automatic(|warmth, tint| {
+        balance(&mut request, warmth, tint);
+        render_image(&request, proxy)
+    });
+    if std::env::var_os("PICASA_TRACE").is_some() {
+        eprintln!(
+            "PIC_EDIT auto_white_balance found={found:?} elapsed_ms={:.1}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    found
+}
+
+/// A RAW takes Warmth and Tint in its develop, any other photo in the recipe.
+fn balance(request: &mut ProxyRequest, warmth: f32, tint: f32) {
+    request.recipe.temperature = warmth;
+    request.recipe.tint = tint;
+    if let Some(raw) = &mut request.raw {
+        raw.temperature = warmth;
+        raw.tint = tint;
+    }
 }
 
 /// Pass the worker's answer to `done`, `None` if it has none.
@@ -455,6 +481,23 @@ impl ProxyFeed {
                 found(warmth, tint);
             }
         });
+    }
+
+    /// Find the Warmth and Tint that make the greys of the photo neutral and
+    /// pass them to `found`, `None` if the photo cannot be read. `false`: the
+    /// photo is not open yet, and `found` does not run.
+    pub fn auto_white_balance(&self, found: impl FnOnce(Option<Automatic>) + 'static) -> bool {
+        let Some(request) = (self.0.current)() else {
+            return false;
+        };
+        let (reply, answer) = channel();
+        let job = Job::AutoWhiteBalance(PickStage::WhiteBalance.of(request), reply);
+        match self.0.worker.borrow().as_ref() {
+            Some(worker) if worker.jobs.send(job).is_ok() => {}
+            _ => return false,
+        }
+        when_answered(answer, found);
+        true
     }
 
     /// The edit and the library rotation on screen; `None` while the photo is
@@ -911,6 +954,54 @@ mod tests {
         assert!(!points.is_empty(), "no nearly grey spot");
         for at in points {
             assert_neutral_after_picking(request.clone(), at);
+        }
+    }
+
+    /// Before and after, side by side, to look at. `PIC_TEST_PHOTOS`: files,
+    /// one per line; `PIC_TEST_OUT`: a folder for the pictures.
+    #[test]
+    #[ignore = "needs photos: PIC_TEST_PHOTOS and PIC_TEST_OUT"]
+    fn auto_white_balance_of_real_photos() {
+        let _editor = crate::full_resolution::FullResolutionUse::acquire();
+        let photos = std::env::var("PIC_TEST_PHOTOS").unwrap();
+        let folder = std::path::PathBuf::from(std::env::var("PIC_TEST_OUT").unwrap());
+        for path in photos.lines() {
+            let raw = crate::image_format::uses(path, crate::image_format::DecoderKind::Raw);
+            let mut request = ProxyRequest {
+                path: path.to_owned(),
+                rotation: 0,
+                recipe: EditRecipe::default(),
+                raw: raw.then(crate::develop::Scene2Settings::default),
+                source_long_edge: 0,
+            };
+            if raw {
+                request.recipe.raw_process = crate::develop::RawProcess::Scene2;
+                if crate::develop::camera_image(std::path::Path::new(path), &|| false).is_err() {
+                    eprintln!("BALANCE unsupported {path}");
+                    continue;
+                }
+            }
+            let mut proxy = None;
+            let Some(before) = render_image(&request, &mut proxy) else {
+                eprintln!("BALANCE unreadable {path}");
+                continue;
+            };
+            let started = std::time::Instant::now();
+            let stage = PickStage::WhiteBalance;
+            let found = auto_white_balance(stage.of(request.clone()), &mut proxy);
+            eprintln!("BALANCE {found:?} {:?} {path}", started.elapsed());
+            if let Some(Automatic::Found(warmth, tint)) = found {
+                balance(&mut request, warmth, tint);
+            }
+            let after = render_image(&request, &mut proxy).unwrap();
+            let (width, height) = before.dimensions();
+            let mut both = image::RgbaImage::new(width * 2, height);
+            image::imageops::replace(&mut both, &before, 0, 0);
+            image::imageops::replace(&mut both, &after, width.into(), 0);
+            let name = std::path::Path::new(path).file_name().unwrap();
+            let both = image::DynamicImage::ImageRgba8(both).into_rgb8();
+            both.save(folder.join(name).with_extension("both.jpg"))
+                .unwrap();
         }
     }
 

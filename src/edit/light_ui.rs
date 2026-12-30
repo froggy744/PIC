@@ -385,7 +385,7 @@ fn tools_group(
     parent: &gtk::Box,
     heading: &str,
     reset: &SectionReset,
-    action: Option<&gtk::ToggleButton>,
+    action: Option<&gtk::Widget>,
 ) -> gtk::Box {
     let title = gtk::Label::new(Some(heading));
     title.set_xalign(0.0);
@@ -413,7 +413,7 @@ fn slider_group(
     parent: &gtk::Box,
     heading: &str,
     own: Vec<&'static Adjustment>,
-    action: Option<&gtk::ToggleButton>,
+    action: Option<&gtk::Widget>,
     sliders: &mut Vec<(&'static Adjustment, gtk::Scale)>,
 ) -> SectionReset {
     let (checked, cleared) = (own.clone(), own.clone());

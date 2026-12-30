@@ -78,7 +78,7 @@ Nothing.
 
 Ideas and open checks after Find Similar Photos and Duplicates. None is started; each waits for the owner to ask.
 
-- **Auto white balance (after v1.0.9):** an Auto button beside Pick in Tools > Colour > White balance. It measures the nearly grey parts of the photo (as `apply_auto_color` in `edit/render.rs` does) and moves the Warmth and Tint sliders, in one Undo step; with almost nothing grey it says so and changes nothing. Not a match of the R, G and B histograms: that removes real colour from sunsets, skin and grass. Test on real portraits first. Then decide whether Filters > Auto Colour should do the same; old edits that use it must stay as they are.
+- **Filters > Auto Colour:** decide whether it should use the rule of Auto white balance (built 2026-12-30, `edit/white_balance.rs`) instead of its own; old edits that use it must stay as they are.
 - **Stack versions:** show a photo's versions as one thumbnail in the gallery, opened on request.
 - **Mark the best version:** choose one version as the one to show and keep.
 - **PIC Trash on network shares (after v1.0.9):** NFS and SMB have no Trash (`Operation not supported`; checked 2026-12-23 on the owner's server, whose settings are fine), so Delete is greyed out there until Settings > Folders allows it, and then erases for good after a question (`delete_setting.rs`, `plan_delete` in `window/photo_actions.rs`). Idea: move them to a "PIC Trash" folder on the same share, so they can be put back. PIC never writes in photo folders, so the owner must agree first. Overlaps parked 89.

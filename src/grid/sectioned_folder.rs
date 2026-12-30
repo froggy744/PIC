@@ -2729,23 +2729,22 @@ mod section_lookup_tests {
             }
         });
         gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
-        // Only a tile in use is taken out; any other goes to a photo that
-        // came in, or GTK styles it from scratch again.
+        // A tile in use is taken out. The others go to the photos that come in,
+        // as many as there are, or GTK styles them from scratch again.
         tile.set_state_flags(gtk::StateFlags::PRELIGHT, false);
-        let idle = view.live_tiles.borrow().get(&2).unwrap().tile.clone();
-        let idle_left = Rc::new(Cell::new(false));
-        let left = idle_left.clone();
-        idle.connect_unmap(move |_| left.set(true));
+        let taken_out = Rc::new(Cell::new(0));
+        let mut idle = 0;
+        for live in view.live_tiles.borrow().values().filter(|live| live.tile != tile) {
+            let taken_out = taken_out.clone();
+            live.tile.connect_unmap(move |_| taken_out.set(taken_out.get() + 1));
+            idle += 1;
+        }
         scroll.vadjustment().set_value(10_000.0);
         view.refresh();
         assert_eq!(removal_borrow_available.get(), Some(true));
-        assert!(!idle_left.get());
-        let now_shows = view
-            .live_tiles
-            .borrow()
-            .iter()
-            .find_map(|(index, live)| (live.tile == idle).then_some(*index));
-        assert!(now_shows.is_some_and(|index| index > 2), "{now_shows:?}");
+        let came_in = view.live_tiles.borrow().len();
+        assert!(view.live_tiles.borrow().keys().all(|index| *index > 100));
+        assert_eq!(taken_out.get(), idle - came_in.min(idle));
         window.close();
     }
 

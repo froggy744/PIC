@@ -131,6 +131,8 @@ pub struct Gallery {
     /// half a page or more per frame; see `moved_since_last_frame`.
     drawn_scroll_y: Cell<f64>,
     fast_move: Cell<bool>,
+    /// The pages a scrollbar drag shows.
+    calm_drag: RefCell<calm_drag::CalmDrag>,
     page_hold: RefCell<page_hold::PageHold>,
     /// The photo the next page turn starts from, while one waits.
     page_from: Cell<Option<i64>>,
@@ -620,6 +622,7 @@ impl Gallery {
             sectioned_folder,
             drawn_scroll_y: Cell::default(),
             fast_move: Cell::default(),
+            calm_drag: RefCell::default(),
             page_hold: RefCell::default(),
             page_from: Cell::default(),
             page_ahead: RefCell::default(),

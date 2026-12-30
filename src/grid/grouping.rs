@@ -43,6 +43,11 @@ struct GroupRange {
     folder_id: i64,
 }
 
+// Grid item padding is 6px on each edge in window.rs. The top grid margin is
+// 20px. Shared with the sticky heading.
+const GRID_ITEM_PADDING: f64 = 6.0;
+const GRID_TOP_MARGIN: f64 = 20.0;
+
 impl Gallery {
     /// Whether the gallery shows Find Similar Photos' sections.
     pub fn shows_similar(&self) -> bool {
@@ -186,21 +191,47 @@ impl Gallery {
                 .with_layout(|layout| layout.photo_at(scroll_y))
                 .unwrap_or(0);
         }
-        // Grid item padding is 6px on each edge in window.rs. The top grid
-        // margin is 20px. Keep this calculation shared with the sticky heading.
-        const ITEM_PADDING: f64 = 6.0;
-        const GRID_TOP_MARGIN: f64 = 20.0;
+        let row = ((scroll_y - GRID_TOP_MARGIN).max(0.0) / self.grid_row_pitch()).floor() as usize;
+        row.saturating_mul(self.current_columns.get().max(1) as usize)
+    }
+
+    fn grid_row_pitch(&self) -> f64 {
         // The tile block already contains the filename caption row, so this
         // stays in step with the real GridView row pitch.
-        let row_pitch = gallery_tile_block_height(
+        f64::from(gallery_tile_block_height(
             self.tile_height.get(),
             self.show_file_names.get(),
             photos_caption_lines(&self.current_photos),
-        )
-            as f64
-            + ITEM_PADDING * 2.0;
-        let row = ((scroll_y - GRID_TOP_MARGIN).max(0.0) / row_pitch).floor() as usize;
-        row.saturating_mul(self.current_columns.get().max(1) as usize)
+        )) + GRID_ITEM_PADDING * 2.0
+    }
+
+    /// The scroll positions that put a line of photos in view at the top, in
+    /// order. By the photos furthest left: every second line of Honeycomb is
+    /// set in, and in Masonry each column has its own lines.
+    fn lines_in_view(&self, scroll_y: f64, page: f64) -> Vec<f64> {
+        if !self.using_virtual_photo_surface() {
+            let pitch = self.grid_row_pitch();
+            let first = ((scroll_y - GRID_TOP_MARGIN) / pitch).floor().max(0.0);
+            return (0..)
+                .map(|row| GRID_TOP_MARGIN + (first + f64::from(row)) * pitch)
+                .take_while(|line| *line < scroll_y + page)
+                .collect();
+        }
+        self.sectioned_folder.with_layout(|layout| {
+            let places: Vec<_> = layout
+                .visible(scroll_y, scroll_y + page)
+                .into_iter()
+                .filter_map(|photo| layout.place(photo.index))
+                .collect();
+            let left = places.iter().map(|place| place.column).min();
+            let mut lines: Vec<f64> = places
+                .iter()
+                .filter(|place| Some(place.column) == left)
+                .map(|place| (place.y - GRID_ITEM_PADDING).max(0.0))
+                .collect();
+            lines.sort_by(f64::total_cmp);
+            lines
+        })
     }
 
     fn rebuild_group_ranges(&self) {

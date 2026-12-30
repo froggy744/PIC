@@ -700,7 +700,7 @@ const PRESENTATION_TARGET_HEADROOM: f64 = 1.5;
 const FAST_DRAG_HEADROOM: f64 = 2.0 / 3.0;
 
 /// Whether the user drags the scrollbar. GTK marks it `dragging` meanwhile.
-fn scrollbar_held(scroller: &gtk::ScrolledWindow) -> bool {
+pub(crate) fn scrollbar_held(scroller: &gtk::ScrolledWindow) -> bool {
     let bar = scroller.vscrollbar();
     bar.has_css_class("dragging")
         || bar.first_child().is_some_and(|range| range.has_css_class("dragging"))
@@ -795,7 +795,7 @@ impl Gallery {
         let missing = crate::thumbnail_display::wait_for_viewport(started + LOAD_BEFORE_DRAWING);
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
-                "PIC_THUMBNAIL load_before_drawing missing={missing} waited_us={}",
+                "PIC_THUMBNAIL load_before_drawing y={y:.0} missing={missing} waited_us={}",
                 started.elapsed().as_micros()
             );
         }
@@ -829,6 +829,9 @@ impl Gallery {
             if !shown || !motion::fast_drag() {
                 return;
             }
+            if !gallery.calm_drag.borrow().shows_next_frame(Instant::now()) {
+                return;
+            }
             gallery.ask_for_position(adjustment.value(), adjustment.page_size());
         });
     }
@@ -845,19 +848,66 @@ impl Gallery {
         }?;
         let scroll = scroller.vadjustment();
         let (y, page) = (scroll.value(), scroll.page_size());
+        let moving = motion::scrolling() && !motion::zooming();
+        let held = scrollbar_held(&scroller) && !motion::zooming();
+        let shown = self.calm_drag.borrow_mut().frame(
+            y,
+            held,
+            self.layout() == PhotoLayout::Masonry,
+            Instant::now(),
+        );
+        // Not on screen: its photos would only take the workers' time.
+        if shown == calm_drag::Page::Keep {
+            if let Some(page) = scroller.parent().and_downcast::<CalmPage>() {
+                page.show(shown);
+                return None;
+            }
+        }
+        // From the last page that was shown: that many photos are new.
         let distance = (self.drawn_scroll_y.replace(y) - y).abs();
-        if !motion::scrolling() || motion::zooming() {
+        let back_to_live = scroller
+            .parent()
+            .and_downcast::<CalmPage>()
+            .is_some_and(|page| page.show(shown));
+        if !moving {
             self.fast_move.set(false);
             motion::set_fast_drag(false);
-            return None;
+            return back_to_live.then_some((y, page));
         }
         if distance >= page * 0.5 {
             self.fast_move.set(true);
-            if scrollbar_held(&scroller) {
+            if held {
                 motion::set_fast_drag(true);
             }
         }
-        (distance > 0.0).then_some((y, page))
+        (distance > 0.0 || back_to_live).then_some((y, page))
+    }
+
+    /// While the scrollbar is dragged, stop only where a row of photos begins
+    /// (`calm_drag.rs`), and stay there when it is let go.
+    pub(crate) fn keep_rows_in_place(self: &Rc<Self>, scroll: &gtk::ScrolledWindow) {
+        let Some(range) = scroll.vscrollbar().first_child().and_downcast::<gtk::Range>() else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        let scroller = scroll.downgrade();
+        range.connect_change_value(move |range, _, value| {
+            // The wheel over the scrollbar and clicks beside its thumb come
+            // here too.
+            let (Some(gallery), true) = (
+                weak.upgrade(),
+                scroller.upgrade().is_some_and(|scroller| scrollbar_held(&scroller)),
+            ) else {
+                return glib::Propagation::Proceed;
+            };
+            let scroll = range.adjustment();
+            let (start, page) = (scroll.lower(), scroll.page_size());
+            let end = (scroll.upper() - page).max(start);
+            let value = value.clamp(start, end);
+            let rows = gallery.lines_in_view(value, page);
+            scroll.set_value(calm_drag::row_near(value, &rows, start, end));
+            glib::Propagation::Stop
+        });
     }
 
     /// How many thumbnails one settle's background prefetch may add.

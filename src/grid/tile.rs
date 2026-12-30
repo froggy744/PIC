@@ -110,6 +110,19 @@ const MOST_RAISED: f32 = 1.06;
 
 thread_local! {
     static TILE_UNDER_POINTER: glib::WeakRef<SquareTile> = glib::WeakRef::new();
+    /// The tiles whose highlight CSS fades (`.hover-fades`).
+    static FADING_TILES: RefCell<Vec<glib::WeakRef<SquareTile>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The scrollbar is dragged or a page turned: no highlight, and at once. Its
+/// fade also held on to the blue outline of a photo no longer chosen, so old
+/// outlines stayed on screen page after page.
+pub(crate) fn drop_highlights() {
+    for tile in FADING_TILES.take() {
+        if let Some(tile) = tile.upgrade() {
+            tile.sync_pointed();
+        }
+    }
 }
 
 /// Scrolling stopped: the photo now under the pointer gets its highlight.
@@ -1030,6 +1043,7 @@ impl SquareTile {
         if fades != self.has_css_class("hover-fades") {
             if fades {
                 self.add_css_class("hover-fades");
+                FADING_TILES.with_borrow_mut(|tiles| tiles.push(self.downgrade()));
             } else {
                 self.remove_css_class("hover-fades");
             }

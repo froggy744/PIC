@@ -14,6 +14,7 @@ use gtk4 as gtk;
 use crate::db::{Folder, Photo};
 use crate::photo_object::PhotoObject;
 pub(crate) use folder_stream::StreamEffect;
+pub(crate) use calm_drag_widgets::CalmPage;
 use folder_stream::{Kept, KeptFolderStream, StreamEvent};
 use surface_layout::{
     section_index_for_photo, vertical_navigation_target, visible_section_span, GridLayout, Place,
@@ -50,6 +51,8 @@ fn trace_first_visible_thumbnail_after_paint(widget: &gtk::Widget) {
 }
 
 mod blank_picture;
+mod calm_drag;
+mod calm_drag_widgets;
 pub(crate) mod folder_stream;
 mod honeycomb;
 mod honeycomb_raster;

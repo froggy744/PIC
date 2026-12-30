@@ -35,6 +35,15 @@ fn scroll_settled() {
     crate::thumbnail_display::request_waiting_upgrades();
 }
 
+/// The gallery moved by `delta`. Dragging the scrollbar and turning a page
+/// also end the highlight under the pointer.
+fn gallery_moved(scroller: Option<&gtk::ScrolledWindow>, scrubbing: bool, delta: f64, page: f64) {
+    grid::motion::scroll_moved(scrubbing);
+    if delta.abs() >= page * 0.5 || scroller.is_some_and(grid::scrollbar_held) {
+        grid::drop_highlights();
+    }
+}
+
 fn install_frame_trace(
     window: &adw::ApplicationWindow,
     gallery: &Rc<grid::Gallery>,
@@ -122,6 +131,7 @@ fn install_all_photos(gallery: &Rc<grid::Gallery>, grid_scroll: &gtk::ScrolledWi
 
     let settle_check: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
 
+    let grid_scroll_bar = grid_scroll.downgrade();
     let gallery_for_group_scroll = gallery.clone();
     let grid_motion_for_event = grid_motion.clone();
     let grid_scroll_direction_for_event = grid_scroll_direction.clone();
@@ -143,7 +153,7 @@ fn install_all_photos(gallery: &Rc<grid::Gallery>, grid_scroll: &gtk::ScrolledWi
                 .borrow_mut()
                 .moved(delta, page, Instant::now());
             let spec = scroll_motion::ALL_PHOTOS;
-            grid::motion::scroll_moved(moved.scrubbing);
+            gallery_moved(grid_scroll_bar.upgrade().as_ref(), moved.scrubbing, delta, page);
             if moved.scrubbing {
                 grid_scrub_latest.set((value, page));
             }
@@ -254,6 +264,7 @@ fn install_folders(gallery: &Rc<grid::Gallery>, folder_scroll: &gtk::ScrolledWin
     let folder_motion_for_event = folder_motion.clone();
     let latest_folder_scroll_y_for_tick = latest_folder_scroll_y.clone();
     let folder_vadjustment = folder_scroll.vadjustment();
+    let folder_scroll_bar = folder_scroll.downgrade();
     // The settled loader paints the final viewport after motion stops. During
     // active motion, drive thumbnail work from GTK frame ticks instead of a
     // 16 ms timeout. A timeout can run before GtkListView has rebound/allocated
@@ -343,7 +354,7 @@ fn install_folders(gallery: &Rc<grid::Gallery>, folder_scroll: &gtk::ScrolledWin
                 folder_motion_for_event
                     .borrow_mut()
                     .moved(direction, page_size, Instant::now());
-            grid::motion::scroll_moved(moved.scrubbing);
+            gallery_moved(folder_scroll_bar.upgrade().as_ref(), moved.scrubbing, direction, page_size);
 
             // Keep only the cheap position bookkeeping in the raw adjustment
             // callback. Widget picking and sidebar work are throttled below so

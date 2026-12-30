@@ -699,6 +699,13 @@ const PRESENTATION_TARGET_HEADROOM: f64 = 1.5;
 /// drawn pixel for pixel. The larger size follows when the drag ends.
 const FAST_DRAG_HEADROOM: f64 = 2.0 / 3.0;
 
+/// Whether the user drags the scrollbar. GTK marks it `dragging` meanwhile.
+fn scrollbar_held(scroller: &gtk::ScrolledWindow) -> bool {
+    let bar = scroller.vscrollbar();
+    bar.has_css_class("dragging")
+        || bar.first_child().is_some_and(|range| range.has_css_class("dragging"))
+}
+
 /// Short edge, in device pixels, gallery thumbnails need for tiles of
 /// `tile_width` logical pixels at `scale_factor`, rounded up to a bucket.
 fn presentation_target_for_tile(
@@ -782,11 +789,9 @@ impl Gallery {
     /// before its photos arrived. Nothing waits when they are in memory.
     fn load_before_drawing(&self, y: f64, page: f64) {
         let started = Instant::now();
-        if self.using_virtual_photo_surface() {
-            self.queue_folder_scroll_target_cached_tiles_async(y, page, LOADED_BEFORE_DRAWING);
-        } else {
-            self.queue_grid_scroll_target_cached_tiles_async(y, page, LOADED_BEFORE_DRAWING);
-        }
+        // Also when `load_before_rebuild` asked: a page turn may have asked for
+        // another position since, and the wait goes by the last one.
+        self.ask_for_position(y, page);
         let missing = crate::thumbnail_display::wait_for_viewport(started + LOAD_BEFORE_DRAWING);
         if std::env::var_os("PICASA_TRACE").is_some() {
             eprintln!(
@@ -796,24 +801,61 @@ impl Gallery {
         }
     }
 
-    /// The scroll position and page height, when the gallery moved since the
-    /// last frame. Half a page or more in one frame is a fast drag, until the
-    /// gallery stands still.
-    fn moved_since_last_frame(&self) -> Option<(f64, f64)> {
-        let scroll = if self.using_virtual_photo_surface() {
-            let scroll = self.sectioned_folder.scroll.borrow();
-            scroll.as_ref().map(|scroll| scroll.vadjustment())
+    fn ask_for_position(&self, y: f64, page: f64) {
+        if self.using_virtual_photo_surface() {
+            self.queue_folder_scroll_target_cached_tiles_async(y, page, LOADED_BEFORE_DRAWING);
         } else {
-            self.root.vadjustment()
+            self.queue_grid_scroll_target_cached_tiles_async(y, page, LOADED_BEFORE_DRAWING);
+        }
+    }
+
+    /// Ask for the thumbnails of a fast drag's new position before its tiles
+    /// are rebuilt, which takes as long as loading them: done one after the
+    /// other, every frame of the drag took twice as long.
+    ///
+    /// Connect this before the scroller gets its child. The child rebuilds
+    /// its tiles in its own handler, and handlers run in connection order.
+    pub(crate) fn load_before_rebuild(self: &Rc<Self>, scroll: &gtk::ScrolledWindow, surface: GalleryScroller) {
+        let weak = Rc::downgrade(self);
+        scroll.vadjustment().connect_value_changed(move |adjustment| {
+            let Some(gallery) = weak.upgrade() else {
+                return;
+            };
+            let shown = match surface {
+                GalleryScroller::Photos => !gallery.using_virtual_photo_surface(),
+                GalleryScroller::Folder => gallery.using_virtual_photo_surface(),
+            };
+            // A drag's first jump is only known as one once it is drawn.
+            if !shown || !motion::fast_drag() {
+                return;
+            }
+            gallery.ask_for_position(adjustment.value(), adjustment.page_size());
+        });
+    }
+
+    /// The scroll position and page height, when the gallery moved since the
+    /// last frame. Half a page or more in one frame is a fast move, and with
+    /// the scrollbar held a fast drag, until the gallery stands still.
+    fn moved_since_last_frame(&self) -> Option<(f64, f64)> {
+        let folder = self.sectioned_folder.scroll.borrow();
+        let scroller = if self.using_virtual_photo_surface() {
+            folder.clone()
+        } else {
+            self.root.parent().and_downcast::<gtk::ScrolledWindow>()
         }?;
+        let scroll = scroller.vadjustment();
         let (y, page) = (scroll.value(), scroll.page_size());
         let distance = (self.drawn_scroll_y.replace(y) - y).abs();
         if !motion::scrolling() || motion::zooming() {
-            self.fast_drag.set(false);
+            self.fast_move.set(false);
+            motion::set_fast_drag(false);
             return None;
         }
         if distance >= page * 0.5 {
-            self.fast_drag.set(true);
+            self.fast_move.set(true);
+            if scrollbar_held(&scroller) {
+                motion::set_fast_drag(true);
+            }
         }
         (distance > 0.0).then_some((y, page))
     }
@@ -839,7 +881,7 @@ impl Gallery {
     /// they keep showing the current image until the sharper one arrives.
     fn sync_presentation_target(&self) {
         let root = self.visible_root();
-        let headroom = if self.fast_drag.get() {
+        let headroom = if self.fast_move.get() {
             FAST_DRAG_HEADROOM
         } else {
             PRESENTATION_TARGET_HEADROOM
@@ -1018,7 +1060,11 @@ impl Gallery {
                                 let tile = &tiles[*index];
                                 if tile.is_mapped() {
                                     tile.apply_presentation_paintable(&completion.key, &paintable);
-                                    tile.prepare_honeycomb_mask(bytes.clone());
+                                    // During a fast drag the photo is gone before
+                                    // its mask is made; the settle asks again.
+                                    if !motion::fast_drag() {
+                                        tile.prepare_honeycomb_mask(bytes.clone());
+                                    }
                                 }
                             }
                         }
@@ -1065,6 +1111,15 @@ impl Gallery {
         }
 
         let mut mask_count = 0;
+        // Once per tile, not once per tile and mask.
+        let mut tiles_by_mask: HashMap<_, Vec<&SquareTile>> = HashMap::new();
+        if !mask_results.is_empty() {
+            for tile in &tiles {
+                if let Some(key) = tile.current_honeycomb_mask_key() {
+                    tiles_by_mask.entry(key).or_default().push(tile);
+                }
+            }
+        }
         for result in mask_results {
             let (key, pixels, width, height) = honeycomb_raster::result_parts(result);
             let expected_len = (width as usize)
@@ -1078,11 +1133,8 @@ impl Gallery {
             honeycomb_raster::cache_insert(key.clone(), pixels.clone());
             let started = Instant::now();
             let mut applied = false;
-            for tile in &tiles {
-                if tile.current_honeycomb_mask_key().as_ref() == Some(&key) {
-                    applied |=
-                        tile.apply_honeycomb_mask_cached(&key, pixels.clone(), width, height);
-                }
+            for tile in tiles_by_mask.get(&key).into_iter().flatten() {
+                applied |= tile.apply_honeycomb_mask_cached(&key, pixels.clone(), width, height);
             }
             let elapsed = started.elapsed().as_micros() as u64;
             if applied {

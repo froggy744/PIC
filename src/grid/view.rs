@@ -127,10 +127,10 @@ pub struct Gallery {
     fit_whole_photo: Rc<Cell<bool>>,
     show_file_names: Rc<Cell<bool>>,
     sectioned_folder: Rc<SectionedFolderView>,
-    /// Where the last frame was drawn, and whether a fast scrollbar drag is
-    /// under way; see `moved_since_last_frame`.
+    /// Where the last frame was drawn, and whether the gallery has been moving
+    /// half a page or more per frame; see `moved_since_last_frame`.
     drawn_scroll_y: Cell<f64>,
-    fast_drag: Cell<bool>,
+    fast_move: Cell<bool>,
     page_hold: RefCell<page_hold::PageHold>,
     /// The photo the next page turn starts from, while one waits.
     page_from: Cell<Option<i64>>,
@@ -619,7 +619,7 @@ impl Gallery {
             show_file_names,
             sectioned_folder,
             drawn_scroll_y: Cell::default(),
-            fast_drag: Cell::default(),
+            fast_move: Cell::default(),
             page_hold: RefCell::default(),
             page_from: Cell::default(),
             page_ahead: RefCell::default(),

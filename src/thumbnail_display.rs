@@ -14,6 +14,25 @@ fn display_worker_count() -> usize {
         .unwrap_or(4)
 }
 
+/// More workers that only help during a fast scrollbar drag: the GTK thread
+/// then waits for them, so the cores it leaves idle are free.
+fn fast_drag_worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(0, |count| count.get().saturating_sub(display_worker_count()).min(4))
+}
+
+fn start_workers(queue: &Arc<Queue>) {
+    for (count, fast_drag_only) in [
+        (display_worker_count(), false),
+        (fast_drag_worker_count(), true),
+    ] {
+        for _ in 0..count {
+            let queue = queue.clone();
+            std::thread::spawn(move || worker_loop(queue, fast_drag_only));
+        }
+    }
+}
+
 type Queue = (Mutex<VecDeque<DisplayRequest>>, Condvar);
 
 static DISPLAY_QUEUE: OnceLock<Arc<Queue>> = OnceLock::new();
@@ -160,7 +179,7 @@ pub fn request_waiting_upgrades() {
 }
 
 /// Display width assumed when the caller does not know the tile size.
-const DEFAULT_DISPLAY_WIDTH: i32 = 1024;
+pub(crate) const DEFAULT_DISPLAY_WIDTH: i32 = 1024;
 
 #[derive(Debug, Clone)]
 pub struct DisplayRequest {
@@ -302,6 +321,12 @@ pub fn submit_latest_visible(mut request: DisplayRequest) -> bool {
 }
 
 fn submit_with_policy(request: DisplayRequest, newest_visible_first: bool) -> bool {
+    // The gallery asks for the photos on screen itself, all at once
+    // (`replace_visible_requests`); a rebuilt tile may well be off screen.
+    if crate::grid::motion::fast_drag() {
+        crate::thumbnail_trace::event(&request.source_path, "display_submit", "left_to_fast_drag");
+        return false;
+    }
     if !display_retry_allowed(&request.key) {
         crate::thumbnail_trace::event(&request.source_path, "display_submit", "retry_suppressed");
         return false;
@@ -337,10 +362,7 @@ fn submit_with_policy(request: DisplayRequest, newest_visible_first: bool) -> bo
             Mutex::new(VecDeque::<DisplayRequest>::new()),
             Condvar::new(),
         ));
-        for _ in 0..display_worker_count() {
-            let queue = queue.clone();
-            std::thread::spawn(move || worker_loop(queue));
-        }
+        start_workers(&queue);
         queue
     });
 
@@ -433,7 +455,8 @@ fn submit_with_policy(request: DisplayRequest, newest_visible_first: bool) -> bo
         jobs.push_back(request);
     }
     crate::thumbnail_trace::event(&trace_uri, "display_submit", trace_outcome);
-    wake.notify_one();
+    // Not just one: it could be a worker that only helps during a drag.
+    wake.notify_all();
     drop(jobs);
 
     if let Some(evicted_key) = evicted_key {
@@ -490,10 +513,7 @@ pub fn replace_visible_requests(mut requests: Vec<DisplayRequest>) -> usize {
             Mutex::new(VecDeque::<DisplayRequest>::new()),
             Condvar::new(),
         ));
-        for _ in 0..display_worker_count() {
-            let queue = queue.clone();
-            std::thread::spawn(move || worker_loop(queue));
-        }
+        start_workers(&queue);
         queue
     });
     let (jobs_mutex, wake) = &**queue;
@@ -582,12 +602,20 @@ pub fn wait_for_viewport(deadline: std::time::Instant) -> usize {
     else {
         return 0;
     };
-    let missing =
-        |pending: &HashSet<String>| viewport.iter().filter(|key| pending.contains(*key)).count();
+    // The workers need this lock for every thumbnail: go on from the first
+    // one still missing instead of looking at all of them again each time.
+    let mut loaded = 0;
     let wait = deadline.saturating_duration_since(std::time::Instant::now());
     DISPLAY_LOADED
-        .wait_timeout_while(pending, wait, |pending| missing(pending) > 0)
-        .map_or(0, |(pending, _)| missing(&pending))
+        .wait_timeout_while(pending, wait, |pending| {
+            while viewport.get(loaded).is_some_and(|key| !pending.contains(key)) {
+                loaded += 1;
+            }
+            loaded < viewport.len()
+        })
+        .map_or(0, |(pending, _)| {
+            viewport.iter().filter(|key| pending.contains(*key)).count()
+        })
 }
 
 /// Thumbnails asked for that the gallery does not have yet.
@@ -660,14 +688,14 @@ pub fn take_completions() -> Vec<DisplayCompletion> {
         .unwrap_or_default()
 }
 
-fn worker_loop(queue: Arc<Queue>) {
+fn worker_loop(queue: Arc<Queue>, fast_drag_only: bool) {
     loop {
         let request = {
             let (jobs, wake) = &*queue;
             let mut jobs = jobs
                 .lock()
                 .expect("thumbnail display queue should not be poisoned");
-            while jobs.is_empty() {
+            while jobs.is_empty() || fast_drag_only && !crate::grid::motion::fast_drag() {
                 jobs = wake
                     .wait(jobs)
                     .expect("thumbnail display queue should not be poisoned");
@@ -1152,6 +1180,22 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         worker.join().unwrap();
         DISPLAY_VIEWPORT.lock().unwrap().clear();
+    }
+
+    /// A rebuilt tile may well be off screen. During a fast drag its request
+    /// took a worker from a photo the frame was waiting for.
+    #[test]
+    fn a_fast_drag_loads_only_the_photos_on_screen() {
+        let request = |name: &str| {
+            let (cached, source) = (format!("/absent/{name}-thumb"), format!("/absent/{name}.jpg"));
+            request_for(cached, source, 1, 1, 0, String::new(), 40, 30, true)
+        };
+        crate::grid::motion::set_fast_drag(true);
+        assert!(!submit(request("off-screen")));
+        assert!(!submit_latest_visible(request("off-screen")));
+        assert_eq!(replace_visible_requests(vec![request("on-screen")]), 1);
+        crate::grid::motion::scroll_settled();
+        assert!(submit(request("off-screen")));
     }
 
     /// Between a worker finishing and the next frame, tiles and the load-ahead

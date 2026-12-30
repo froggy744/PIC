@@ -13,12 +13,14 @@ struct Motion {
     scrolling: AtomicBool,
     scrubbing: AtomicBool,
     zooming: AtomicBool,
+    fast_drag: AtomicBool,
 }
 
 static MOTION: Motion = Motion {
     scrolling: AtomicBool::new(false),
     scrubbing: AtomicBool::new(false),
     zooming: AtomicBool::new(false),
+    fast_drag: AtomicBool::new(false),
 };
 
 /// The gallery's scroll position moved; `scrub` when a scrub is under way.
@@ -32,6 +34,7 @@ pub(crate) fn scroll_moved(scrub: bool) {
 
 /// Scrolling stopped: the scroll, and any scrub, is over.
 pub(crate) fn scroll_settled() {
+    MOTION.fast_drag.store(false, Ordering::Release);
     MOTION.scrubbing.store(false, Ordering::Release);
     MOTION.scrolling.store(false, Ordering::Release);
 }
@@ -50,6 +53,20 @@ pub(super) fn set_zooming(active: bool) {
 
 pub(super) fn zooming() -> bool {
     MOTION.zooming.load(Ordering::Acquire)
+}
+
+pub(crate) fn set_fast_drag(active: bool) {
+    MOTION.fast_drag.store(active, Ordering::Release);
+}
+
+/// Whether the user holds the scrollbar and drags it half a page or more per
+/// frame. Every frame then shows new photos, and only those on screen may be
+/// loaded: the gallery rebuilds two to three times as many tiles as it shows.
+///
+/// Not for Page Up and Page Down: there the tiles off screen are the next
+/// page, and loading them ahead is what keeps it from being empty.
+pub(crate) fn fast_drag() -> bool {
+    MOTION.fast_drag.load(Ordering::Acquire)
 }
 
 /// Whether a recycled tile shows a blank picture (`blank_picture`) until its

@@ -1242,6 +1242,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     grid_scroll.set_hexpand(true);
     // GtkGridView remains the direct scrollable child for every non-Folder
     // view, preserving its existing virtualization and selection behavior.
+    gallery.load_before_rebuild(&grid_scroll, grid::GalleryScroller::Photos);
     grid_scroll.set_child(Some(&gallery.root));
     crate::startup_trace::mark("grid_scroll_attached", Some(build_started));
 
@@ -1250,6 +1251,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     folder_scroll.add_css_class("pic-gallery-scroller");
     folder_scroll.set_hexpand(true);
     // Every grouped view and every wall layout uses the sectioned surface.
+    gallery.load_before_rebuild(&folder_scroll, grid::GalleryScroller::Folder);
     folder_scroll.set_child(Some(&gallery.folder_sectioned_root));
     gallery.attach_sectioned_folder_scroll(&folder_scroll);
     let folder_scroll_overlay = gtk::Overlay::new();

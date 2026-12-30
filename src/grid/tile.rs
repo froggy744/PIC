@@ -6,18 +6,7 @@ fn photo_presentation_request(
     photo: &PhotoObject,
     visible_priority: bool,
 ) -> Option<crate::thumbnail_display::DisplayRequest> {
-    let cached = photo.cached_thumbnail_path()?;
-    let mut request = crate::thumbnail_display::request_for(
-        cached,
-        photo.path(),
-        photo.mtime(),
-        photo.size_bytes(),
-        photo.rotation(),
-        photo.edit_recipe(),
-        photo.width(),
-        photo.height(),
-        visible_priority,
-    );
+    let mut request = photo.thumbnail_request(visible_priority)?;
     request.target_short_edge = current_presentation_target();
     Some(request)
 }
@@ -43,6 +32,75 @@ fn queue_photo_presentation_async(photo: &PhotoObject, visible_priority: bool) -
         return false;
     }
     crate::thumbnail_display::submit(request)
+}
+
+/// Everything the mask of a hexagon tile depends on.
+#[derive(Clone, Copy, PartialEq)]
+struct HexMaskShape {
+    /// The tile, in logical pixels.
+    size: (i32, i32),
+    hexagon: (f64, f64),
+    separator: f64,
+    scale: i32,
+}
+
+thread_local! {
+    /// Newest last. The gallery's tiles all have one shape; a zoom passes
+    /// through many, one after the other.
+    static HEX_MASKS: RefCell<VecDeque<(HexMaskShape, gtk::gsk::RenderNode)>> =
+        const { RefCell::new(VecDeque::new()) };
+}
+
+fn shared_hex_mask(shape: HexMaskShape) -> Option<gtk::gsk::RenderNode> {
+    HEX_MASKS.with_borrow_mut(|masks| {
+        if let Some((_, node)) = masks.iter().find(|(made, _)| *made == shape) {
+            return Some(node.clone());
+        }
+        let node = draw_hex_mask(shape)?;
+        if masks.len() >= 4 {
+            masks.pop_front();
+        }
+        masks.push_back((shape, node.clone()));
+        Some(node)
+    })
+}
+
+fn draw_hex_mask(shape: HexMaskShape) -> Option<gtk::gsk::RenderNode> {
+    use gtk::cairo;
+    let (width, height) = (shape.size.0 * shape.scale, shape.size.1 * shape.scale);
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).ok()?;
+    {
+        let cr = cairo::Context::new(&surface).ok()?;
+        cr.scale(f64::from(shape.scale), f64::from(shape.scale));
+        let points = honeycomb::vertices(shape.hexagon.0, shape.hexagon.1);
+        cr.move_to(points[0].0, points[0].1);
+        for &(x, y) in &points[1..] {
+            cr.line_to(x, y);
+        }
+        cr.close_path();
+        cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+        cr.fill_preserve().ok()?;
+        // The separator is a band centred on the hexagon's edge. Cutting its
+        // inner half out of the mask lets the gallery background show
+        // through, with no second masked pass per tile.
+        if shape.separator > 0.0 {
+            cr.set_operator(cairo::Operator::Clear);
+            cr.set_line_width(shape.separator);
+            cr.stroke().ok()?;
+        }
+    }
+    let stride = surface.stride() as usize;
+    let pixels = glib::Bytes::from(&*surface.data().ok()?);
+    let texture = gtk::gdk::MemoryTexture::new(
+        width,
+        height,
+        // Cairo's own order; white, so only the alpha differs.
+        gtk::gdk::MemoryFormat::B8g8r8a8Premultiplied,
+        &pixels,
+        stride,
+    );
+    let bounds = gtk::graphene::Rect::new(0.0, 0.0, shape.size.0 as f32, shape.size.1 as f32);
+    Some(gtk::gsk::TextureNode::new(&texture, &bounds).upcast())
 }
 
 /// How far a raised photo reaches over its longer side's ends, in pixels, and
@@ -302,7 +360,8 @@ mod square_tile {
         /// How much of the hexagon's hover edge shows, 0 to 1.
         pub raised: Cell<f32>,
         pub raising: RefCell<Option<libadwaita::TimedAnimation>>,
-        pub hex_mask: RefCell<Option<(i32, i32, gtk::gsk::RenderNode)>>,
+        /// Made for this width, height and scale factor.
+        pub hex_mask: RefCell<Option<(i32, i32, i32, gtk::gsk::RenderNode)>>,
         pub honeycomb_mask_cached: Cell<bool>,
         pub honeycomb_mask_original: RefCell<Option<gtk::gdk::Paintable>>,
         pub honeycomb_mask_size: Cell<(i32, i32)>,
@@ -392,7 +451,7 @@ mod square_tile {
             }
             self.ensure_hex_mask(w, h);
             snapshot.push_mask(gtk::gsk::MaskMode::Alpha);
-            if let Some((_, _, node)) = self.hex_mask.borrow().as_ref() {
+            if let Some((.., node)) = self.hex_mask.borrow().as_ref() {
                 snapshot.append_node(node);
             }
             snapshot.pop();
@@ -403,42 +462,27 @@ mod square_tile {
             snapshot.pop();
         }
 
-        /// Build (or reuse) the alpha mask of this tile's hexagon.
+        /// Build (or reuse) the alpha mask of this tile's hexagon: one picture
+        /// for every tile of the same size. Drawn as a path, GTK made it again
+        /// for each tile in each frame.
         fn ensure_hex_mask(&self, w: i32, h: i32) {
+            let scale = self.obj().scale_factor().max(1);
             let stale = self
                 .hex_mask
                 .borrow()
                 .as_ref()
-                .is_none_or(|(mw, mh, _)| *mw != w || *mh != h);
+                .is_none_or(|(mw, mh, made_for, _)| (*mw, *mh, *made_for) != (w, h, scale));
             if !stale {
                 return;
             }
-            let bounds = gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
-            let mask = gtk::Snapshot::new();
-            let cr = mask.append_cairo(&bounds);
-            let points = super::honeycomb::vertices(
-                self.hex_width.get().max(1.0),
-                self.hex_height.get().max(1.0),
-            );
-            cr.move_to(points[0].0, points[0].1);
-            for &(x, y) in &points[1..] {
-                cr.line_to(x, y);
-            }
-            cr.close_path();
-            cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-            let _ = cr.fill_preserve();
-            // The separator is a band centred on the hexagon's edge. Cutting
-            // its inner half out of the mask lets the gallery background show
-            // through, with no second masked pass per tile.
-            let separator = self.hex_separator.get();
-            if separator > 0.0 {
-                cr.set_operator(gtk::cairo::Operator::Clear);
-                cr.set_line_width(separator);
-                let _ = cr.stroke();
-            }
-            drop(cr);
+            let shape = super::HexMaskShape {
+                size: (w, h),
+                hexagon: (self.hex_width.get().max(1.0), self.hex_height.get().max(1.0)),
+                separator: self.hex_separator.get(),
+                scale,
+            };
             self.hex_mask
-                .replace(mask.to_node().map(|node| (w, h, node)));
+                .replace(super::shared_hex_mask(shape).map(|node| (w, h, scale, node)));
         }
 
         /// A line along the hexagon's edge, its middle `inset` px inside it.
@@ -499,7 +543,7 @@ mod square_tile {
             if !self.honeycomb_mask_cached.get() {
                 self.ensure_hex_mask(w, h);
                 snapshot.push_mask(gtk::gsk::MaskMode::Alpha);
-                if let Some((_, _, node)) = self.hex_mask.borrow().as_ref() {
+                if let Some((.., node)) = self.hex_mask.borrow().as_ref() {
                     snapshot.append_node(node);
                 }
                 snapshot.pop();
@@ -1001,6 +1045,18 @@ impl SquareTile {
         }
     }
 
+    /// Focused, pressed, or under the pointer: a state of this photo that must
+    /// not go along when the tile gets another one.
+    fn in_use(&self) -> bool {
+        self.imp().raised.get() > 0.0
+            || self.state_flags().intersects(
+                gtk::StateFlags::PRELIGHT
+                    | gtk::StateFlags::ACTIVE
+                    | gtk::StateFlags::FOCUSED
+                    | gtk::StateFlags::FOCUS_WITHIN,
+            )
+    }
+
     /// Raise the photo under the pointer, or let it sink back, from where it
     /// is now. Only what is drawn moves, not the tile: no layout, and clicks
     /// land where they did. Honeycomb's hover edge fades with it.
@@ -1443,10 +1499,11 @@ impl SquareTile {
         let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
             return;
         };
+        let (edited, rating, favorite) = photo.marks();
         let marks = StatusMarks {
-            edited: crate::edit::export_batch::recipe_is_edited(&photo.edit_recipe(), &photo.path()),
-            rating: photo.rating().clamp(0, 5),
-            favorite: self.imp().favorite_indicators_visible.get() && photo.favorite(),
+            edited,
+            rating: rating.clamp(0, 5),
+            favorite: self.imp().favorite_indicators_visible.get() && favorite,
         };
         apply_status_marks(&frame, marks);
     }
@@ -1457,7 +1514,7 @@ impl SquareTile {
             .photo
             .borrow()
             .as_ref()
-            .is_some_and(|current| current.id() == photo.id());
+            .is_some_and(|current| current.id_direct() == photo.id_direct());
         let same_visual =
             same_photo && *self.imp().applied_visual_key.borrow() == photo_presentation_key(photo);
         if !same_visual {
@@ -1465,7 +1522,7 @@ impl SquareTile {
         }
         self.imp().photo.replace(Some(photo.clone()));
         self.sync_focus_dim(false);
-        if photo.corrupt() {
+        if photo.corrupt_direct() {
             self.clear_corrupt_visual();
         }
     }
@@ -1529,7 +1586,7 @@ impl SquareTile {
         if photo_presentation_key(&photo).as_deref() != Some(expected_key) {
             return false;
         }
-        if photo.corrupt() {
+        if photo.corrupt_direct() {
             return false;
         }
         // The same key can arrive again as a sharper texture after a zoom-in
@@ -1627,13 +1684,13 @@ impl SquareTile {
         };
 
         if let Some(label) = self.imp().filename_label.borrow().as_ref() {
-            update_filename_label(label, &photo.filename());
+            photo.with_filename(|name| update_filename_label(label, name));
             if label.is_visible() != self.imp().filename_visible.get() {
                 label.set_visible(self.imp().filename_visible.get());
             }
         }
 
-        self.update_history_label(photo.history_caption());
+        self.update_history_label(photo.history_caption_direct());
 
         self.refresh_warning_badges(&frame, &photo);
         self.refresh_status_bar();
@@ -1705,7 +1762,7 @@ impl SquareTile {
         let Some(photo) = self.imp().photo.borrow().as_ref().cloned() else {
             return;
         };
-        if photo.corrupt() {
+        if photo.corrupt_direct() {
             self.clear_corrupt_visual();
             return;
         }
@@ -1742,7 +1799,7 @@ impl SquareTile {
     fn bind_photo(&self, photo: &PhotoObject) {
         self.clear_honeycomb_mask_cached();
         let started = std::time::Instant::now();
-        crate::thumbnail_trace::event(&photo.path(), "tile_bind", "grid_photo");
+        photo.with_path(|path| crate::thumbnail_trace::event(path, "tile_bind", "grid_photo"));
         self.set_photo_deferred(photo);
         self.load_visual();
         if std::env::var_os("PICASA_TRACE").is_some() {
@@ -1760,7 +1817,7 @@ impl SquareTile {
     /// generation, or render RAW/edit transforms here. Those operations turn
     /// harmless widget recycling into synchronous main-thread work.
     fn bind_photo_folder_fast(&self, photo: &PhotoObject, photo_index: usize) {
-        crate::thumbnail_trace::event(&photo.path(), "tile_bind", "folder_fast_photo");
+        photo.with_path(|path| crate::thumbnail_trace::event(path, "tile_bind", "folder_fast_photo"));
         self.clear_honeycomb_mask_cached();
         // Folder bind immediately paints the correct paintable, so replace the
         // photo in place instead of running the full unload path. The old path
@@ -1772,7 +1829,7 @@ impl SquareTile {
             .photo
             .borrow()
             .as_ref()
-            .is_some_and(|current| current.id() == photo.id());
+            .is_some_and(|current| current.id_direct() == photo.id_direct());
         if !same_photo {
             self.imp().photo.replace(Some(photo.clone()));
             self.sync_focus_dim(false);
@@ -1784,9 +1841,9 @@ impl SquareTile {
         };
         // From the photo being bound: a photo edited again keeps its id, so
         // the tile may still hold the object with the earlier edit date.
-        self.update_history_label(photo.history_caption());
+        self.update_history_label(photo.history_caption_direct());
         if let Some(label) = self.imp().filename_label.borrow().as_ref() {
-            update_filename_label(label, &bound.filename());
+            bound.with_filename(|name| update_filename_label(label, name));
             if label.is_visible() != self.imp().filename_visible.get() {
                 label.set_visible(self.imp().filename_visible.get());
             }
@@ -1797,7 +1854,7 @@ impl SquareTile {
         let Some(picture) = frame.child().and_downcast::<gtk::Picture>() else {
             return;
         };
-        if bound.corrupt() {
+        if bound.corrupt_direct() {
             self.clear_corrupt_visual();
             self.refresh_badges_from_model();
             return;

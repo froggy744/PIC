@@ -601,6 +601,7 @@ impl SectionedFolderView {
             }
             if honeycomb_raster::cached_mask_applies(this.tile_width.get())
                 && this.layout_mode.get() == PhotoLayout::Honeycomb
+                && !motion::fast_drag()
             {
                 let top = scrolled_for_tick.vadjustment().value();
                 let bottom = top + scrolled_for_tick.vadjustment().page_size();
@@ -954,19 +955,28 @@ impl SectionedFolderView {
             .copied()
             .filter(|index| !wanted_ids.contains(index))
             .collect::<Vec<_>>();
+        // Tiles that left the view and stay where they are in the widget tree,
+        // to be moved to a photo that came in. Taking a tile out and putting
+        // it back makes GTK style it from scratch: two fifths of the work of
+        // a fast scrollbar drag.
+        let mut leaving = VecDeque::new();
         if !self.reflow_active.get() {
+            let mut coming = {
+                let live = self.live_tiles.borrow();
+                wanted_ids.iter().filter(|index| !live.contains_key(index)).count()
+            };
             for index in stale {
                 // Unparenting can emit GTK callbacks that refresh the viewport.
                 let tile = self.live_tiles.borrow_mut().remove(&index);
                 if let Some(tile) = tile {
-                    self.root.remove(&tile.tile);
-                    tile.tile.set_opacity(1.0);
-                    tile.tile.set_presentation_scale(1.0);
-                    tile.tile.release_presentation_resources();
-                    tile.index.set(None);
-                    let mut pool = self.tile_pool.borrow_mut();
-                    if pool.len() < SECTIONED_TILE_POOL_CAP {
-                        pool.push_back(tile);
+                    if coming > 0 && !tile.tile.in_use() {
+                        coming -= 1;
+                        tile.tile.set_opacity(1.0);
+                        tile.tile.release_presentation_resources();
+                        tile.index.set(None);
+                        leaving.push_back(tile);
+                    } else {
+                        self.retire_tile(tile);
                     }
                 }
             }
@@ -983,11 +993,14 @@ impl SectionedFolderView {
             let tile = if let Some(tile) = existing {
                 tile
             } else {
-                let pooled_tile = self.tile_pool.borrow_mut().pop_front();
-                let tile = pooled_tile.unwrap_or_else(|| self.make_tile());
                 let Some(photo) = photos.get(index as usize) else {
                     continue;
                 };
+                let moved = leaving.pop_front();
+                let placed = moved.is_some();
+                let tile = moved
+                    .or_else(|| self.tile_pool.borrow_mut().pop_front())
+                    .unwrap_or_else(|| self.make_tile());
                 tile.tile.set_presentation_scale(1.0);
                 tile.index.set(Some(index));
                 tile.tile.set_opacity(1.0);
@@ -1003,8 +1016,10 @@ impl SectionedFolderView {
                 tile.tile.bind_photo_folder_fast(photo, index as usize);
                 tile.tile
                     .set_manual_selected(self.selection.is_selected(index));
-                self.root.put(&tile.tile, 0.0, 0.0);
-                tile.position.set(None);
+                if !placed {
+                    self.root.put(&tile.tile, 0.0, 0.0);
+                    tile.position.set(None);
+                }
                 self.live_tiles.borrow_mut().insert(index, tile.clone());
                 tile
             };
@@ -1083,6 +1098,9 @@ impl SectionedFolderView {
             }
         }
         drop(photos);
+        for tile in leaving {
+            self.retire_tile(tile);
+        }
 
         if !self.preserve_headers_during_reflow.get() {
             let stale_headers = self
@@ -1286,6 +1304,19 @@ impl SectionedFolderView {
             + history_caption_height(photos_caption_lines(&self.current_photos))
     }
 
+    /// Take a tile out of the view and keep it for later.
+    fn retire_tile(&self, tile: SectionedFolderTile) {
+        self.root.remove(&tile.tile);
+        tile.tile.set_opacity(1.0);
+        tile.tile.set_presentation_scale(1.0);
+        tile.tile.release_presentation_resources();
+        tile.index.set(None);
+        let mut pool = self.tile_pool.borrow_mut();
+        if pool.len() < SECTIONED_TILE_POOL_CAP {
+            pool.push_back(tile);
+        }
+    }
+
     fn refresh_model(self: &Rc<Self>) {
         self.model_refresh_pending.set(false);
         self.wall_zoom_active.set(false);
@@ -1300,15 +1331,7 @@ impl SectionedFolderView {
         // visible tile is rebound exactly once to the current model.
         let live = std::mem::take(&mut *self.live_tiles.borrow_mut());
         for (_, tile) in live {
-            self.root.remove(&tile.tile);
-            tile.tile.set_opacity(1.0);
-            tile.tile.set_presentation_scale(1.0);
-            tile.tile.release_presentation_resources();
-            tile.index.set(None);
-            let mut pool = self.tile_pool.borrow_mut();
-            if pool.len() < SECTIONED_TILE_POOL_CAP {
-                pool.push_back(tile);
-            }
+            self.retire_tile(tile);
         }
         // Keep the bounded header/button set alive. Removing the focused
         // RAW/JPEG button makes GTK move focus and scroll while the model is
@@ -2706,9 +2729,23 @@ mod section_lookup_tests {
             }
         });
         gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
+        // Only a tile in use is taken out; any other goes to a photo that
+        // came in, or GTK styles it from scratch again.
+        tile.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+        let idle = view.live_tiles.borrow().get(&2).unwrap().tile.clone();
+        let idle_left = Rc::new(Cell::new(false));
+        let left = idle_left.clone();
+        idle.connect_unmap(move |_| left.set(true));
         scroll.vadjustment().set_value(10_000.0);
         view.refresh();
         assert_eq!(removal_borrow_available.get(), Some(true));
+        assert!(!idle_left.get());
+        let now_shows = view
+            .live_tiles
+            .borrow()
+            .iter()
+            .find_map(|(index, live)| (live.tile == idle).then_some(*index));
+        assert!(now_shows.is_some_and(|index| index > 2), "{now_shows:?}");
         window.close();
     }
 

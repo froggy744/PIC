@@ -137,29 +137,80 @@ impl PhotoObject {
         self.imp().id.get()
     }
 
+    // The generated getters (`path()`, `rating()` ...) go through GObject's
+    // property lookup and copy the value. A scrolling gallery rebuilds
+    // hundreds of tiles per frame, so these read the fields themselves.
+
+    pub(crate) fn with_path<R>(&self, read: impl FnOnce(&str) -> R) -> R {
+        read(&self.imp().path.borrow())
+    }
+
+    pub(crate) fn with_filename<R>(&self, read: impl FnOnce(&str) -> R) -> R {
+        read(&self.imp().filename.borrow())
+    }
+
+    pub(crate) fn history_caption_direct(&self) -> Option<String> {
+        self.imp().history_caption.borrow().clone()
+    }
+
+    pub(crate) fn corrupt_direct(&self) -> bool {
+        self.imp().corrupt.get()
+    }
+
+    /// Whether the photo is edited, its rating, and whether it is a favourite.
+    pub(crate) fn marks(&self) -> (bool, i32, bool) {
+        let imp = self.imp();
+        let recipe = imp.edit_recipe.borrow();
+        let edited = !recipe.is_empty()
+            && crate::edit::export_batch::recipe_is_edited(&recipe, &imp.path.borrow());
+        (edited, imp.rating.get(), imp.favorite.get())
+    }
+
+    /// The request for this photo's thumbnail, `None` when it has none.
+    pub(crate) fn thumbnail_request(
+        &self,
+        visible_priority: bool,
+    ) -> Option<crate::thumbnail_display::DisplayRequest> {
+        let imp = self.imp();
+        Some(crate::thumbnail_display::DisplayRequest {
+            key: self.presentation_key()?,
+            cached_path: imp.cached_thumbnail_path.borrow().clone()?,
+            source_path: imp.path.borrow().clone(),
+            mtime: imp.mtime.get(),
+            size_bytes: imp.size_bytes.get(),
+            rotation: imp.rotation.get(),
+            edit_recipe: imp.edit_recipe.borrow().clone(),
+            source_width: imp.width.get(),
+            source_height: imp.height.get(),
+            visible_priority,
+            display_width: crate::thumbnail_display::DEFAULT_DISPLAY_WIDTH,
+            target_short_edge: None,
+        })
+    }
+
     /// Presentation key of this photo, built once and reused.
     ///
     /// Returns `None` when the photo has no thumbnail at all.
     pub(crate) fn presentation_key(&self) -> Option<String> {
         let imp = self.imp();
-        let cached_thumbnail_path = imp.cached_thumbnail_path.borrow().clone();
+        let cached_thumbnail_path = imp.cached_thumbnail_path.borrow();
         let rotation = imp.rotation.get();
-        let edit_recipe = imp.edit_recipe.borrow().clone();
+        let edit_recipe = imp.edit_recipe.borrow();
         let width = imp.width.get();
         let height = imp.height.get();
         if let Some(cached) = imp.presentation_key_cache.borrow().as_ref() {
-            if cached.cached_thumbnail_path == cached_thumbnail_path
+            if cached.cached_thumbnail_path == *cached_thumbnail_path
                 && cached.rotation == rotation
-                && cached.edit_recipe == edit_recipe
+                && cached.edit_recipe == *edit_recipe
                 && cached.width == width
                 && cached.height == height
             {
                 return Some(cached.key.clone());
             }
         }
-        let cached_path = cached_thumbnail_path.clone()?;
+        let cached_path = cached_thumbnail_path.as_deref()?;
         let key = crate::thumbnail_display::presentation_key(
-            &cached_path,
+            cached_path,
             &imp.path.borrow(),
             rotation,
             &edit_recipe,
@@ -167,9 +218,9 @@ impl PhotoObject {
             height,
         );
         *imp.presentation_key_cache.borrow_mut() = Some(imp::CachedPresentationKey {
-            cached_thumbnail_path,
+            cached_thumbnail_path: cached_thumbnail_path.clone(),
             rotation,
-            edit_recipe,
+            edit_recipe: edit_recipe.clone(),
             width,
             height,
             key: key.clone(),
@@ -245,9 +296,9 @@ impl PhotoObject {
     /// and the corrupt-JPEG check.
     pub fn availability(&self) -> crate::source::availability::Availability {
         crate::source::availability::Availability::decide(
-            self.original_available(),
-            self.original_missing(),
-            self.corrupt(),
+            self.imp().original_available.get(),
+            self.imp().original_missing.get(),
+            self.imp().corrupt.get(),
         )
     }
 

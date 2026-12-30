@@ -273,7 +273,8 @@ fn refresh_grid_inner(
         history_switch::show(None);
     }
     if filter == sidebar::SidebarFilter::Albums
-        || (filter == sidebar::SidebarFilter::Library && search.is_empty())
+        || (matches!(filter, sidebar::SidebarFilter::Library | sidebar::SidebarFilter::Collages)
+            && search.is_empty())
     {
         gallery.cancel_folder_destination_hold();
         return;
@@ -519,7 +520,7 @@ fn browse_destination(filter: sidebar::SidebarFilter, search: &str) -> db::Desti
         return db::Destination::AllPhotos;
     }
     match filter {
-        F::Library | F::All | F::RecentlyAdded | F::Folder(_) => db::Destination::AllPhotos,
+        F::Library | F::Collages | F::All | F::RecentlyAdded | F::Folder(_) => db::Destination::AllPhotos,
         F::Favorites => db::Destination::Favorites,
         F::Ratings => db::Destination::Ratings,
         F::Rating(stars) => db::Destination::Rating(stars),

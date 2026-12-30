@@ -238,7 +238,7 @@ fn save_collage_project_inner(
         )?;
         transaction.last_insert_rowid()
     };
-    transaction.execute("INSERT INTO collage_projects(photo_id,draft) VALUES (?1,?2) ON CONFLICT(photo_id) DO UPDATE SET draft=excluded.draft", params![id,draft])?;
+    transaction.execute("INSERT INTO collage_projects(photo_id,draft,updated_at) VALUES (?1,?2,?3) ON CONFLICT(photo_id) DO UPDATE SET draft=excluded.draft,updated_at=excluded.updated_at", params![id,draft,chrono::Utc::now().timestamp_millis()])?;
     if previous.as_deref() != Some(draft) {
         record_edit(
             &transaction,

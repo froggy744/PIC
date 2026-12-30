@@ -321,13 +321,13 @@ fn members(
 /// The photos the database returns for `scope` (taken for `filter`), in no
 /// particular order, before
 /// format, RAW+JPEG, Recently Added and Files filtering. `None` for
-/// destinations that show no photo grid (Albums, Library).
+/// destinations that show no photo grid (Albums, Collages, Library).
 fn collection_photos(
     connection: &Connection,
     filter: SidebarFilter,
     scope: &db::BrowseScope,
 ) -> Option<Vec<db::Photo>> {
-    if scope.search.is_empty() && matches!(filter, SidebarFilter::Albums | SidebarFilter::Library) {
+    if scope.search.is_empty() && matches!(filter, SidebarFilter::Albums | SidebarFilter::Collages | SidebarFilter::Library) {
         return None;
     }
     // Every list is ordered below, after filtering.

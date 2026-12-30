@@ -653,6 +653,12 @@ fn sidebar_page(
             "Show History in the Library section.",
             crate::sidebar::HISTORY_VISIBLE_SETTING_KEY,
         ),
+        (
+            crate::toolbar_action::icons::COLLAGE,
+            "Collages",
+            "Show Collages in the Library section once there is a collage.",
+            crate::sidebar::COLLAGES_VISIBLE_SETTING_KEY,
+        ),
     ] {
         let toggle = gtk::Switch::new();
         toggle.set_valign(gtk::Align::Center);

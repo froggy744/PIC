@@ -68,7 +68,10 @@ Network path: `network_picker` (UI) -> `network_shares` -> `smb_transport` / `pr
 | `src/db/core.rs` | `database_path`, `open`/`open_existing`, **catalogue write** (`write`: every save of several steps begins with it, never with `unchecked_transaction`), connection config, legacy schema migration. |
 | `src/db/migration.rs` | **Orphan file** (GVfs FUSE-path -> `smb://`/`nfs://` rewrite) - tracked but referenced by nothing; not compiled. |
 | `src/db/settings.rs` | Generic settings table + `library_counts`/`sidebar_counts`. |
-| `src/db/history.rs` | Edit history, collage project storage. |
+| `src/db/history.rs` | Edit history; what an exported collage stores (`save_collage_project`). |
+| `src/db/collages.rs` | **Saved collages**: every collage, exported (`collage_projects`, beside its photo) or not (`collage_drafts`), as `CollageKey` + `SavedCollage`. `collages`, `save_collage` (where it lives; unchanged keeps its date), `delete_collage` (never the picture). Independent of History. An older library's one remembered collage becomes a draft on opening. Table tests inline. |
+| `src/collages_view/mod.rs`, `card.rs` | **Collages page** (`SidebarFilter::Collages`, stack page `collages`): cards that open a collage for editing, New, Duplicate, Show in Folder, Delete. `card.rs` is pure: what a card says. Refreshes when shown and on `collages_changed` (`window/build.rs`). |
+| `src/collage/previews.rs` | `CollagePreview`: a card's picture, drawn by the export at 640 px and cached in `pic-rs/collages/` under a hash of the project. |
 | `src/db/library_home.rs` | Home dashboard aggregate queries. Library Hero: pin setting (`library_hero_pin`, `set_library_hero_pin`, old single-id value read as-is), shuffle seed, Reset, the system album (`ensure_library_hero_album`, `add_photos_to_library_hero`, `albums.system = 'library-hero'`) and its bounded seeded sample. |
 | `src/db/path_migration.rs` | Stored path rewrite after relocating application storage. |
 | `src/db/albums.rs` | Album CRUD + cover frames/photos; Smart Album rules (`create_smart_album`, `set_album_rules`, `album_rules`), the one membership predicate `album_membership`, `manual_albums` (destinations only), `albums` / `browse_albums` (with counts, for workers) and `album_list` (Smart Albums `NOT_COUNTED`), `albums_containing_photo` (the photo menu's In Albums). |

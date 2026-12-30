@@ -132,6 +132,7 @@ impl OpenedLibrary {
         match self.filter {
             SidebarFilter::Library => "library",
             SidebarFilter::Albums => "albums",
+            SidebarFilter::Collages => "collages",
             _ => "photos",
         }
     }

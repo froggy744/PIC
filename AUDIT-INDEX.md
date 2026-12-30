@@ -31,6 +31,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Missing and damaged photo lists, tidying records of moved photos | `window/missing_photos.rs`, `scanner/leftover_records.rs`, `window/damaged_photos.rs` | window |
 | Card / SD import | `card_copy.rs` (rules), `sd_import.rs` (dialog) | library |
 | Collage | `collage/commands.rs`, `collage/editor.rs`, `collage/layout.rs` | app |
+| Collages page (saved collages) | `collages_view/mod.rs`, `db/collages.rs`, `collage/previews.rs` | library |
 | Colour mixer, grading, tone curve, white balance | `edit/colour_mixer.rs`, `edit/colour_grading.rs`, `edit/tone_curve.rs`, `edit/white_balance.rs` | editor |
 | Compare | `window/compare_session.rs` (rules), `window/compare_widgets.rs` | viewer |
 | Context menu on a photo | `window/photo_actions.rs` (`show_photo_context_menu`) | window |

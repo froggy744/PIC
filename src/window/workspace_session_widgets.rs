@@ -34,6 +34,8 @@ pub(super) struct WorkspaceParts {
     pub(super) edit_escape: EditEscapeSlot,
     pub(super) gallery: Rc<grid::Gallery>,
     pub(super) connection: Rc<RefCell<Connection>>,
+    /// The library's collages changed: its counts and the Collages page.
+    pub(super) collages_changed: Rc<dyn Fn()>,
 }
 
 pub(super) struct Workspace {
@@ -85,19 +87,24 @@ impl Workspace {
         self.parts.main_stack.set_visible_child_name("photos");
     }
 
-    /// Save the open collage as the draft "Resume Collage?" offers.
+    /// Keep the open collage in Collages, where "Resume Collage?" finds it.
     pub(super) fn save_collage_draft(&self) {
         let Ok(editor) = self.parts.collage_editor.try_borrow() else {
             return;
         };
         if let Some(editor) = editor.as_ref() {
-            let json = editor.draft_json();
-            let _ = db::set_setting(
-                &self.parts.connection.borrow(),
-                crate::collage::DRAFT_SETTING_KEY,
-                &json,
-            );
+            let connection = self.parts.connection.borrow();
+            let saved = editor.save(&connection).and_then(|last| match last {
+                Some(json) => {
+                    db::set_setting(&connection, crate::collage::DRAFT_SETTING_KEY, &json)
+                }
+                None => Ok(()),
+            });
+            if let Err(error) = saved {
+                eprintln!("Could not save the collage: {error:#}");
+            }
         }
+        (self.parts.collages_changed)();
     }
 
     /// Save the draft, clear the grid selection (so the next Collage click

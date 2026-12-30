@@ -331,6 +331,7 @@ fn referenced_hashes(connection: &Connection) -> Result<HashSet<String>> {
     for query in [
         "SELECT edit_recipe FROM photos WHERE edit_recipe LIKE '%ov=%'",
         "SELECT draft FROM collage_projects WHERE draft LIKE '%ov=%'",
+        "SELECT draft FROM collage_drafts WHERE draft LIKE '%ov=%'",
     ] {
         let mut statement = connection.prepare(query)?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;

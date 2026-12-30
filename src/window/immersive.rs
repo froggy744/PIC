@@ -678,7 +678,7 @@ fn immersive_install_chrome_edge(
         main_stack.connect_visible_child_notify(move |stack| {
             if active.get() && !matches!(
                 stack.visible_child_name().as_deref(),
-                Some("photos" | "library" | "albums")
+                Some("photos" | "library" | "albums" | "collages")
             ) {
                 if let Some(toggle) = immersive_toggle_slot.borrow().as_ref().cloned() {
                     let active = active.clone();

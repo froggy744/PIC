@@ -60,7 +60,7 @@ Select a photo and choose the pencil button or **Edit** from its context menu. E
 
 ## Create a collage
 
-Select several photos and choose the collage action. Choose **Mosaic**, **Smart AI** (Smart Mosaic) or **Grid**, then adjust orientation, aspect ratio, background, round corners, spacing and the photo border. Use **Shuffle** to try a different arrangement and **Add** to include more photos. **Create Collage…** renders and exports the result as a JPEG. Saved projects can be resumed later.
+Select several photos and choose the collage action. Choose **Mosaic**, **Smart AI** (Smart Mosaic) or **Grid**, then adjust orientation, aspect ratio, background, round corners, spacing and the photo border. Use **Shuffle** to try a different arrangement and **Add** to include more photos. **Exit** keeps the collage in **Collages**, which appears under Library in the sidebar with your first collage, where you can open it again and change it at any time. **Export Collage…** makes a JPEG or PNG of it; you do not have to export. Clearing History does not remove collages.
 
 ![PIC V1 — edit mode - tools](../../screenshots/screenshots-V1/edit%20mode%20-%20tools.jpg)
 

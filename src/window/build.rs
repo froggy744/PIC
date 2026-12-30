@@ -796,7 +796,11 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let search_text = search_text.clone();
 
         space_open_slot.replace(Some(Rc::new(move || {
-            if filter.get() == sidebar::SidebarFilter::Library && search_text.borrow().is_empty() {
+            if matches!(
+                filter.get(),
+                sidebar::SidebarFilter::Library | sidebar::SidebarFilter::Collages
+            ) && search_text.borrow().is_empty()
+            {
                 return;
             }
             let photos = gallery.photo_objects();
@@ -1862,6 +1866,31 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         })));
     }
     main_stack.add_named(&albums_home, Some("albums"));
+    let open_saved_collage_slot: Rc<RefCell<Option<Rc<dyn Fn(db::CollageKey)>>>> = Rc::default();
+    let collages_page = crate::collages_view::CollagesPage::new(
+        connection.clone(),
+        crate::collages_view::CollageActions {
+            open: {
+                let slot = open_saved_collage_slot.clone();
+                Rc::new(move |key| {
+                    let open = slot.borrow().clone();
+                    if let Some(open) = open {
+                        open(key);
+                    }
+                })
+            },
+            create: {
+                let open_collage = open_collage.clone();
+                Rc::new(move || open_collage(Vec::new()))
+            },
+            changed: {
+                let sidebar_selection = sidebar_selection_slot.clone();
+                let connection = connection.clone();
+                Rc::new(move || recount_library(&sidebar_selection, &connection))
+            },
+        },
+    );
+    main_stack.add_named(&collages_page.root, Some("collages"));
     let collage_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     collage_page.set_hexpand(true);
     collage_page.set_vexpand(true);
@@ -2035,6 +2064,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                             | Front::Lightbox
                             | Front::LibraryHome
                             | Front::Albums
+                            | Front::Collages
                     )
                 {
                     Some(source.current_image())
@@ -2688,6 +2718,15 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         edit_escape: edit_escape_slot.clone(),
         gallery: gallery.clone(),
         connection: connection.clone(),
+        collages_changed: {
+            let sidebar_selection = sidebar_selection_slot.clone();
+            let connection = connection.clone();
+            let page = collages_page.clone();
+            Rc::new(move || {
+                recount_library(&sidebar_selection, &connection);
+                page.refresh();
+            })
+        },
     });
     {
         let edit_editor = edit_editor.clone();
@@ -2737,12 +2776,20 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             if !matches!(stack.visible_child_name().as_deref(), Some("photos" | "library")) {
                 compare.end();
             }
-            if filter.get() == sidebar::SidebarFilter::Library
-                && search_text.borrow().is_empty()
-                && !workspace.adding_photos()
-                && stack.visible_child_name().as_deref() == Some("photos")
-            {
-                stack.set_visible_child_name("library");
+            // Library and Collages have a page of their own: whatever closes
+            // over them returns there, not to the gallery.
+            let own_page = match filter.get() {
+                sidebar::SidebarFilter::Library => Some("library"),
+                sidebar::SidebarFilter::Collages => Some("collages"),
+                _ => None,
+            };
+            if let Some(page) = own_page {
+                if search_text.borrow().is_empty()
+                    && !workspace.adding_photos()
+                    && stack.visible_child_name().as_deref() == Some("photos")
+                {
+                    stack.set_visible_child_name(page);
+                }
             }
         });
     }
@@ -2772,60 +2819,56 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             let connection = connection.clone();
             Rc::new(move || recount_library(&sidebar_selection, &connection))
         };
-        collage_open_slot.replace(Some(Rc::new(move |ids| {
+        let show_editor: crate::collage::ShowEditor = Rc::new({
             let add_mode_slot = collage_add_mode_slot.clone();
             let close_slot = collage_close_slot.clone();
-            let workspace = workspace.clone();
-            crate::collage::open(
-                &parent,
-                connection.clone(),
-                ids,
-                Rc::new({
-                    let parent = parent.clone();
-                    let main_stack = main_stack.clone();
-                    let collage_page = collage_page.clone();
-                    let collage_editor = collage_editor.clone();
-                    let workspace = workspace.clone();
-                    let open_edit_from_collage = open_edit_from_collage.clone();
-                    let on_collage_saved = on_collage_saved.clone();
-                    move |photos, draft| {
-                        while let Some(child) = collage_page.first_child() {
-                            collage_page.remove(&child);
+            let parent = parent.clone();
+            move |photos, draft| {
+                while let Some(child) = collage_page.first_child() {
+                    collage_page.remove(&child);
+                }
+                // A fresh editor starts with no add-photos detour
+                // pending, so leaving the collage page tears it down.
+                workspace.collage_opened();
+                let add_photos = {
+                    let slot = add_mode_slot.clone();
+                    Rc::new(move || {
+                        if let Some(add_mode) = slot.borrow().as_ref() {
+                            add_mode();
                         }
-                        // A fresh editor starts with no add-photos detour
-                        // pending, so leaving the collage page tears it down.
-                        workspace.collage_opened();
-                        let add_photos = {
-                            let slot = add_mode_slot.clone();
-                            Rc::new(move || {
-                                if let Some(add_mode) = slot.borrow().as_ref() {
-                                    add_mode();
-                                }
-                            }) as Rc<dyn Fn()>
-                        };
-                        let close = {
-                            let slot = close_slot.clone();
-                            Rc::new(move || {
-                                if let Some(close) = slot.borrow().as_ref() {
-                                    close();
-                                }
-                            }) as Rc<dyn Fn()>
-                        };
-                        let editor = crate::collage::build_editor(
-                            &parent,
-                            photos,
-                            add_photos,
-                            close,
-                            draft,
-                            open_edit_from_collage.clone(),
-                            on_collage_saved.clone(),
-                        );
-                        collage_page.append(&editor.root);
-                        collage_editor.replace(Some(editor));
-                        main_stack.set_visible_child_name("collage");
-                    }
-                }),
-            );
+                    }) as Rc<dyn Fn()>
+                };
+                let close = {
+                    let slot = close_slot.clone();
+                    Rc::new(move || {
+                        if let Some(close) = slot.borrow().as_ref() {
+                            close();
+                        }
+                    }) as Rc<dyn Fn()>
+                };
+                let editor = crate::collage::build_editor(
+                    &parent,
+                    photos,
+                    add_photos,
+                    close,
+                    draft,
+                    open_edit_from_collage.clone(),
+                    on_collage_saved.clone(),
+                );
+                collage_page.append(&editor.root);
+                collage_editor.replace(Some(editor));
+                main_stack.set_visible_child_name("collage");
+            }
+        });
+        open_saved_collage_slot.replace(Some(Rc::new({
+            let (parent, connection) = (parent.clone(), connection.clone());
+            let show_editor = show_editor.clone();
+            move |key| {
+                crate::collage::open_saved(&parent, &connection, key, &*show_editor);
+            }
+        })));
+        collage_open_slot.replace(Some(Rc::new(move |ids| {
+            crate::collage::open(&parent, connection.clone(), ids, show_editor.clone());
         })));
     }
 
@@ -5512,6 +5555,7 @@ fn start_photo_export_single(
             album_list.changed(AlbumChange::LibraryOpened);
             library_home.reload(library.path.clone());
             main_stack.set_visible_child_name(page);
+            collages_page.refresh();
             theme_engine.reload_from_connection();
             rebuild_folder_watches();
             window.set_title(Some(&format!("PIC — {}", library.name)));
@@ -5565,7 +5609,9 @@ fn start_photo_export_single(
     install_close_confirmation(&window, {
         let connection = connection.clone();
         let scan_job = scan_job.clone();
+        let workspace = workspace.clone();
         Rc::new(move || {
+            workspace.save_collage_draft();
             scan_job.borrow().interrupt();
             if let Err(error) = record_session(
                 &*connection.borrow(),

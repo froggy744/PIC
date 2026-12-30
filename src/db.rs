@@ -153,7 +153,14 @@ CREATE TABLE IF NOT EXISTS operation_report_files (
 CREATE INDEX IF NOT EXISTS idx_operation_report_files_status ON operation_report_files(report_id, outcome, path);
 CREATE TABLE IF NOT EXISTS collage_projects (
   photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
-  draft TEXT NOT NULL
+  draft TEXT NOT NULL,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+-- Collages that were never exported (db/collages.rs).
+CREATE TABLE IF NOT EXISTS collage_drafts (
+  id INTEGER PRIMARY KEY,
+  draft TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_recently_edited_time ON recently_edited(edited_at DESC, event_id DESC);
 CREATE INDEX IF NOT EXISTS idx_editing_event_items_photo ON editing_event_items(photo_id);
@@ -351,6 +358,7 @@ pub struct SidebarCounts {
     pub favorites: i64,
     pub recently_added: i64,
     pub history: i64,
+    pub collages: i64,
     pub ratings: [i64; 5],
 }
 
@@ -441,6 +449,10 @@ include!("db/network_import.rs");
 pub mod browse_scope;
 pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, HistoryKind, RatingFilter};
 mod database_snapshot;
+mod collages;
+pub use collages::{
+    collage, collage_count, collages, delete_collage, save_collage, CollageKey, SavedCollage,
+};
 pub mod files_choice;
 pub use files_choice::FilesChoice;
 pub mod filters;

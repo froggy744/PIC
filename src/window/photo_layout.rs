@@ -12,7 +12,7 @@ fn section_key(filter: SidebarFilter) -> &'static str {
         SidebarFilter::History => "photo_layout.history",
         SidebarFilter::Folder(_) => "photo_layout.folders",
         SidebarFilter::Album(_) | SidebarFilter::Albums => "photo_layout.albums",
-        SidebarFilter::Library => "photo_layout.library",
+        SidebarFilter::Library | SidebarFilter::Collages => "photo_layout.library",
     }
 }
 

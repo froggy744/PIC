@@ -174,6 +174,12 @@
                 album_list_for_destination.changed(AlbumChange::Shown);
                 return None;
             }
+            if new_filter == sidebar::SidebarFilter::Collages {
+                // New Collage starts empty, not with a selection nobody sees.
+                gallery.set_selected_photo_ids(&[]);
+                main_stack.set_visible_child_name("collages");
+                return None;
+            }
             main_stack.set_visible_child_name("photos");
             // destination_click clears the search entry above, so History
             // grouping can safely re-enable here.
@@ -995,6 +1001,7 @@
         ("Favourites", "emote-love-symbolic", sidebar::SidebarFilter::Favorites),
         ("Ratings", "starred-symbolic", sidebar::SidebarFilter::Ratings),
         ("History", "document-open-recent-symbolic", sidebar::SidebarFilter::History),
+        ("Collages", crate::toolbar_action::icons::COLLAGE, sidebar::SidebarFilter::Collages),
         ("Albums", sidebar::album_icon_name(), sidebar::SidebarFilter::Albums),
     ] {
         let button = gtk::Button::new();
@@ -1608,6 +1615,11 @@
                     "Favourites" => visibility.library && visibility.favourites,
                     "Ratings" => visibility.library && visibility.ratings,
                     "History" => visibility.library && visibility.history,
+                    "Collages" => {
+                        visibility.library
+                            && visibility.collages
+                            && db::collage_count(&connection.borrow()).is_ok_and(|count| count > 0)
+                    }
                     "Albums" => visibility.albums,
                     "Folders" => visibility.folders,
                     "Shared" => visibility.network_shares,
@@ -1618,6 +1630,7 @@
         })
     };
     refresh_compact_visibility();
+    sidebar::connect_has_collages_changed(&sidebar, refresh_compact_visibility.clone());
     compact_visibility_changed_slot.replace(Some(refresh_compact_visibility));
     if let Some(button) = ratings_button {
         let popover = gtk::Popover::new();
@@ -2503,7 +2516,11 @@
             }
             gallery.set_collage_selection_mode(true);
             gallery.set_selected_photo_ids(&editor.photo_ids());
-            if filter.get() == sidebar::SidebarFilter::Library {
+            // Pages without a photo grid of their own.
+            if matches!(
+                filter.get(),
+                sidebar::SidebarFilter::Library | sidebar::SidebarFilter::Collages
+            ) {
                 apply_gallery_grouping(
                     &gallery,
                     sidebar::SidebarFilter::All,
@@ -2776,10 +2793,13 @@
                     filter_for_search.get(),
                 );
             }
-            if filter_for_search.get() == sidebar::SidebarFilter::Library {
-                stack_for_home_search.set_visible_child_name(
-                    if query.is_empty() { "library" } else { "photos" },
-                );
+            let own_page = match filter_for_search.get() {
+                sidebar::SidebarFilter::Library => Some("library"),
+                sidebar::SidebarFilter::Collages => Some("collages"),
+                _ => None,
+            };
+            if let Some(page) = own_page {
+                stack_for_home_search.set_visible_child_name(if query.is_empty() { page } else { "photos" });
             }
             if !query.is_empty() {
                 gallery_for_search.cancel_progressive_build();
@@ -2940,10 +2960,13 @@
             }
         }
 
-        if filter_for_activate.get() == sidebar::SidebarFilter::Library {
-            stack_for_home_activate.set_visible_child_name(
-                if query.is_empty() { "library" } else { "photos" },
-            );
+        let own_page = match filter_for_activate.get() {
+            sidebar::SidebarFilter::Library => Some("library"),
+            sidebar::SidebarFilter::Collages => Some("collages"),
+            _ => None,
+        };
+        if let Some(page) = own_page {
+            stack_for_home_activate.set_visible_child_name(if query.is_empty() { page } else { "photos" });
         }
         suggestion_popover_for_activate.popdown();
         // Similar photos keep the sections their result brought.

@@ -229,6 +229,7 @@ pub struct CollageEditor {
     /// Undo (false) or Redo (true); false when there was nothing to do.
     step_history: Rc<dyn Fn(bool) -> bool>,
     saved_photo_id: Rc<Cell<Option<i64>>>,
+    saved_draft_id: Rc<Cell<Option<i64>>>,
 }
 
 impl CollageEditor {
@@ -257,11 +258,21 @@ impl CollageEditor {
         (self.step_history)(true)
     }
 
-    /// Serialized draft snapshot for persistence (see DRAFT_SETTING_KEY).
-    pub fn draft_json(&self) -> String {
+    /// Keep the collage in the library, exported or not. Returns the draft to
+    /// remember as the last one (see DRAFT_SETTING_KEY), or `None` for an
+    /// empty collage, which is not kept.
+    pub fn save(&self, connection: &rusqlite::Connection) -> anyhow::Result<Option<String>> {
         let mut draft = self.project.borrow().to_draft();
+        if draft.items.is_empty() {
+            return Ok(None);
+        }
+        let project = draft.to_json();
         draft.saved_photo_id = self.saved_photo_id.get();
-        draft.to_json()
+        draft.saved_draft_id = self.saved_draft_id.get();
+        draft.set_key(crate::db::save_collage(connection, draft.key(), &project)?);
+        self.saved_photo_id.set(draft.saved_photo_id);
+        self.saved_draft_id.set(draft.saved_draft_id);
+        Ok(Some(draft.to_json()))
     }
 
     /// Refresh embedded photo metadata for the given ids (used when
@@ -307,6 +318,22 @@ pub fn build(
     let saved_photo_id = Rc::new(Cell::new(
         draft.as_ref().and_then(|draft| draft.saved_photo_id),
     ));
+    let saved_draft_id = Rc::new(Cell::new(
+        draft.as_ref().and_then(|draft| draft.saved_draft_id),
+    ));
+    // An exported collage lives beside its picture from now on.
+    let on_saved: Rc<dyn Fn()> = {
+        let saved_draft_id = saved_draft_id.clone();
+        Rc::new(move || {
+            if let (Some(id), Some(connection)) = (saved_draft_id.take(), library_connection()) {
+                let draft = crate::db::CollageKey::Draft(id);
+                if let Err(error) = crate::db::delete_collage(&connection, draft) {
+                    eprintln!("Could not remove the exported collage's draft: {error:#}");
+                }
+            }
+            on_saved();
+        })
+    };
     let commands: CommandSlot = Rc::new(RefCell::new(None));
     let history = Rc::new(RefCell::new(CollageHistory::default()));
     // True while the controls are set from the project: their own signals
@@ -926,13 +953,17 @@ pub fn build(
         });
     }
 
-    let export = gtk::Button::with_label("Create Collage…");
+    let export = gtk::Button::with_label("Export Collage…");
     if saved_photo_id.get().is_some() {
         export.set_label("Save Collage…");
     }
     export.add_css_class("suggested-action");
     export.set_tooltip_text(Some("Export as JPEG"));
-    let close = icon_label_button("application-exit-symbolic", "Exit", "Exit collage");
+    let close = icon_label_button(
+        "application-exit-symbolic",
+        "Exit",
+        "Exit. The collage is kept in Collages.",
+    );
     let add_photos = icon_label_button(
         "list-add-symbolic",
         "Add Photos",
@@ -1007,6 +1038,7 @@ pub fn build(
         after_change,
         step_history,
         saved_photo_id,
+        saved_draft_id,
         project,
         canvas,
         frames,
@@ -2495,7 +2527,7 @@ fn choose_export_destination(
                     progress.force_close();
                     let dialog = adw::AlertDialog::builder()
                         .heading("Collage exported")
-                        .body("The collage and its editable project were saved. Reopen it from History.")
+                        .body("The collage and its editable project were saved. Change it again from Collages in the sidebar.")
                         .close_response("close")
                         .default_response("close")
                         .build();

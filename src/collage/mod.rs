@@ -5,12 +5,16 @@ mod layout;
 mod model;
 mod persistence;
 mod photo_clip;
+mod previews;
 mod render;
 mod smart_mosaic;
 mod tile_plan;
 
 pub use editor::{build as build_editor, forget_previews, CollageEditor};
 pub use model::{draft_from_json, CollageDraft};
+#[cfg(test)]
+pub use model::COLLAGE_DRAFT_VERSION as DRAFT_VERSION;
+pub use previews::CollagePreview;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -26,48 +30,54 @@ use crate::photo_object::PhotoObject;
 /// Settings-table key holding the serialized in-progress collage.
 pub const DRAFT_SETTING_KEY: &str = "collage-draft";
 
+/// Shows photos in the collage editor, arranged as a saved draft if there is one.
+pub type ShowEditor = Rc<dyn Fn(Vec<PhotoObject>, Option<CollageDraft>)>;
+
+/// Open the collage stored as `key` for editing. False when there is none.
+pub fn open_saved(
+    parent: &gtk::Window,
+    connection: &RefCell<Connection>,
+    key: db::CollageKey,
+    on_open: &dyn Fn(Vec<PhotoObject>, Option<CollageDraft>),
+) -> bool {
+    let stored = db::collage(&connection.borrow(), key);
+    let problem = match stored {
+        Ok(None) => return false,
+        Ok(Some(json)) => match draft_from_json(&json) {
+            Some(mut draft) => {
+                draft.set_key(key);
+                let photos = (draft.items.iter())
+                    .filter_map(|item| db::photo(&connection.borrow(), item.id).ok().flatten())
+                    .map(|photo| PhotoObject::from_photo(&photo))
+                    .collect();
+                on_open(photos, Some(draft));
+                return true;
+            }
+            None => "The saved project has an unsupported or invalid format.".to_owned(),
+        },
+        Err(error) => error.to_string(),
+    };
+    let dialog = adw::AlertDialog::builder()
+        .heading("Could not open collage")
+        .body(problem)
+        .close_response("close")
+        .build();
+    dialog.add_response("close", "Close");
+    dialog.present(Some(parent));
+    true
+}
+
 pub fn open(
     parent: &gtk::Window,
     connection: Rc<RefCell<Connection>>,
     ids: Vec<i64>,
-    on_open: Rc<dyn Fn(Vec<PhotoObject>, Option<CollageDraft>)>,
+    on_open: ShowEditor,
 ) {
     // A History activation names one saved project explicitly; it must not
     // fall through to the unrelated last-draft resume prompt.
     if let [id] = ids.as_slice() {
-        match db::collage_project(&connection.borrow(), *id) {
-            Ok(Some(json)) => {
-                if let Some(mut draft) = draft_from_json(&json) {
-                    draft.saved_photo_id = Some(*id);
-                    let photos = draft
-                        .items
-                        .iter()
-                        .filter_map(|item| db::photo(&connection.borrow(), item.id).ok().flatten())
-                        .map(|photo| PhotoObject::from_photo(&photo))
-                        .collect();
-                    on_open(photos, Some(draft));
-                } else {
-                    let dialog = adw::AlertDialog::builder()
-                        .heading("Could not open collage")
-                        .body("The saved project has an unsupported or invalid format.")
-                        .close_response("close")
-                        .build();
-                    dialog.add_response("close", "Close");
-                    dialog.present(Some(parent));
-                }
-                return;
-            }
-            Err(error) => {
-                let dialog = adw::AlertDialog::builder()
-                    .heading("Could not open collage")
-                    .body(error.to_string())
-                    .close_response("close")
-                    .build();
-                dialog.add_response("close", "Close");
-                dialog.present(Some(parent));
-                return;
-            }
-            Ok(None) => {}
+        if open_saved(parent, &connection, db::CollageKey::Exported(*id), &*on_open) {
+            return;
         }
     }
     let had_selection = !ids.is_empty();
@@ -104,7 +114,7 @@ pub fn open(
     let dialog = adw::AlertDialog::builder()
         .heading("Resume Collage?")
         .body(format!(
-            "Your last collage with {} photos was saved when you left the editor. Resume it or start a new one.",
+            "Your last collage with {} photos is kept in Collages. Resume it or start a new one.",
             draft_count
         ))
         // Dismissing the dialog must leave the saved draft untouched. In

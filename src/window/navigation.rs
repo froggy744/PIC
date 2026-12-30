@@ -785,7 +785,9 @@ fn sidebar_crossfade_target(
     let folder_destination = matches!(destination, sidebar::SidebarFilter::Folder(_));
     let new_photo_model = !matches!(
         destination,
-        sidebar::SidebarFilter::Library | sidebar::SidebarFilter::Albums
+        sidebar::SidebarFilter::Library
+            | sidebar::SidebarFilter::Albums
+            | sidebar::SidebarFilter::Collages
     ) && !reuse_folder_stream;
     Some((folder_destination, new_photo_model))
 }

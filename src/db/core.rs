@@ -25,6 +25,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     migrate_folder_schema(&connection)?;
     scan_memory::migrate(&connection)?;
     migrate_album_schema(&connection)?;
+    collages::migrate(&connection)?;
     migrate_stored_paths(&connection)?;
     Ok(connection)
 }

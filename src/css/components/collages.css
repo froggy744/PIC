@@ -1,0 +1,22 @@
+/* The Collages page (src/collages_view/). Colours follow the theme's text. */
+.collages-page .collages-title {
+  font-size: 22px;
+  font-weight: 700;
+}
+.collages-page button.collage-card {
+  padding: 8px;
+  border-radius: 10px;
+}
+.collages-page .collage-picture {
+  border-radius: 6px;
+  background: alpha(currentColor, 0.06);
+}
+.collages-page .collage-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.collages-page .collage-details {
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.62;
+}

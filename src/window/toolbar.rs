@@ -516,7 +516,10 @@
             let browse_changed = browse_changed.clone();
             Rc::new(move || {
                 gallery.folder_stream_event(StreamEvent::Reloaded);
-                if filter.get() == sidebar::SidebarFilter::Library {
+                if matches!(
+                    filter.get(),
+                    sidebar::SidebarFilter::Library | sidebar::SidebarFilter::Collages
+                ) {
                     if let Some(navigate) = navigate.borrow().as_ref() {
                         navigate(sidebar::SidebarFilter::All);
                     }

@@ -172,6 +172,7 @@ fn expansion_test_sidebar(with_shares: bool) -> gtk::ScrolledWindow {
             recently_added: 0,
             ratings: [0; 5],
             history: 0,
+            collages: 0,
         },
         |_| {},
         noop.clone(),
@@ -1451,6 +1452,7 @@ fn progressive_count_update_preserves_sidebar_rows() {
             recently_added: 10,
             ratings: [1, 2, 3, 4, 5],
             history: 0,
+            collages: 0,
         },
         &no_args,
         &no_args,
@@ -1466,6 +1468,7 @@ fn progressive_count_update_preserves_sidebar_rows() {
             recently_added: 100,
             ratings: [10, 20, 30, 40, 50],
             history: 0,
+            collages: 0,
         },
     );
 
@@ -1506,6 +1509,7 @@ fn rating_rows_are_independent_sidebar_destinations() {
             recently_added: 15,
             ratings: [1, 2, 3, 4, 5],
             history: 0,
+            collages: 0,
         },
         &noop,
         &noop,
@@ -1567,6 +1571,7 @@ fn rating_rows_are_independent_sidebar_destinations() {
             recently_added: 15,
             ratings: [10, 20, 30, 40, 50],
             history: 0,
+            collages: 0,
         },
     );
     let count = unsafe { row_five.data::<gtk::Label>(FILTER_COUNT_LABEL_KEY).unwrap() };
@@ -1589,6 +1594,52 @@ fn rating_rows_are_independent_sidebar_destinations() {
     apply_visibility(&sidebar, SidebarVisibility::default());
     assert!(header.is_visible());
     assert!(row_five.is_visible());
+}
+
+/// The Collages row needs both a collage and its Settings switch.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_collages_row_shows_once_there_is_a_collage_and_follows_its_switch() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(true);
+    let list = stored_widget::<gtk::ListBox>(&sidebar, LIBRARY_LIST_KEY).unwrap();
+    let shown = || {
+        row_for_filter(&list, SidebarFilter::Collages)
+            .unwrap()
+            .is_visible()
+    };
+    let heard = Rc::new(Cell::new(0));
+    let changed = heard.clone();
+    connect_has_collages_changed(&sidebar, Rc::new(move || changed.set(changed.get() + 1)));
+    let have = |collages| {
+        let counts = SidebarCounts {
+            collages,
+            ..SidebarCounts::default()
+        };
+        update_library_counts(&sidebar, counts);
+    };
+    let switch = |collages| {
+        let visibility = SidebarVisibility {
+            collages,
+            ..SidebarVisibility::default()
+        };
+        apply_visibility(&sidebar, visibility);
+    };
+
+    have(0);
+    switch(true);
+    assert!(!shown(), "no collage yet");
+    have(1);
+    assert!(shown(), "the first collage");
+    switch(false);
+    assert!(!shown(), "switched off in Settings");
+    have(2);
+    assert!(!shown(), "still off");
+    switch(true);
+    assert!(shown());
+    have(0);
+    assert!(!shown(), "the last one was deleted");
+    assert_eq!(heard.get(), 2, "the first and the last");
 }
 
 #[test]
@@ -1655,6 +1706,7 @@ fn saved_network_shares_populate_at_startup_and_use_the_remaining_height() {
             recently_added: 0,
             ratings: [0; 5],
             history: 0,
+            collages: 0,
         },
         |_| {},
         no_args.clone(),
@@ -1757,6 +1809,7 @@ fn saved_network_shares_populate_at_startup_and_use_the_remaining_height() {
             ratings: false,
             recently_added: false,
             history: false,
+            collages: false,
         },
     );
     assert!(!stored_widget::<gtk::Box>(&sidebar, LIBRARY_HEADING_KEY)
@@ -1780,6 +1833,7 @@ fn saved_network_shares_populate_at_startup_and_use_the_remaining_height() {
             favourites: true,
             recently_added: false,
             history: false,
+            collages: false,
             ..SidebarVisibility::default()
         },
     );

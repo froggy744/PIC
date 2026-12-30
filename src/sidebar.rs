@@ -59,6 +59,8 @@ pub enum SidebarFilter {
     Rating(u8),
     RecentlyAdded,
     History,
+    /// Saved collages: a page of its own, no photo grid.
+    Collages,
     Albums,
     Folder(i64),
     Album(i64),
@@ -96,6 +98,7 @@ pub const FAVOURITES_VISIBLE_SETTING_KEY: &str = "sidebar-favourites-visible";
 pub const RATINGS_VISIBLE_SETTING_KEY: &str = "sidebar-ratings-visible";
 pub const RECENTLY_ADDED_VISIBLE_SETTING_KEY: &str = "sidebar-recently-added-visible";
 pub const HISTORY_VISIBLE_SETTING_KEY: &str = "sidebar-history-visible";
+pub const COLLAGES_VISIBLE_SETTING_KEY: &str = "sidebar-collages-visible";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SidebarVisibility {
@@ -108,6 +111,7 @@ pub struct SidebarVisibility {
     pub ratings: bool,
     pub recently_added: bool,
     pub history: bool,
+    pub collages: bool,
 }
 
 impl Default for SidebarVisibility {
@@ -122,6 +126,7 @@ impl Default for SidebarVisibility {
             ratings: true,
             recently_added: true,
             history: true,
+            collages: true,
         }
     }
 }
@@ -146,6 +151,7 @@ impl SidebarVisibility {
             ratings: visible(connection, RATINGS_VISIBLE_SETTING_KEY),
             recently_added: visible(connection, RECENTLY_ADDED_VISIBLE_SETTING_KEY),
             history: visible(connection, HISTORY_VISIBLE_SETTING_KEY),
+            collages: visible(connection, COLLAGES_VISIBLE_SETTING_KEY),
         }
     }
 }
@@ -200,6 +206,9 @@ const FOLDER_REVEALER_KEY: &str = "picasa-sidebar-folder-revealer";
 const FOLDER_INDICATOR_KEY: &str = "picasa-sidebar-folder-indicator";
 const CURRENT_FILTER_KEY: &str = "picasa-sidebar-current-filter";
 const VISIBILITY_KEY: &str = "picasa-sidebar-visibility";
+/// Whether the library has a collage; without one the Collages row is hidden.
+const HAS_COLLAGES_KEY: &str = "pic-sidebar-has-collages";
+const HAS_COLLAGES_CHANGED_KEY: &str = "pic-sidebar-has-collages-changed";
 const SECTION_PANED_KEY: &str = "picasa-sidebar-section-paned";
 const FOLDER_SECTION_KEY: &str = "picasa-sidebar-folder-section";
 const SHARE_SECTION_KEY: &str = "picasa-sidebar-share-section";
@@ -1201,6 +1210,10 @@ pub fn refresh(
 /// progress calls this frequently, so preserving row identity avoids repeated
 /// layout, selection changes, and signal reconnection on the GTK thread.
 pub fn update_library_counts(scrolled: &gtk::ScrolledWindow, counts: SidebarCounts) {
+    if set_has_collages(scrolled, counts.collages > 0) {
+        apply_library_visibility(scrolled, sidebar_visibility(scrolled));
+        schedule_section_heights(scrolled);
+    }
     let Some(list) = stored_widget::<gtk::ListBox>(scrolled, LIBRARY_LIST_KEY) else {
         return;
     };
@@ -1210,6 +1223,7 @@ pub fn update_library_counts(scrolled: &gtk::ScrolledWindow, counts: SidebarCoun
         (SidebarFilter::RecentlyAdded, counts.recently_added),
         (SidebarFilter::Ratings, counts.ratings.iter().sum()),
         (SidebarFilter::History, counts.history),
+        (SidebarFilter::Collages, counts.collages),
     ] {
         let Some(row) = row_for_filter(&list, filter) else {
             continue;
@@ -1481,7 +1495,8 @@ fn sync_filter_selection(scrolled: &gtk::ScrolledWindow, filter: SidebarFilter) 
         | SidebarFilter::Ratings
         | SidebarFilter::Rating(_)
         | SidebarFilter::RecentlyAdded
-        | SidebarFilter::History => {
+        | SidebarFilter::History
+        | SidebarFilter::Collages => {
             select_matching_row(scrolled, LIBRARY_LIST_KEY, filter);
         }
         SidebarFilter::Library | SidebarFilter::Albums => {}
@@ -1512,6 +1527,40 @@ fn sidebar_state(scrolled: &gtk::ScrolledWindow) -> Option<Rc<RefCell<SidebarSta
             .data::<Rc<RefCell<SidebarState>>>(STATE_KEY)
             .map(|state| state.as_ref().clone())
     }
+}
+
+fn has_collages(scrolled: &gtk::ScrolledWindow) -> bool {
+    unsafe {
+        scrolled
+            .data::<bool>(HAS_COLLAGES_KEY)
+            .is_some_and(|has| *has.as_ref())
+    }
+}
+
+/// `changed` runs when the library gets its first collage or loses its last,
+/// for the compact rail, which shows the same destinations.
+pub(crate) fn connect_has_collages_changed(
+    scrolled: &gtk::ScrolledWindow,
+    changed: Rc<dyn Fn()>,
+) {
+    unsafe { scrolled.set_data(HAS_COLLAGES_CHANGED_KEY, changed) };
+}
+
+/// Remember whether there are collages. True when that is news.
+fn set_has_collages(scrolled: &gtk::ScrolledWindow, has: bool) -> bool {
+    let before = has_collages(scrolled);
+    unsafe { scrolled.set_data(HAS_COLLAGES_KEY, has) };
+    if before == has {
+        return false;
+    }
+    let changed = unsafe {
+        (scrolled.data::<Rc<dyn Fn()>>(HAS_COLLAGES_CHANGED_KEY))
+            .map(|changed| changed.as_ref().clone())
+    };
+    if let Some(changed) = changed {
+        changed();
+    }
+    true
 }
 
 fn sidebar_visibility(scrolled: &gtk::ScrolledWindow) -> SidebarVisibility {
@@ -1768,6 +1817,7 @@ fn apply_library_visibility(scrolled: &gtk::ScrolledWindow, visibility: SidebarV
             }
             SidebarFilter::RecentlyAdded => visibility.recently_added,
             SidebarFilter::History => visibility.history,
+            SidebarFilter::Collages => visibility.collages && has_collages(scrolled),
             _ => true,
         };
         row.set_visible(visible);
@@ -1781,6 +1831,7 @@ fn populate_library(
     on_clear_history: &Rc<dyn Fn()>,
     scrolled: &gtk::ScrolledWindow,
 ) {
+    set_has_collages(scrolled, counts.collages > 0);
     append_filter(
         list,
         "image-x-generic-symbolic",
@@ -1823,6 +1874,16 @@ fn populate_library(
         on_unavailable,
     );
     attach_history_context_menu(&history, on_clear_history.clone());
+    append_filter(
+        list,
+        crate::toolbar_action::icons::COLLAGE,
+        "Collages",
+        None,
+        Some(counts.collages),
+        SidebarFilter::Collages,
+        false,
+        on_unavailable,
+    );
 }
 
 fn append_rating_section(parent: &gtk::ListBox, counts: [i64; 5], scrolled: &gtk::ScrolledWindow) {

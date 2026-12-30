@@ -33,7 +33,10 @@ pub(super) struct Target {
 fn is_stop(page: SidebarFilter) -> bool {
     !matches!(
         page,
-        SidebarFilter::Library | SidebarFilter::Albums | SidebarFilter::History
+        SidebarFilter::Library
+            | SidebarFilter::Albums
+            | SidebarFilter::Collages
+            | SidebarFilter::History
     )
 }
 

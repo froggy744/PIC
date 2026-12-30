@@ -23,9 +23,9 @@ pub(super) struct PanelInputs<'a> {
 }
 
 /// The header Filters toggle is offered where photos can be filtered, except
-/// on the Library home, editor and collage pages.
+/// on the Library home, Collages, editor and collage pages.
 pub(super) fn toggle_shown(page: &str) -> bool {
-    !matches!(page, "library" | "edit" | "collage")
+    !matches!(page, "library" | "collages" | "edit" | "collage")
 }
 
 /// Whether the filter panel takes space above the gallery or the viewer.

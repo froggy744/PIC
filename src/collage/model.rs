@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::db::CollageKey;
 use crate::photo_object::PhotoObject;
 
 #[derive(Clone, Debug)]
@@ -838,6 +839,7 @@ impl CollageProject {
         CollageDraft {
             version: COLLAGE_DRAFT_VERSION,
             saved_photo_id: None,
+            saved_draft_id: None,
             layout: self.layout,
             orientation: self.orientation,
             aspect: self.aspect,
@@ -978,6 +980,9 @@ pub struct CollageDraft {
     pub version: u32,
     #[serde(default)]
     pub saved_photo_id: Option<i64>,
+    /// The `collage_drafts` row of a collage that was never exported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_draft_id: Option<i64>,
     pub layout: LayoutKind,
     pub orientation: CollageOrientation,
     pub aspect: AspectRatio,
@@ -1015,6 +1020,19 @@ pub fn draft_to_json(project: &CollageProject) -> String {
 }
 
 impl CollageDraft {
+    /// Where the collage is stored, if it is.
+    pub fn key(&self) -> Option<CollageKey> {
+        (self.saved_photo_id.map(CollageKey::Exported))
+            .or(self.saved_draft_id.map(CollageKey::Draft))
+    }
+
+    pub fn set_key(&mut self, key: CollageKey) {
+        (self.saved_photo_id, self.saved_draft_id) = match key {
+            CollageKey::Exported(id) => (Some(id), None),
+            CollageKey::Draft(id) => (None, Some(id)),
+        };
+    }
+
     /// The one JSON form of a draft, for the settings key and the saved
     /// collage alike.
     pub fn to_json(&self) -> String {

@@ -54,6 +54,7 @@ fn rewrite_stored_paths(connection: &Connection, old: &Path, new: &Path) -> Resu
         ("folders", "path"),
         ("settings", "value"),
         ("collage_projects", "draft"),
+        ("collage_drafts", "draft"),
         ("albums", "rules"),
         ("album_sets", "rules"),
     ] {

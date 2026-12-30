@@ -1069,7 +1069,11 @@ impl Gallery {
                 ((photo.width(),photo.height())!=(updated.width.unwrap_or_default(),updated.height.unwrap_or_default()) || photo.rotation()!=updated.rotation) {
                 self.sectioned_folder.invalidate_geometry();
             }
+            let same_date = photo.with_taken_at(|taken| taken == updated.taken_at.as_deref());
             photo.set_from_photo(updated);
+            if !same_date {
+                self.sectioned_folder.headings.borrow_mut().clear();
+            }
         }
     }
 

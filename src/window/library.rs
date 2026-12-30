@@ -711,9 +711,11 @@ fn sort_folder_stream(
         .map(|(index, folder_id)| (*folder_id, index))
         .collect::<std::collections::HashMap<_, _>>();
     sort_photos_within(photos, sort, |photo| {
-        rank.get(&photo.folder_id.unwrap_or_default())
-            .copied()
-            .unwrap_or(usize::MAX)
+        let rank = rank.get(&photo.folder_id.unwrap_or_default()).copied();
+        // Photos the library keeps without a folder come last, by their path's.
+        let folder = std::path::Path::new(&photo.path).parent();
+        let folder = folder.filter(|_| rank.is_none()).map(|path| path.to_path_buf());
+        (rank.unwrap_or(usize::MAX), folder)
     });
 }
 
@@ -1105,12 +1107,19 @@ mod photo_action_tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
-        fn header(gallery: &grid::Gallery) -> Option<gtk::Label> {
+        fn title(widget: &gtk::Widget) -> Option<gtk::Label> {
+            if widget.has_css_class("group-title") { return widget.clone().downcast().ok(); }
+            let mut child = widget.first_child();
+            while let Some(widget) = child {
+                if let Some(label) = title(&widget) { return Some(label); }
+                child = widget.next_sibling();
+            }
+            None
+        }
+        fn header(gallery: &grid::Gallery) -> Option<gtk::Widget> {
             let mut child = gallery.folder_sectioned_root.first_child();
             while let Some(widget) = child {
-                if let Ok(label) = widget.clone().downcast::<gtk::Label>() {
-                    if label.text().contains("DCIM") { return Some(label); }
-                }
+                if title(&widget).is_some_and(|label| label.text().contains("DCIM")) { return Some(widget); }
                 child = widget.next_sibling();
             }
             None
@@ -1321,6 +1330,26 @@ mod photo_action_tests {
                 (Some(2), "b.jpg".to_string()),
             ]
         );
+    }
+
+    /// Saved collages: each folder they are in gets one heading, at the end.
+    #[test]
+    fn photos_without_a_library_folder_come_last_one_folder_at_a_time() {
+        let mut photos = ["/P/b.jpg", "/D/c.jpg", "/P/a.jpg"]
+            .map(|path| photo(path, None, None, None, None))
+            .to_vec();
+        photos.push(photo_in_folder("/root/z.jpg", 1, "/root"));
+        sort_folder_stream(
+            &mut photos,
+            &[folder(1, "/root", "root", None, true)],
+            PhotoSort {
+                field: SortField::Name,
+                direction: SortDirection::Ascending,
+            },
+            crate::sidebar::FolderDisplayMode::Tree,
+        );
+        let paths: Vec<_> = photos.iter().map(|photo| photo.path.as_str()).collect();
+        assert_eq!(paths, ["/root/z.jpg", "/D/c.jpg", "/P/a.jpg", "/P/b.jpg"]);
     }
 
     #[test]

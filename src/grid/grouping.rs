@@ -231,34 +231,13 @@ impl Gallery {
     }
 
     fn rebuild_group_ranges(&self) {
-        let mode = self.group_mode.get();
-        let date = self.group_date.get();
-        let photos = self.current_photos.borrow();
-
-        let mut ranges = Vec::<GroupRange>::new();
-        if mode != GroupMode::None {
-            for (index, photo) in photos.iter().enumerate() {
-                let label = group_label(photo, mode, date);
-                let folder_id = if mode == GroupMode::Folder {
-                    photo.folder_id()
-                } else {
-                    0
-                };
-                match ranges.last_mut() {
-                    Some(last) if last.label == label && last.folder_id == folder_id => {
-                        last.end = index + 1
-                    }
-                    _ => ranges.push(GroupRange {
-                        start: index,
-                        end: index + 1,
-                        label,
-                        folder_id,
-                    }),
-                }
-            }
-        }
-        self.group_ranges.replace(ranges);
-        if mode == GroupMode::Folder {
+        rebuild_group_ranges_for(
+            &self.current_photos,
+            &self.group_mode,
+            &self.group_date,
+            &self.group_ranges,
+        );
+        if self.group_mode.get() == GroupMode::Folder {
             self.sectioned_folder.refresh_model();
         }
     }
@@ -448,7 +427,13 @@ fn append_group_ranges_for(
         let label = group_label(photo, mode, date);
         let folder_id = if mode == GroupMode::Folder { photo.folder_id() } else { 0 };
         match ranges.last_mut() {
-            Some(last) if last.label == label && last.folder_id == folder_id => last.end = index + 1,
+            Some(last) if last.label == label && last.folder_id == folder_id
+                // Photos the library keeps without a folder share id 0.
+                && (mode != GroupMode::Folder || folder_id != 0
+                    || heading::folder_of(photo) == heading::folder_of(&photos[index - 1])) =>
+            {
+                last.end = index + 1
+            }
             _ => ranges.push(GroupRange { start: index, end: index + 1, label, folder_id }),
         }
     }
@@ -472,11 +457,11 @@ pub(crate) fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate)
         return photo.section().unwrap_or_default().to_owned();
     }
     if mode == GroupMode::Folder {
-        let folder_path = photo.folder_path().unwrap_or_default();
-        if folder_path.is_empty() {
-            return "Unknown Folder".to_string();
+        let folder = heading::folder_of(photo);
+        if folder.is_empty() {
+            return "Other locations".to_string();
         }
-        return crate::db::folder_name(&folder_path);
+        return crate::db::folder_name(&folder);
     }
 
     let value = match date {

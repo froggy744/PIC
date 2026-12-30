@@ -102,9 +102,10 @@ impl SectionedFolderView {
             self.group_ranges
                 .borrow()
                 .iter()
-                .map(|range| photo_wall_layout::PhotoWallSection {
+                .enumerate()
+                .map(|(section, range)| photo_wall_layout::PhotoWallSection {
                     photo_range: range.start..range.end,
-                    header_height: SECTIONED_HEADER_HEIGHT,
+                    header_height: self.heading_space(section).height(),
                 })
                 .collect::<Vec<_>>()
         } else {
@@ -297,7 +298,8 @@ impl SectionedFolderView {
             item.y
         };
         let height = if header {
-            SECTIONED_HEADER_HEIGHT
+            let section = &state.layout.sections[item.section];
+            section.first_photo_y - section.header_y
         } else {
             state.layout.rows[item.row].block_height
         };

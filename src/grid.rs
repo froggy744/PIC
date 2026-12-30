@@ -16,6 +16,8 @@ use crate::photo_object::PhotoObject;
 pub(crate) use folder_stream::StreamEffect;
 pub(crate) use calm_drag_widgets::CalmPage;
 use folder_stream::{Kept, KeptFolderStream, StreamEvent};
+use heading::{Heading, Space};
+use heading_widgets::HeadingWidget;
 use surface_layout::{
     section_index_for_photo, vertical_navigation_target, visible_section_span, GridLayout, Place,
     SurfaceLayout,
@@ -54,6 +56,8 @@ mod blank_picture;
 mod calm_drag;
 mod calm_drag_widgets;
 pub(crate) mod folder_stream;
+mod heading;
+mod heading_widgets;
 mod honeycomb;
 mod honeycomb_raster;
 mod honeycomb_surface;

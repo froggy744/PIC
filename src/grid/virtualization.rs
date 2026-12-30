@@ -1227,7 +1227,9 @@ impl Gallery {
         let line_height = f64::from(self.sectioned_folder.line_height());
         // The destination may not have been laid out yet.
         let (sections, _) =
-            GridLayout::stack(&ranges, columns, line_height, SECTIONED_HEADER_HEIGHT);
+            GridLayout::stack(&ranges, columns, line_height, |section| {
+                self.sectioned_folder.heading_space(section).height()
+            });
         let grid = SurfaceLayout::Grid(GridLayout {
             ranges: &ranges,
             sections: &sections,

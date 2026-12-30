@@ -145,6 +145,10 @@ impl PhotoObject {
         read(&self.imp().path.borrow())
     }
 
+    pub(crate) fn with_taken_at<R>(&self, read: impl FnOnce(Option<&str>) -> R) -> R {
+        read(self.imp().taken_at.borrow().as_deref())
+    }
+
     pub(crate) fn with_filename<R>(&self, read: impl FnOnce(&str) -> R) -> R {
         read(&self.imp().filename.borrow())
     }

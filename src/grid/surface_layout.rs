@@ -132,18 +132,19 @@ impl GridLayout<'_> {
         ranges: &[GroupRange],
         columns: u32,
         line_height: f64,
-        header_height: f64,
+        header_height: impl Fn(usize) -> f64,
     ) -> (Vec<PhotoWallSectionBounds>, f64) {
         let mut y = 0.0;
         let sections = ranges
             .iter()
-            .map(|range| {
+            .enumerate()
+            .map(|(section, range)| {
                 let lines = range
                     .end
                     .saturating_sub(range.start)
                     .div_ceil(columns.max(1) as usize);
                 let header_y = y;
-                let first_photo_y = header_y + header_height;
+                let first_photo_y = header_y + header_height(section);
                 y = first_photo_y + lines as f64 * line_height;
                 PhotoWallSectionBounds {
                     header_y,
@@ -325,7 +326,7 @@ mod tests {
     /// lines at 410, 510 and 610, ending at 710.
     fn with_grid(check: impl FnOnce(SurfaceLayout<'_>)) {
         let ranges = ranges(&[5, 5, 12]);
-        let (sections, height) = GridLayout::stack(&ranges, 3, 100.0, 70.0);
+        let (sections, height) = GridLayout::stack(&ranges, 3, 100.0, |_| 70.0);
         assert_eq!(height, 710.0);
         check(SurfaceLayout::Grid(GridLayout {
             ranges: &ranges,

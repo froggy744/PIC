@@ -1,4 +1,3 @@
-const SECTIONED_HEADER_HEIGHT: f64 = 70.0;
 const SECTIONED_SIDE_MARGIN: f64 = 20.0;
 const SECTIONED_OVERSCAN_PX: f64 = 320.0;
 const SECTIONED_TILE_POOL_CAP: usize = 180;
@@ -107,8 +106,10 @@ struct SectionedFolderView {
     total_height: Cell<f64>,
     live_tiles: RefCell<HashMap<u32, SectionedFolderTile>>,
     tile_pool: RefCell<VecDeque<SectionedFolderTile>>,
-    live_headers: RefCell<HashMap<usize, gtk::Label>>,
-    header_pool: RefCell<VecDeque<gtk::Label>>,
+    live_headers: RefCell<HashMap<usize, HeadingWidget>>,
+    header_pool: RefCell<VecDeque<HeadingWidget>>,
+    /// What the headings say, by section, while its photos stay the same.
+    headings: RefCell<HashMap<usize, (std::ops::Range<usize>, Heading)>>,
     live_pair_buttons: RefCell<HashMap<usize, gtk::Button>>,
     pair_button_pool: RefCell<VecDeque<gtk::Button>>,
     selection_anchor: Rc<Cell<Option<u32>>>,
@@ -228,6 +229,7 @@ impl SectionedFolderView {
             tile_pool: RefCell::new(VecDeque::new()),
             live_headers: RefCell::new(HashMap::new()),
             header_pool: RefCell::new(VecDeque::new()),
+            headings: RefCell::new(HashMap::new()),
             live_pair_buttons: RefCell::new(HashMap::new()),
             pair_button_pool: RefCell::new(VecDeque::new()),
             selection_anchor: Rc::new(Cell::new(None)),
@@ -669,13 +671,45 @@ impl SectionedFolderView {
             &self.group_ranges.borrow(),
             columns,
             f64::from(row_height_px),
-            SECTIONED_HEADER_HEIGHT,
+            |section| self.heading_space(section).height(),
         );
         self.geometry.replace(geometry);
         self.geometry_width.set(width);
         self.geometry_columns.set(columns);
         self.geometry_row_height.set(row_height_px);
         self.total_height.set(height.max(1.0));
+    }
+
+    /// The room around a heading. A Grid tile keeps a margin around itself,
+    /// and as much again under its filename; a wall's photos do not.
+    fn heading_space(&self, section: usize) -> Space {
+        if self.is_wall() {
+            return Space::of(section, 0.0, 0.0);
+        }
+        let margin = f64::from(FOLDER_ITEM_MARGIN);
+        let name = if self.show_file_names.get() { margin } else { 0.0 };
+        Space::of(section, margin + name, margin)
+    }
+
+    /// What the heading of `section` says. Kept, as its dates come from every
+    /// photo of the group and this runs for every frame of a scroll.
+    fn heading(&self, section: usize, range: &GroupRange) -> Heading {
+        let photos = range.start..range.end;
+        if let Some((kept, heading)) = self.headings.borrow().get(&section) {
+            if *kept == photos && heading.title == range.label {
+                return heading.clone();
+            }
+        }
+        let heading = self
+            .current_photos
+            .borrow()
+            .get(photos.clone())
+            .map(|group| heading::heading(&range.label, self.group_mode.get(), group))
+            .unwrap_or_default();
+        self.headings
+            .borrow_mut()
+            .insert(section, (photos, heading.clone()));
+        heading
     }
 
     /// Ask the current layout where photos are.
@@ -1111,11 +1145,11 @@ impl SectionedFolderView {
                 .filter(|index| !wanted_headers.contains(index))
                 .collect::<Vec<_>>();
             for index in stale_headers {
-                if let Some(label) = self.live_headers.borrow_mut().remove(&index) {
-                    self.root.remove(&label);
+                if let Some(header) = self.live_headers.borrow_mut().remove(&index) {
+                    self.root.remove(&header.root);
                     let mut pool = self.header_pool.borrow_mut();
                     if pool.len() < SECTIONED_HEADER_POOL_CAP {
-                        pool.push_back(label);
+                        pool.push_back(header);
                     }
                 }
                 if let Some(button) = self.live_pair_buttons.borrow_mut().remove(&index) {
@@ -1133,13 +1167,15 @@ impl SectionedFolderView {
         // (the smallest zoom levels clamp the column count, so a lot of width
         // is left over in fullscreen), and a margin-pinned title slid away
         // from its own row as the window or zoom level changed (issue #104).
-        let (heading_x, _) = if self.is_wall() {
-            (SECTIONED_SIDE_MARGIN, 4.0)
-        } else {
-            self.horizontal_grid_metrics(width)
+        // Photo Wall and Honeycomb run to the window's edge, where a heading
+        // would touch it.
+        let (heading_x, heading_margin) = match self.layout_mode.get() {
+            PhotoLayout::Masonry => (masonry_layout::MASONRY_GAP as f64, 0),
+            _ if self.is_wall() => (SECTIONED_SIDE_MARGIN, 0),
+            _ => (self.horizontal_grid_metrics(width).0, FOLDER_ITEM_MARGIN),
         };
         let heading_width =
-            (width - heading_x.ceil() as i32 - FOLDER_ITEM_MARGIN - SECTIONED_SIDE_MARGIN as i32)
+            (width - heading_x.ceil() as i32 - heading_margin - SECTIONED_SIDE_MARGIN as i32)
                 .max(1);
         for section_index in wanted_headers {
             let existing = {
@@ -1147,47 +1183,35 @@ impl SectionedFolderView {
                 live.get(&section_index).cloned()
             };
             let header_was_existing = existing.is_some();
-            let label = if let Some(label) = existing {
-                label
+            let header = if let Some(header) = existing {
+                header
             } else {
-                let label = self
-                    .header_pool
-                    .borrow_mut()
-                    .pop_front()
-                    .unwrap_or_else(|| {
-                        let label = gtk::Label::new(None);
-                        label.set_xalign(0.0);
-                        label.set_yalign(0.5);
-                        // Same margin as the tiles: the heading is placed at the
-                        // column position, and GTK offsets a child by its margin.
-                        label.set_margin_start(FOLDER_ITEM_MARGIN);
-                        label.add_css_class("section-heading");
-                        label.add_css_class("folder-section-heading");
-                        label
-                    });
-                let range = &ranges[section_index];
-                label.set_text(&section_heading(&range.label, range.end.saturating_sub(range.start)));
-                self.root.put(&label, heading_x, 0.0);
+                let pooled = self.header_pool.borrow_mut().pop_front();
+                let header = pooled.unwrap_or_else(HeadingWidget::new);
+                self.root.put(&header.root, heading_x, 0.0);
                 self.live_headers
                     .borrow_mut()
-                    .insert(section_index, label.clone());
-                label
+                    .insert(section_index, header.clone());
+                header
             };
-            // Headers survive a photo-model refresh so a focused pair toggle
-            // keeps its allocation and focus. Refresh its count in place.
             let range = &ranges[section_index];
-            label.set_text(&section_heading(&range.label, range.end.saturating_sub(range.start)));
-            label.set_size_request(heading_width, SECTIONED_HEADER_HEIGHT as i32);
-            if !self.reflow_active.get() || !header_was_existing {
-                self.root
-                    .move_(&label, heading_x, geometry[section_index].header_y);
-            }
-
-            let range = &ranges[section_index];
+            let space = self.heading_space(section_index);
+            let heading_y = geometry[section_index].header_y + space.above;
             let show_pair_toggle = self
                 .raw_jpeg_pair_folders
                 .borrow()
                 .contains(&range.folder_id);
+            // Headers survive a photo-model refresh so a focused pair toggle
+            // keeps its allocation and focus. Refresh the words in place.
+            let text_width = if show_pair_toggle { heading_width - 80 } else { heading_width };
+            header.show(&self.heading(section_index, range), text_width.max(1));
+            // Same margin as the tiles: the heading is placed at the column
+            // position, and GTK offsets a child by its margin.
+            header.root.set_margin_start(heading_margin);
+            if !self.reflow_active.get() || !header_was_existing {
+                self.root.move_(&header.root, heading_x, heading_y);
+            }
+
             let existing_button = {
                 let live = self.live_pair_buttons.borrow();
                 live.get(&section_index).cloned()
@@ -1249,7 +1273,7 @@ impl SectionedFolderView {
                 self.root.move_(
                     &button,
                     heading_x + f64::from((heading_width - 68).max(0)),
-                    geometry[section_index].header_y + 20.0,
+                    heading_y + (heading::TEXT_HEIGHT - 30.0) / 2.0,
                 );
             }
         }
@@ -1333,6 +1357,7 @@ impl SectionedFolderView {
         for (_, tile) in live {
             self.retire_tile(tile);
         }
+        self.headings.borrow_mut().clear();
         // Keep the bounded header/button set alive. Removing the focused
         // RAW/JPEG button makes GTK move focus and scroll while the model is
         // rebuilt. refresh() updates labels and recycles only offscreen rows.
@@ -1412,14 +1437,13 @@ impl SectionedFolderView {
                     .old_geometry
                     .iter()
                     .enumerate()
-                    // A header is visible when any part of its 70 px box
+                    // A header is visible when any part of its box
                     // overlaps the viewport. Checking only header_y missed
                     // partially clipped titles at the top edge and caused the
                     // zoom path to fall back to a photo anchor, making the
                     // visible title jump.
                     .filter(|(_, geom)| {
-                        geom.header_y < bottom
-                            && geom.header_y + f64::from(SECTIONED_HEADER_HEIGHT) > top
+                        geom.header_y < bottom && geom.first_photo_y > top
                     })
                     .min_by(|(_, a), (_, b)| {
                         (a.header_y - top)
@@ -1776,7 +1800,7 @@ impl SectionedFolderView {
         ranges.iter().zip(geometry.iter()).enumerate()
             .filter_map(|(section, (range, geom))| {
                 let offset = geom.header_y - scroll_y;
-                (offset + SECTIONED_HEADER_HEIGHT > 0.0 && offset < page)
+                (geom.first_photo_y > scroll_y && offset < page)
                     .then_some((section, range.folder_id, offset))
             })
             .min_by(|left, right| {
@@ -2093,7 +2117,7 @@ impl SectionedFolderView {
         self.refresh();
 
         let row_height = if header {
-            SECTIONED_HEADER_HEIGHT
+            heading::TEXT_HEIGHT
         } else {
             f64::from(self.line_height())
         };
@@ -2463,21 +2487,9 @@ impl Gallery {
 
 }
 
-/// A section heading: its name and how many photos it holds.
-fn section_heading(label: &str, count: usize) -> String {
-    let noun = if count == 1 { "photo" } else { "photos" };
-    format!("{label}   ·   {count} {noun}")
-}
-
 #[cfg(test)]
 mod section_lookup_tests {
     use super::*;
-
-    #[test]
-    fn section_heading_says_photo_for_one() {
-        assert_eq!(section_heading("Today", 1), "Today   ·   1 photo");
-        assert_eq!(section_heading("Today", 3), "Today   ·   3 photos");
-    }
 
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
@@ -3034,7 +3046,7 @@ mod section_lookup_tests {
                     .live_headers
                     .borrow()
                     .values()
-                    .map(|header| view.root.child_position(header).0)
+                    .map(|header| view.root.child_position(&header.root).0)
                     .fold(f64::INFINITY, f64::min);
                 let current = (tiles_x, heading_x);
                 if current == last {

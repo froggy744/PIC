@@ -67,6 +67,30 @@ fn date_browser_subset_reuses_objects_and_preserves_selection() {
     assert_eq!(gallery.photo_objects().len(), 3);
 }
 
+/// Photos without a library folder all have folder id 0, so two folders of the
+/// same name would have become one.
+#[test]
+fn folders_of_the_same_name_keep_their_own_heading() {
+    let photos = ["/a/Trip/1.jpg", "/a/Trip/2.jpg", "/b/Trip/3.jpg"]
+        .map(|path| {
+            glib::Object::builder::<PhotoObject>()
+                .property("path", path)
+                .build()
+        })
+        .to_vec();
+    let ranges = Rc::default();
+    rebuild_group_ranges_for(
+        &Rc::new(RefCell::new(photos)),
+        &Rc::new(Cell::new(GroupMode::Folder)),
+        &Rc::new(Cell::new(GroupDate::Taken)),
+        &ranges,
+    );
+    let shown: Vec<_> = (ranges.borrow().iter())
+        .map(|range| (range.label.clone(), range.start..range.end))
+        .collect();
+    assert_eq!(shown, [("Trip".to_owned(), 0..2), ("Trip".to_owned(), 2..3)]);
+}
+
 /// Sorted by when PIC added the photos, headed by the files' own dates, the
 /// headings were wrong and came back again and again.
 #[test]

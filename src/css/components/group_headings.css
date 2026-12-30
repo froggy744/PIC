@@ -1,0 +1,23 @@
+/* Group headings in the gallery (src/grid/heading_widgets.rs): the folder or
+ * date, and a line about it, beside a bar in the theme's accent colour.
+ *
+ * Sizes are the same in every theme and add up to `heading::TEXT_HEIGHT`. The
+ * text colour is each theme's own `.section-heading`. */
+.group-heading > .group-bar {
+  min-width: 3px;
+  margin-right: 11px;
+  background: @accent_bg_color;
+}
+.group-heading label.section-heading.group-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  min-height: 22px;
+}
+.group-heading label.section-heading.group-details {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  min-height: 16px;
+  opacity: 0.62;
+}

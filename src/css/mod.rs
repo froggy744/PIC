@@ -215,6 +215,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 8,
     );
 
+    // Group headings are the same size in every theme, over the platform's
+    // font sizes too; the themes give the colours.
+    let group_headings = gtk::CssProvider::new();
+    group_headings.load_from_string(include_str!("components/group_headings.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &group_headings,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 11,
+    );
+
     // Settings 2.0 (#284): window frame and Library Manager. Geometry over
     // theme layers; colours are named colours the themes set.
     let settings = gtk::CssProvider::new();

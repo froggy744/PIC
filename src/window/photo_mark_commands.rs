@@ -494,10 +494,8 @@ mod tests {
                 let mut labels = Vec::new();
                 let mut pending = vec![popover.upcast::<gtk::Widget>()];
                 while let Some(widget) = pending.pop() {
-                    if let Some(button) = widget.downcast_ref::<gtk::Button>() {
-                        if let Some(label) = button.label() {
-                            labels.push(label.to_string());
-                        }
+                    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                        labels.push(label.text().to_string());
                     }
                     let mut child = widget.first_child();
                     while let Some(next) = child {

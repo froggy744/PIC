@@ -490,6 +490,14 @@ Review: `mattpocock-skills:improve-codebase-architecture` on `src/collage/` (rep
 | 76 | Collage photo source: aspect and visual weight as plain values, computed once off the GTK thread | Worth exploring | merged 2026-12-11 (scope cut after measuring) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/editor.rs` |
 | 77 | One collage settings value; the draft is settings + arrangement, one serialiser, one `saved_photo_id` owner | Speculative | merged 2026-12-11 (narrowed) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/mod.rs`, `src/collage/editor.rs`, `src/db/history.rs` |
 
+## Candidate 154 (2026-12-30): gliding highlight, one right-click menu, sidebar dividers
+
+On `main` as `7e5be636`, `b1f8ce9a`, `567926e7` and the follow-up commit of the same day.
+
+- **Highlight and menus:** one highlight glides from row to row, instead of each row's own hover (`src/row_glide.rs`, `row_highlight.rs`, `right_click_menu.rs`): the sidebar's rows, all seven right-click menus, and the photo menu's Add to Album and Apply Preset lists. No glow: tried and declined by the owner. A theme may name its colour, `pic_row_highlight` (Studio and Scrapbook do). Each menu closes the way it did; the photo menu stays an overlay, not a popover. The compact rail's buttons keep their plain hover.
+- **Dividers:** a third one, between Library and Albums; a double click on any divider fits the section above it. F8 goes from divider to divider and back to the rows, Up and Down move the one it is on. `GtkPaned`'s own F8 never worked here: the sidebar takes the arrow keys first.
+- **Fixed with it:** folder counts, and album counts in a library without Smart Albums, stayed too high after Delete; clicking the sidebar row that is already selected did not end a search; End in a menu longer than the window lit the row that scrolled under the resting pointer, and Enter chose that one.
+
 ## Candidates 141 to 147 (2026-12-26): library switch, menus, search, screensaver
 
 On `main`. Display tests: `a_library_switch_ends_open_work_in_its_own_library` (141) and `a_library_switch_or_clear_reaches_every_surface` (142 to 145), both in `src/window/library_settings.rs`.

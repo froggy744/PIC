@@ -10,6 +10,7 @@
 //! and Properties are rewritten or cleared, whether the Library and album
 //! counts are recounted, and whether the photos being browsed change.
 
+use super::album_list::AlbumChange;
 use super::photo_marks::Membership;
 use super::photo_sort::{self, Reorder};
 use super::{PropertiesSurface, SortField};
@@ -77,8 +78,10 @@ pub(super) struct FanOut {
     pub(super) shown: Shown,
     /// Recount the sidebar's Library counts.
     pub(super) library_counts: bool,
+    /// Recount the sidebar's folder rows.
+    pub(super) folder_counts: bool,
     /// Recount the Smart Albums (batched by the album list).
-    pub(super) album_counts: bool,
+    pub(super) album_counts: Option<AlbumChange>,
     pub(super) membership: Membership,
     /// What the change does to the Folder stream kept while other photos are
     /// shown.
@@ -145,10 +148,17 @@ pub(super) fn plan(kind: ChangeKind, view: &ChangeView) -> FanOut {
             kind,
             ChangeKind::Marks(_) | ChangeKind::Trashed | ChangeKind::Recipes { more_coming: false }
         ),
-        album_counts: !matches!(
+        // Removed is a removed folder, whose rows are rebuilt with it.
+        folder_counts: kind == ChangeKind::Trashed,
+        album_counts: (!matches!(
             kind,
             ChangeKind::Indexed | ChangeKind::Recipes { more_coming: true }
-        ),
+        ))
+        .then_some(if kind == ChangeKind::Trashed {
+            AlbumChange::PhotosTrashed
+        } else {
+            AlbumChange::PhotosChanged
+        }),
         membership,
         // Whatever narrows or orders the stream does the same to the view
         // shown, except in History, which has its own sort. A scan can also
@@ -245,10 +255,11 @@ mod tests {
         ] {
             let fan_out = plan(kind, &change);
             assert_eq!(
-                (fan_out.library_counts, fan_out.album_counts),
+                (fan_out.library_counts, fan_out.album_counts.is_some()),
                 (library, albums),
                 "{kind:?}"
             );
+            assert_eq!(fan_out.folder_counts, kind == Trashed, "{kind:?}");
         }
     }
 
@@ -368,7 +379,7 @@ mod tests {
         let change = view(&edited, None);
         let part = plan(Recipes { more_coming: true }, &change);
         assert_eq!(
-            (part.shown, part.album_counts, part.membership),
+            (part.shown, part.album_counts.is_some(), part.membership),
             (
                 Shown::Refresh(PropertiesSurface::Gallery),
                 false,
@@ -383,7 +394,7 @@ mod tests {
             },
         );
         assert_eq!(
-            (end.shown, end.album_counts, end.membership),
+            (end.shown, end.album_counts.is_some(), end.membership),
             (Shown::Keep, true, Rebuild)
         );
     }

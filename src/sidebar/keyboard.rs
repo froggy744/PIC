@@ -1,8 +1,10 @@
 //! Sidebar keyboard navigation: Up/Down between rows, Left/Right to collapse
 //! and expand folder branches, Tab to the grid, Shift+Tab through the
-//! sections, Tab from the grid back again, and the focused row's menu and rename.
+//! sections, Tab from the grid back again, the focused row's menu and rename,
+//! and F8 for the section dividers.
 
 use super::rows::{RowMenu, ROW_MENU_KEY};
+use super::section_layout::{dividers, move_divider};
 use super::*;
 
 /// Set the widget that receives focus when Tab leaves the sidebar.
@@ -82,6 +84,87 @@ fn handle_row_command(
     Some(glib::Propagation::Stop)
 }
 
+/// How far an arrow key moves a divider, in pixels.
+const DIVIDER_STEP: i32 = 10;
+
+/// F8 goes to the first section divider, then to the next, and from the last
+/// back to the rows. Up and Down move the divider it is on.
+fn handle_divider_key(
+    scrolled: &gtk::ScrolledWindow,
+    key: gtk::gdk::Key,
+    modifiers: gtk::gdk::ModifierType,
+) -> Option<glib::Propagation> {
+    use gtk::gdk::{Key, ModifierType};
+    let held = ModifierType::SHIFT_MASK | ModifierType::CONTROL_MASK | ModifierType::ALT_MASK;
+    if modifiers.intersects(held) {
+        return None;
+    }
+    let dividers = dividers(scrolled);
+    let current = dividers.iter().position(|(_, line)| line.is_focus());
+    match (key, current) {
+        (Key::F8, _) => {
+            if let Some((_, line)) = dividers.get(current.map_or(0, |current| current + 1)) {
+                focus_divider(line);
+            } else {
+                focus_rows(scrolled);
+            }
+        }
+        (Key::Up | Key::KP_Up, Some(current)) => {
+            move_divider(scrolled, dividers[current].0, -DIVIDER_STEP);
+        }
+        (Key::Down | Key::KP_Down, Some(current)) => {
+            move_divider(scrolled, dividers[current].0, DIVIDER_STEP);
+        }
+        _ => return None,
+    }
+    Some(glib::Propagation::Stop)
+}
+
+/// A divider takes focus from F8 only, never from Tab or a click.
+fn focus_divider(line: &gtk::Widget) {
+    let Some(root) = line.root() else {
+        return;
+    };
+    line.set_focusable(true);
+    // Library's line is a GtkBox, whose grab_focus only looks for a child.
+    gtk::prelude::RootExt::set_focus(&root, Some(line));
+    // Not the line's own has-focus: that also ends with the window's.
+    let handler = Rc::new(Cell::new(None));
+    let id = root.connect_notify_local(Some("focus-widget"), {
+        let (handler, line) = (handler.clone(), line.downgrade());
+        move |root, _| {
+            let line = line.upgrade();
+            if line.as_ref().is_some_and(|line| line.is_focus()) {
+                return;
+            }
+            if let Some(line) = line {
+                line.set_focusable(false);
+            }
+            if let Some(id) = handler.take() {
+                root.disconnect(id);
+            }
+        }
+    });
+    handler.set(Some(id));
+}
+
+/// Focus the row being browsed, or the first one.
+fn focus_rows(scrolled: &gtk::ScrolledWindow) {
+    let sections = navigation_sections(scrolled);
+    let active = sections
+        .iter()
+        .find(|(list, rows)| list.selected_row().is_some_and(|row| rows.contains(&row)));
+    if let Some((list, rows)) = active.or(sections.first()) {
+        let row = list
+            .selected_row()
+            .filter(|row| rows.contains(row))
+            .or_else(|| rows.first().cloned());
+        if let Some(row) = row {
+            focus_row(list, &row);
+        }
+    }
+}
+
 pub(super) fn handle_keyboard_navigation(
     scrolled: &gtk::ScrolledWindow,
     key: gtk::gdk::Key,
@@ -89,6 +172,9 @@ pub(super) fn handle_keyboard_navigation(
 ) -> glib::Propagation {
     if focus_in_row_menu(scrolled.root().and_then(|root| root.focus())) {
         return glib::Propagation::Proceed;
+    }
+    if let Some(propagation) = handle_divider_key(scrolled, key, modifiers) {
+        return propagation;
     }
     if let Some(propagation) = handle_row_command(scrolled, key, modifiers) {
         return propagation;
@@ -353,19 +439,7 @@ pub(super) fn return_to_sidebar(
     if tab_key(key, modifiers).is_none() {
         return glib::Propagation::Proceed;
     }
-    let sections = navigation_sections(sidebar);
-    let active = sections
-        .iter()
-        .find(|(list, rows)| list.selected_row().is_some_and(|row| rows.contains(&row)));
-    if let Some((list, rows)) = active.or(sections.first()) {
-        let row = list
-            .selected_row()
-            .filter(|row| rows.contains(row))
-            .or_else(|| rows.first().cloned());
-        if let Some(row) = row {
-            focus_row(list, &row);
-        }
-    }
+    focus_rows(sidebar);
     glib::Propagation::Stop
 }
 

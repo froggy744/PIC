@@ -1376,7 +1376,7 @@ fn rating_rows_are_independent_sidebar_destinations() {
         &noop,
         &sidebar,
     );
-    connect_filter_list(&main_list, on_filter, syncing);
+    connect_filter_list(&main_list, on_filter, syncing, &Rc::default());
 
     let header = row_for_filter(&main_list, SidebarFilter::Ratings).unwrap();
     assert_eq!(
@@ -1708,4 +1708,95 @@ fn a_saved_library_height_shows_and_gives_way_in_a_short_window() {
     settle_sidebar_layout(&sidebar);
     assert_eq!(scroll.height(), all_rows + 70, "the room came back");
     window.close();
+}
+
+/// F8 goes from divider to divider and back to the rows; Up and Down move the
+/// one it is on, and save it.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn f8_and_the_arrows_move_every_divider() {
+    use gtk::gdk::{Key, ModifierType};
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(true);
+    set_section_heights(&sidebar, SectionHeights::saved(Some(100), Some(120)));
+    let saved = Rc::new(Cell::new(SectionHeights::default()));
+    connect_section_heights_changed(&sidebar, {
+        let saved = saved.clone();
+        Rc::new(move |heights| saved.set(heights))
+    });
+    let window = gtk::Window::new();
+    window.set_default_size(340, 1000);
+    window.set_child(Some(&sidebar));
+    window.present();
+    settle_sidebar_layout(&sidebar);
+    let library = stored_widget::<gtk::ScrolledWindow>(&sidebar, LIBRARY_SCROLL_KEY).unwrap();
+    let all_rows = library.height();
+    let press = |key| {
+        let handled = handle_keyboard_navigation(&sidebar, key, ModifierType::empty());
+        assert_eq!(handled, glib::Propagation::Stop);
+        settle_sidebar_layout(&sidebar);
+    };
+
+    press(Key::F8);
+    press(Key::Up);
+    assert_eq!(saved.get().library, Some(all_rows - 10));
+    press(Key::F8);
+    press(Key::Down);
+    assert_eq!(saved.get().albums, Some(110));
+    press(Key::F8);
+    press(Key::Up);
+    assert_eq!(saved.get().shared, Some(130));
+    press(Key::F8);
+    assert!(
+        focused_navigation_row(&sidebar).is_some(),
+        "back to the rows"
+    );
+    window.close();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn new_folder_counts_show_on_the_rows_that_are_there() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(true);
+    let list = stored_widget::<gtk::ListBox>(&sidebar, FOLDER_LIST_KEY).unwrap();
+    let cached = || unsafe {
+        list.data::<Vec<Folder>>("picasa-folder-cache")
+            .unwrap()
+            .as_ref()
+            .clone()
+    };
+    let mut folders = cached();
+    for folder in &mut folders {
+        folder.photo_count = 7;
+    }
+    let row = folder_rows(&list).remove(0);
+    let text = |row: &gtk::ListBoxRow| unsafe {
+        let label = row.data::<gtk::Label>(FILTER_COUNT_LABEL_KEY).unwrap();
+        label.as_ref().text()
+    };
+    assert_ne!(text(&row), "7");
+    update_folder_counts(&sidebar, &folders);
+    assert_eq!(text(&row), "7");
+    assert_eq!(folder_rows(&list).first(), Some(&row), "the row stays");
+    assert!(cached().iter().all(|folder| folder.photo_count == 7));
+}
+
+/// The window ends a search on this: a selected row selects nothing new.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_click_on_the_selected_row_is_reported() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(true);
+    let list = stored_widget::<gtk::ListBox>(&sidebar, FOLDER_LIST_KEY).unwrap();
+    let row = folder_rows(&list).remove(0);
+    list.select_row(Some(&row));
+    let clicked = Rc::new(Cell::new(None));
+    connect_row_activated(&sidebar, {
+        let clicked = clicked.clone();
+        Rc::new(move |filter| clicked.set(Some(filter)))
+    });
+    list.emit_by_name::<()>("row-activated", &[&row]);
+    let filter = unsafe { *row.data::<SidebarFilter>("picasa-filter").unwrap().as_ref() };
+    assert_eq!(clicked.get(), Some(filter));
 }

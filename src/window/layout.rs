@@ -672,6 +672,22 @@
         &sidebar,
         SessionState::load(&*connection.borrow()).sections_open,
     );
+    // The row being browsed, clicked during a search: back to its photos, as
+    // for any other row.
+    {
+        let search_text = search_text.clone();
+        let destination_click = destination_click.clone();
+        let dismiss_drawer = dismiss_drawer.clone();
+        sidebar::connect_row_activated(
+            &sidebar,
+            Rc::new(move |filter| {
+                if !search_text.borrow().is_empty() {
+                    destination_click(filter);
+                    dismiss_drawer();
+                }
+            }),
+        );
+    }
     {
         let connection = connection.clone();
         sidebar::connect_sections_open_changed(

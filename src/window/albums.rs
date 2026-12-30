@@ -40,32 +40,61 @@ fn configure_infobar_album_menu(button: &gtk::MenuButton, context: PhotoActionCo
             context.clone(),
             selected_ids,
             Rc::new(|| {}),
-            Rc::new(|| {}),
         );
         context.info.present_album_picker(button, &picker);
     });
 }
 
+/// The Add to Album list. `after_existing_album` runs once the photos are in
+/// the chosen album.
 fn build_album_popover(
     context: PhotoActionContext,
     selected_ids: Rc<dyn Fn() -> Vec<i64>>,
-    dismiss_parent: Rc<dyn Fn()>,
     after_existing_album: Rc<dyn Fn()>,
 ) -> gtk::Popover {
     let popover = gtk::Popover::new();
-    let weak_popover = popover.downgrade();
-    let dismiss: Rc<dyn Fn()> = Rc::new(move || {
-        if let Some(popover) = weak_popover.upgrade() {
-            popover.popdown();
-        }
-        dismiss_parent();
-    });
-    popover.set_child(Some(&build_album_choices(
-        context,
-        selected_ids,
-        dismiss,
-        after_existing_album,
-    )));
+    let menu = RightClickMenu::fill_scrolling(&popover);
+    {
+        let context = context.clone();
+        let selected_ids = selected_ids.clone();
+        menu.item("New Album…", move || {
+            let parent: gtk::Widget = context.info.root.clone().upcast();
+            let photo_ids = selected_ids();
+            let context = context.clone();
+            // Present after the chooser has closed and released its focus.
+            glib::idle_add_local_once(move || {
+                show_create_album_dialog(parent, photo_ids, context);
+            });
+        });
+    }
+
+    // Destinations only: Smart Albums are read-only photo sources.
+    let albums = db::manual_albums(&context.connection.borrow()).unwrap_or_default();
+    if !albums.is_empty() {
+        menu.separator();
+    }
+    for album in albums {
+        let context = context.clone();
+        let selected_ids = selected_ids.clone();
+        let after_existing_album = after_existing_album.clone();
+        menu.item(&album.name, move || {
+            let ids = selected_ids();
+            if ids.is_empty() {
+                return;
+            }
+            let added = db::add_photos_to_album(&context.connection.borrow(), album.id, &ids);
+            if let Err(error) = added {
+                show_error(
+                    context.info.root.upcast_ref(),
+                    "Could not add to album",
+                    &error.to_string(),
+                );
+                return;
+            }
+            albums_edited(&context);
+            after_existing_album();
+        });
+    }
     popover
 }
 
@@ -84,7 +113,7 @@ fn show_album_popover(
     selected_ids: Rc<dyn Fn() -> Vec<i64>>,
     after_existing_album: Rc<dyn Fn()>,
 ) -> gtk::Popover {
-    let popover = build_album_popover(context, selected_ids, Rc::new(|| {}), after_existing_album);
+    let popover = build_album_popover(context, selected_ids, after_existing_album);
     popover.set_parent(anchor);
     if let Some(rect) = pointing_to {
         popover.set_pointing_to(Some(rect));
@@ -93,79 +122,6 @@ fn show_album_popover(
     popover.connect_closed(crate::closed_popover::free);
     popover.popup();
     popover
-}
-
-fn build_album_choices(
-    context: PhotoActionContext,
-    selected_ids: Rc<dyn Fn() -> Vec<i64>>,
-    dismiss: Rc<dyn Fn()>,
-    after_existing_album: Rc<dyn Fn()>,
-) -> gtk::ScrolledWindow {
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    menu.set_margin_top(6);
-    menu.set_margin_bottom(6);
-    menu.set_margin_start(6);
-    menu.set_margin_end(6);
-
-    let new_album = gtk::Button::with_label("New Album…");
-    new_album.set_halign(gtk::Align::Fill);
-    new_album.add_css_class("flat");
-    let new_context = context.clone();
-    let new_selection = selected_ids.clone();
-    let dismiss_for_new = dismiss.clone();
-    new_album.connect_clicked(move |_| {
-        dismiss_for_new();
-        let parent: gtk::Widget = new_context.info.root.clone().upcast();
-        let photo_ids = new_selection();
-        let context = new_context.clone();
-        // Present after the chooser has closed and released its focus.
-        glib::idle_add_local_once(move || {
-            show_create_album_dialog(parent, photo_ids, context);
-        });
-    });
-    menu.append(&new_album);
-
-    // Destinations only: Smart Albums are read-only photo sources.
-    let albums = db::manual_albums(&context.connection.borrow()).unwrap_or_default();
-    if !albums.is_empty() {
-        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    }
-    for album in albums {
-        let item = gtk::Button::with_label(&album.name);
-        item.set_halign(gtk::Align::Fill);
-        item.add_css_class("flat");
-        let item_context = context.clone();
-        let item_selection = selected_ids.clone();
-        let dismiss_for_item = dismiss.clone();
-        let after_existing_album_for_item = after_existing_album.clone();
-        item.connect_clicked(move |_| {
-            dismiss_for_item();
-            let ids = item_selection();
-            if ids.is_empty() {
-                return;
-            }
-            if let Err(error) =
-                db::add_photos_to_album(&item_context.connection.borrow(), album.id, &ids)
-            {
-                show_error(
-                    item_context.info.root.upcast_ref(),
-                    "Could not add to album",
-                    &error.to_string(),
-                );
-                return;
-            }
-            albums_edited(&item_context);
-            after_existing_album_for_item();
-        });
-        menu.append(&item);
-    }
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_propagate_natural_width(true);
-    scroll.set_propagate_natural_height(true);
-    scroll.set_max_content_height(360);
-    scroll.set_child(Some(&menu));
-    scroll
 }
 
 fn show_create_album_dialog(parent: gtk::Widget, photo_ids: Vec<i64>, context: PhotoActionContext) {

@@ -11,6 +11,8 @@ use std::cell::Cell;
 
 /// How long a menu takes to appear, in seconds.
 const APPEAR: f64 = 0.125;
+/// A long list scrolls above this height, in pixels.
+const LONG_LIST: i32 = 360;
 
 /// What a key does in a menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +57,26 @@ impl RightClickMenu {
     /// Make `popover`, not open yet, a right-click menu without items.
     pub(crate) fn fill(popover: &gtk::Popover) -> Self {
         let list = RowGlide::for_items();
-        popover.add_css_class("right-click-menu");
         popover.set_child(Some(&list));
+        Self::with_list(popover, list)
+    }
+
+    /// The same for a list that may be long: it scrolls.
+    pub(crate) fn fill_scrolling(popover: &gtk::Popover) -> Self {
+        let list = RowGlide::for_items();
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroll.set_propagate_natural_width(true);
+        scroll.set_propagate_natural_height(true);
+        scroll.set_max_content_height(LONG_LIST);
+        list.wait_for_scroll(&scroll.vadjustment());
+        scroll.set_child(Some(&list));
+        popover.set_child(Some(&scroll));
+        Self::with_list(popover, list)
+    }
+
+    fn with_list(popover: &gtk::Popover, list: RowGlide) -> Self {
+        popover.add_css_class("right-click-menu");
         take_keys(&list, popover);
         popover.connect_map(appear);
         Self {

@@ -16,8 +16,10 @@ pub(super) enum AlbumChange {
     /// cover or new rules, or a folder holding album photos was removed.
     Edited,
     /// Photos changed in a way Smart Album rules may see (marks, tags,
-    /// edits, trash, imports, metadata indexing).
+    /// edits, imports, metadata indexing).
     PhotosChanged,
+    /// Photos went to the Trash: every album that held them has fewer.
+    PhotosTrashed,
     /// The browse scope changed (toolbar rating, metadata filters).
     BrowseChanged,
     /// The album appearance (theme, layout, covers) changed.
@@ -52,8 +54,8 @@ pub(super) struct AlbumRefresh {
 
 /// The refresh `change` needs. `home_shown`: the Albums home is the current
 /// destination (a hidden home is reloaded when it is shown). `has_smart`:
-/// the library has Smart Albums (slow to count; photo changes cannot move
-/// other albums' counts). `None`: nothing to refresh.
+/// the library has Smart Albums (slow to count; of the photo changes, only
+/// the Trash moves other albums' counts). `None`: nothing to refresh.
 pub(super) fn plan(change: AlbumChange, home_shown: bool, has_smart: bool) -> Option<AlbumRefresh> {
     let refresh = |sidebar, home, timing| {
         (sidebar || home).then_some(AlbumRefresh {
@@ -71,8 +73,11 @@ pub(super) fn plan(change: AlbumChange, home_shown: bool, has_smart: bool) -> Op
         AlbumChange::Edited | AlbumChange::Appearance | AlbumChange::LibraryOpened => {
             refresh(true, home_shown, now)
         }
-        AlbumChange::PhotosChanged if has_smart => refresh(true, home_shown, Timing::Batched),
+        AlbumChange::PhotosChanged | AlbumChange::PhotosTrashed if has_smart => {
+            refresh(true, home_shown, Timing::Batched)
+        }
         AlbumChange::PhotosChanged => None,
+        AlbumChange::PhotosTrashed => refresh(true, home_shown, Timing::Now),
         AlbumChange::BrowseChanged => refresh(false, home_shown, Timing::Worker),
         AlbumChange::Shown => refresh(false, true, now),
     }
@@ -205,8 +210,10 @@ mod tests {
             (Edited, true, false, r(true, true, Now)),
             (Edited, true, true, r(true, true, KnownThenWorker)),
             (PhotosChanged, true, true, r(true, true, Batched)),
+            (PhotosTrashed, false, false, r(true, false, Now)),
+            (PhotosTrashed, true, true, r(true, true, Batched)),
             (PhotosChanged, false, true, r(true, false, Batched)),
-            // Without Smart Albums photo changes move no album counts.
+            // Without Smart Albums only the Trash moves album counts.
             (PhotosChanged, true, false, None),
             (BrowseChanged, true, true, r(false, true, Worker)),
             // The sidebar counts whole albums; a hidden home reloads when shown.

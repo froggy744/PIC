@@ -243,10 +243,14 @@ impl RowGlide {
 
     fn pointer_moved(&self, in_window: Option<(f64, f64)>, x: f64, y: f64) {
         let imp = self.imp();
-        if in_window.is_some() && imp.in_window.replace(in_window) == in_window {
+        let before = imp.in_window.replace(in_window);
+        imp.pointer.set(Some((x, y)));
+        // The first report after a key may be the rows scrolling under a
+        // pointer that has rested since the menu opened.
+        let first = before.is_none() && imp.keyed.get();
+        if in_window.is_some() && (before == in_window || first) {
             return;
         }
-        imp.pointer.set(Some((x, y)));
         imp.keyed.set(false);
         self.look_under_pointer();
     }
@@ -405,5 +409,30 @@ mod tests {
         }
         assert_eq!(key_target(&[false, false], None, Next), None);
         assert_eq!(key_target(&[], None, Last), None);
+    }
+
+    /// End in a long menu scrolls it, and GTK reports the pointer, at rest
+    /// since the menu opened, on the row that came under it.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn a_resting_pointer_does_not_take_over_from_a_key() {
+        gtk::init().unwrap();
+        let glide = RowGlide::for_items();
+        let rows = ["First", "Last"].map(gtk::Button::with_label);
+        rows.iter().for_each(|row| glide.append(row));
+        let window = gtk::Window::new();
+        window.set_child(Some(&glide));
+        window.present();
+        while glide.height() == 0 {
+            glib::MainContext::default().iteration(true);
+        }
+        let pointer = |y: f64| glide.pointer_moved(Some((5.0, y)), 5.0, y);
+
+        glide.key_move(KeyMove::Last);
+        pointer(5.0);
+        assert_eq!(glide.current_item().as_ref(), Some(&rows[1]));
+        pointer(6.0);
+        assert_eq!(glide.current_item().as_ref(), Some(&rows[0]), "it moved");
+        window.close();
     }
 }

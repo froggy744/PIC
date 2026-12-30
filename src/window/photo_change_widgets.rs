@@ -14,8 +14,8 @@ use std::collections::HashSet;
 use super::photo_change::{self, ChangeKind, ChangeView, Shown};
 use super::photo_marks::{MarkChange, MarkPlan, Membership};
 use super::{
-    browse_scope, refresh_grid_after_change, reorder_folder_stream, AlbumChange, Front,
-    PhotoActionContext, PropertiesSurface,
+    browse_scope, refresh_grid_after_change, reorder_folder_stream, Front, PhotoActionContext,
+    PropertiesSurface,
 };
 use crate::db;
 use crate::grid::folder_stream::StreamEvent;
@@ -170,11 +170,18 @@ pub(super) fn photo_changed(context: &PhotoActionContext, change: PhotoChange) {
             }
         }
     }
-    if fan_out.album_counts {
-        context.albums.changed(AlbumChange::PhotosChanged);
+    if let Some(change) = fan_out.album_counts {
+        context.albums.changed(change);
     }
     if fan_out.library_counts {
         recount_library(&context.sidebar, &context.connection);
+    }
+    if fan_out.folder_counts {
+        if let Some(sidebar) = context.sidebar.borrow().as_ref() {
+            if let Ok(folders) = db::folder_rows(&context.connection.borrow()) {
+                sidebar::update_folder_counts(sidebar, &folders);
+            }
+        }
     }
 
     let gallery = context.gallery.borrow().upgrade();

@@ -77,6 +77,8 @@ paned.sidebar-section-paned > separator {
 }
 
 .sidebar-section-line:hover,
+.sidebar-section-line:focus,
+paned.sidebar-section-paned > separator:focus,
 paned.sidebar-section-paned > separator:hover {
   background-image:
     radial-gradient(circle 2.5px at 100% 50%, alpha(currentColor, 0.6) 70%, transparent 100%),

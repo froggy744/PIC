@@ -1,5 +1,5 @@
 use crate::delete_setting::Place;
-use crate::right_click_menu::{self, MenuKey};
+use crate::right_click_menu::{self, MenuKey, RightClickMenu};
 use crate::row_glide::RowGlide;
 use gio::prelude::{AppInfoExt, SettingsExt};
 
@@ -193,31 +193,16 @@ fn show_preset_popover(
     presets: Vec<db::EditPreset>,
     ids: Vec<i64>,
 ) -> gtk::Popover {
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let popover = gtk::Popover::new();
+    let menu = RightClickMenu::fill_scrolling(&popover);
     for preset in presets {
-        let item = gtk::Button::with_label(&preset.name);
-        item.add_css_class("flat");
-        if let Some(label) = item.child().and_downcast::<gtk::Label>() {
-            label.set_xalign(0.0);
-        }
-        let (context, ids, popover) = (context.clone(), ids.clone(), popover.downgrade());
-        item.connect_clicked(move |_| {
-            if let Some(popover) = popover.upgrade() {
-                popover.popdown();
-            }
+        let (context, ids) = (context.clone(), ids.clone());
+        let name = preset.name.clone();
+        menu.item(&name, move || {
             let plan = BulkRecipePlan::Preset(preset.clone());
             start_bulk_recipe_update(&context, plan, ids.clone());
         });
-        list.append(&item);
     }
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_propagate_natural_height(true);
-    scroll.set_propagate_natural_width(true);
-    scroll.set_max_content_height(360);
-    scroll.set_child(Some(&list));
-    popover.set_child(Some(&scroll));
     popover.set_parent(host);
     popover.set_position(gtk::PositionType::Right);
     popover.set_pointing_to(row);
@@ -4130,7 +4115,7 @@ mod photo_actions_tests {
         let context = PhotoActionContext::for_tests(&connection);
 
         let popover =
-            build_album_popover(context, Rc::new(Vec::new), Rc::new(|| {}), Rc::new(|| {}));
+            build_album_popover(context, Rc::new(Vec::new), Rc::new(|| {}));
         let scroll = popover
             .child()
             .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok())

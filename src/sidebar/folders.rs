@@ -270,6 +270,39 @@ pub(super) fn restore_folder_scroll(scrolled: &gtk::ScrolledWindow, value: Optio
     });
 }
 
+/// Show new photo counts on the folder and Shared rows. The rows themselves
+/// stay as they are, with their focus, selection and scroll.
+pub fn update_folder_counts(scrolled: &gtk::ScrolledWindow, folders: &[Folder]) {
+    let counts: HashMap<i64, i64> = folders
+        .iter()
+        .map(|folder| (folder.id, folder.photo_count))
+        .collect();
+    for key in [FOLDER_LIST_KEY, SHARE_LIST_KEY] {
+        let Some(list) = stored_widget::<gtk::ListBox>(scrolled, key) else {
+            continue;
+        };
+        // Opening a branch makes its rows from this cache.
+        if let Some(mut cache) = unsafe { list.data::<Vec<Folder>>("picasa-folder-cache") } {
+            for folder in unsafe { cache.as_mut() } {
+                if let Some(count) = counts.get(&folder.id) {
+                    folder.photo_count = *count;
+                }
+            }
+        }
+        for row in folder_rows(&list) {
+            let filter = unsafe { row.data::<SidebarFilter>("picasa-filter") };
+            let Some(SidebarFilter::Folder(id)) = filter.map(|value| unsafe { *value.as_ref() })
+            else {
+                continue;
+            };
+            let label = unsafe { row.data::<gtk::Label>(FILTER_COUNT_LABEL_KEY) };
+            if let (Some(label), Some(count)) = (label, counts.get(&id)) {
+                unsafe { label.as_ref() }.set_text(&format_count(*count));
+            }
+        }
+    }
+}
+
 /// Reveal and scroll to an imported folder selected from search suggestions.
 pub fn scroll_to_folder(scrolled: &gtk::ScrolledWindow, folder_id: i64) {
     let Some(state) = sidebar_state(scrolled) else {

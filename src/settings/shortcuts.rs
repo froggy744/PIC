@@ -114,6 +114,8 @@ pub(crate) const SHORTCUTS: &[(&str, &[Row])] = &[
             ("Go to the photos", "Tab"),
             ("Next section", "<Shift>Tab"),
             ("Rename the album", "F2"),
+            ("Next divider between sections", "F8"),
+            ("Move the divider", "Up Down"),
             ("Menu of the row", "<Shift>F10 Menu"),
         ],
     ),

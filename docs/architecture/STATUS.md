@@ -72,7 +72,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 ## In progress
 
-- **154, the gliding highlight and one right-click menu** (owner, 2026-12-30): one highlight glides, instead of each row's own hover; no glow (tried and declined by the owner). A theme may name its colour, `pic_row_highlight` (Studio and Scrapbook do). Committed 2026-12-30: the sidebar's rows and all seven right-click menus. Each menu closes the way it did; the photo menu stays an overlay, not a popover. Reveal All's menu is now freed when it closes. The compact rail's buttons keep their plain hover. The same day the sidebar got a third divider, between Library and Albums; a double click on any divider fits the section above it.
+Nothing.
 
 ## Saved for later (owner, 2026-12-23)
 
@@ -83,8 +83,6 @@ Ideas and open checks after Find Similar Photos and Duplicates. None is started;
 - **Mark the best version:** choose one version as the one to show and keep.
 - **PIC Trash on network shares (after v1.0.9):** NFS and SMB have no Trash (`Operation not supported`; checked 2026-12-23 on the owner's server, whose settings are fine), so Delete is greyed out there until Settings > Folders allows it, and then erases for good after a question (`delete_setting.rs`, `plan_delete` in `window/photo_actions.rs`). Idea: move them to a "PIC Trash" folder on the same share, so they can be put back. PIC never writes in photo folders, so the owner must agree first. Overlaps parked 89.
 - **Find Similar in a large library:** 0.2-0.5 s per comparison, two or three per search, with 212,932 photos of which about 2,700 had thumbnails. The first search of a session with many more thumbnails is not measured.
-- **Folder count after Delete:** in a made-up test library the sidebar's folder row still said 8 after 4 of 8 photos were trashed, while All Photos said 4. Seen once, not investigated.
-- **Leaving a search:** clicking the sidebar row that is already selected does not end a search (any search, not only similar photos); Escape does.
 - **My Presets:** sharing as files, strength of a whole preset. For imported Lightroom presets: the brightness part of colour grading, the parametric curve, deleting many at once.
 
 ## Open follow-ups (not release blockers)

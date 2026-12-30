@@ -17,7 +17,7 @@ mod rows;
 mod library_rows;
 mod section_heights;
 mod section_layout;
-pub use folders::{append_folder, scroll_to_folder, set_scroll_location};
+pub use folders::{append_folder, scroll_to_folder, set_scroll_location, update_folder_counts};
 use folders::{
     folder_ids_with_children, folder_scroll_value, populate_folders, rebuild_folder_list_from_rows,
     refresh_network_shares, restore_folder_scroll, schedule_folder_expansion,
@@ -184,6 +184,8 @@ const HISTORY_CLEAR_CALLBACK_KEY: &str = "picasa-sidebar-history-clear-callback"
 const LIBRARY_HEADING_KEY: &str = "picasa-sidebar-library-heading";
 const LIBRARY_REVEALER_KEY: &str = "picasa-sidebar-library-revealer";
 const LIBRARY_SCROLL_KEY: &str = "picasa-sidebar-library-scroll";
+const LIBRARY_LINE_KEY: &str = "picasa-sidebar-library-line";
+const ROW_ACTIVATED_KEY: &str = "picasa-sidebar-row-activated";
 const LIBRARY_INDICATOR_KEY: &str = "picasa-sidebar-library-indicator";
 const ALBUM_LIST_KEY: &str = "picasa-sidebar-album-list";
 const ALBUM_HEADING_KEY: &str = "picasa-sidebar-album-heading";
@@ -292,6 +294,7 @@ pub fn build(
     initial_state.folder_display_mode = folder_display_mode;
     let state = Rc::new(RefCell::new(initial_state));
     let filter_syncing = Rc::new(Cell::new(false));
+    let on_activated = ActivatedSlot::default();
 
     // Keep the public return type exactly as before because window/build.rs,
     // window/availability.rs and window/albums.rs all store this as a
@@ -336,7 +339,12 @@ pub fn build(
         &on_clear_history,
         &outer,
     );
-    connect_filter_list(&library_list, on_filter.clone(), filter_syncing.clone());
+    connect_filter_list(
+        &library_list,
+        on_filter.clone(),
+        filter_syncing.clone(),
+        &on_activated,
+    );
     let library_revealer = gtk::Revealer::new();
     library_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
     library_revealer.set_reveal_child(true);
@@ -415,7 +423,12 @@ pub fn build(
     album_heading.add_css_class("sidebar-primary-section-heading");
     album_heading.add_css_class("sidebar-sticky-heading");
     let album_list = section_list();
-    connect_filter_list(&album_list, on_filter.clone(), filter_syncing.clone());
+    connect_filter_list(
+        &album_list,
+        on_filter.clone(),
+        filter_syncing.clone(),
+        &on_activated,
+    );
 
     let album_scroll = gtk::ScrolledWindow::new();
     album_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -463,7 +476,12 @@ pub fn build(
     }
 
     let folder_list = section_list();
-    connect_filter_list(&folder_list, on_filter.clone(), filter_syncing.clone());
+    connect_filter_list(
+        &folder_list,
+        on_filter.clone(),
+        filter_syncing.clone(),
+        &on_activated,
+    );
 
     let folder_scroll = gtk::ScrolledWindow::new();
     folder_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -502,7 +520,12 @@ pub fn build(
         share_heading.insert_child_after(&share_mode_toggle, Some(&label));
     }
     let share_list = section_list();
-    connect_filter_list(&share_list, on_filter.clone(), filter_syncing.clone());
+    connect_filter_list(
+        &share_list,
+        on_filter.clone(),
+        filter_syncing.clone(),
+        &on_activated,
+    );
     let share_scroll = gtk::ScrolledWindow::new();
     share_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     share_scroll.set_hexpand(true);
@@ -630,7 +653,8 @@ pub fn build(
     section_paned.set_shrink_end_child(false);
     section_paned.set_start_child(Some(&album_revealer));
     section_paned.set_end_child(Some(&folder_shared_section));
-    root.append(&library_divider(&outer, &library_revealer));
+    let library_line = library_divider(&outer, &library_revealer);
+    root.append(&library_line);
     root.append(&album_heading);
     root.append(&SectionRoom::rest(&section_paned));
 
@@ -1014,6 +1038,7 @@ pub fn build(
         outer.set_data(LIBRARY_HEADING_KEY, library_heading);
         outer.set_data(LIBRARY_REVEALER_KEY, library_revealer);
         outer.set_data(LIBRARY_SCROLL_KEY, library_scroll);
+        outer.set_data(LIBRARY_LINE_KEY, library_line);
         outer.set_data(LIBRARY_INDICATOR_KEY, library_indicator);
         outer.set_data(ALBUM_LIST_KEY, album_list);
         outer.set_data(ALBUM_HEADING_KEY, album_heading);
@@ -1049,6 +1074,7 @@ pub fn build(
         outer.set_data(SHARE_SECTION_KEY, share_section);
         outer.set_data(SHARE_MODE_TOGGLE_KEY, share_mode_toggle);
         outer.set_data(FILTER_SYNCING_KEY, filter_syncing);
+        outer.set_data(ROW_ACTIVATED_KEY, on_activated);
     }
 
     apply_visibility(&outer, visibility);
@@ -1614,11 +1640,33 @@ fn show_gliding(scroll: &gtk::ScrolledWindow, list: &gtk::ListBox) {
     list.set_adjustment(Some(&scroll.vadjustment()));
 }
 
+type ActivatedSlot = Rc<RefCell<Option<Rc<dyn Fn(SidebarFilter)>>>>;
+
+/// Call `on_activated` when a row is clicked or chosen with Enter, also the
+/// row that is selected already, which selects nothing new.
+pub(crate) fn connect_row_activated(
+    sidebar: &gtk::ScrolledWindow,
+    on_activated: Rc<dyn Fn(SidebarFilter)>,
+) {
+    if let Some(slot) = unsafe { sidebar.data::<ActivatedSlot>(ROW_ACTIVATED_KEY) } {
+        unsafe { slot.as_ref() }.replace(Some(on_activated));
+    }
+}
+
 fn connect_filter_list(
     list: &gtk::ListBox,
     on_filter: Rc<dyn Fn(SidebarFilter)>,
     syncing: Rc<Cell<bool>>,
+    on_activated: &ActivatedSlot,
 ) {
+    let activated = on_activated.clone();
+    list.connect_row_activated(move |_, row| {
+        let filter = unsafe { row.data::<SidebarFilter>("picasa-filter") };
+        let on_activated = activated.borrow().clone();
+        if let (Some(filter), Some(on_activated)) = (filter, on_activated) {
+            on_activated(unsafe { *filter.as_ref() });
+        }
+    });
     list.connect_row_selected(move |list, row| {
         let Some(row) = row else { return };
         remember_row(list, row);

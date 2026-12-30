@@ -267,16 +267,11 @@ impl LibraryDrag {
 /// The pointer is at `y`: Library's divider follows it, as far as the
 /// sections below can give way.
 pub(super) fn library_dragged(sidebar: &gtk::ScrolledWindow, began: LibraryDrag, y: f64) {
-    let (Some(slot), Some(height), Some(below)) = (
-        section_heights_slot(sidebar),
-        shown_height(sidebar, Divider::Library),
-        stored_widget::<gtk::Paned>(sidebar, SECTION_PANED_KEY),
-    ) else {
+    let (Some(slot), Some(most)) = (section_heights_slot(sidebar), library_most(sidebar)) else {
         return;
     };
-    let spare = below.height() - below.measure(gtk::Orientation::Vertical, -1).0;
     let to = began.height + (y - began.pointer).round() as i32;
-    let to = to.clamp(0, (height + spare).max(0));
+    let to = to.clamp(0, most.max(0));
     slot.showing
         .set(Some(slot.heights.get().with(Divider::Library, to)));
     apply_section_heights(sidebar);
@@ -426,6 +421,51 @@ fn glide_section(
 pub(super) fn divider_line(paned: &gtk::Paned) -> Option<gtk::Widget> {
     std::iter::successors(paned.first_child(), |child| child.next_sibling())
         .find(|child| child.css_name() == "separator")
+}
+
+/// The dividers on screen, from the top, each with the widget that shows it.
+pub(super) fn dividers(sidebar: &gtk::ScrolledWindow) -> Vec<(Divider, gtk::Widget)> {
+    let pane = |key| stored_widget::<gtk::Paned>(sidebar, key).and_then(|pane| divider_line(&pane));
+    let library = stored_widget::<gtk::Box>(sidebar, LIBRARY_LINE_KEY).map(|line| line.upcast());
+    [
+        (Divider::Library, library),
+        (Divider::Albums, pane(SECTION_PANED_KEY)),
+        (Divider::Shared, pane(FOLDER_SHARE_PANED_KEY)),
+    ]
+    .into_iter()
+    .filter_map(|(divider, line)| Some((divider, line.filter(|line| line.is_mapped())?)))
+    .collect()
+}
+
+/// Move `divider` by `down` pixels (up when negative), as far as there is
+/// room, and save it.
+pub(super) fn move_divider(sidebar: &gtk::ScrolledWindow, divider: Divider, down: i32) {
+    let room = |key| {
+        stored_widget::<gtk::Paned>(sidebar, key)
+            .map(|pane| pane.max_position() - pane.min_position())
+    };
+    let most = match divider {
+        Divider::Library => library_most(sidebar),
+        Divider::Albums => room(SECTION_PANED_KEY),
+        Divider::Shared => room(FOLDER_SHARE_PANED_KEY),
+    };
+    let (Some(height), Some(most)) = (shown_height(sidebar, divider), most) else {
+        return;
+    };
+    // Shared is below its divider: down makes it smaller.
+    let grow = if divider == Divider::Shared {
+        -down
+    } else {
+        down
+    };
+    choose_section_height(sidebar, divider, (height + grow).clamp(0, most.max(0)));
+}
+
+/// The most Library's rows can have: the sections below keep their least.
+fn library_most(sidebar: &gtk::ScrolledWindow) -> Option<i32> {
+    let below = stored_widget::<gtk::Paned>(sidebar, SECTION_PANED_KEY)?;
+    let spare = below.height() - below.measure(gtk::Orientation::Vertical, -1).0;
+    Some(shown_height(sidebar, Divider::Library)? + spare)
 }
 
 /// Whether a press at `y` is on `paned`'s divider, not inside a pane.

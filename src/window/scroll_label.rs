@@ -17,8 +17,37 @@ use rusqlite::Connection;
 use crate::grid::Gallery;
 use crate::photo_object::PhotoObject;
 
-/// Fixed, or the label would change its size with every folder name.
-const WIDTH: i32 = 230;
+/// The label's size in pixels. By the gallery, not by the words, or it would
+/// change with every folder name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Size {
+    width: i32,
+    /// The text of the place and of the folder.
+    place: i32,
+    folder: i32,
+    /// Around the text: at the sides, above and below.
+    sides: i32,
+    ends: i32,
+}
+
+/// The gallery's width with PIC maximised at 1366 and at 2560 pixels.
+const SMALL_GALLERY: f64 = 1150.0;
+const LARGE_GALLERY: f64 = 2230.0;
+
+/// About a tenth of the gallery, but no text too small to read.
+fn size_for(gallery: i32) -> Size {
+    let grown =
+        ((f64::from(gallery) - SMALL_GALLERY) / (LARGE_GALLERY - SMALL_GALLERY)).clamp(0.0, 1.0);
+    let between = |small: f64, large: f64| (small + (large - small) * grown).round() as i32;
+    Size {
+        width: between(136.0, 230.0),
+        place: between(14.0, 18.0),
+        folder: between(11.0, 13.0),
+        sides: between(10.0, 16.0),
+        ends: between(6.0, 9.0),
+    }
+}
+
 const GAP: f32 = 12.0;
 
 const SETTING: &str = "scroll-label";
@@ -67,7 +96,6 @@ impl ScrollLabel {
         let (place, folder) = (line("place"), line("folder"));
         let root = gtk::Box::new(gtk::Orientation::Vertical, 1);
         root.add_css_class("scroll-label");
-        root.set_size_request(WIDTH, -1);
         root.set_can_target(false);
         root.append(&place);
         root.append(&folder);
@@ -123,6 +151,7 @@ impl ScrollLabel {
             self.folder.set_text(&photo.with_path(folder_of));
         }
         if before.is_none() {
+            self.fit(size_for(scroller.width()));
             self.root.add_css_class("shown");
         }
         if let Some(beside) = self.handle(scroller) {
@@ -130,6 +159,19 @@ impl ScrollLabel {
                 self.overlay.queue_allocate();
             }
         }
+    }
+
+    fn fit(&self, size: Size) {
+        self.root.set_size_request(size.width, -1);
+        for (label, text) in [(&self.place, size.place), (&self.folder, size.folder)] {
+            let attributes = pango::AttrList::new();
+            attributes.insert(pango::AttrSize::new_size_absolute(text * pango::SCALE));
+            label.set_attributes(Some(&attributes));
+            label.set_margin_start(size.sides);
+            label.set_margin_end(size.sides);
+        }
+        self.place.set_margin_top(size.ends);
+        self.folder.set_margin_bottom(size.ends);
     }
 
     fn handle(&self, scroller: &gtk::ScrolledWindow) -> Option<(f32, f32)> {
@@ -167,6 +209,16 @@ mod tests {
         assert_eq!(top(20.0, 60, 900), 12);
         assert_eq!(top(890.0, 60, 900), 828);
         assert_eq!(top(20.0, 60, 40), 0);
+    }
+
+    #[test]
+    fn the_label_grows_with_the_gallery_and_stays_readable() {
+        let [small, middle, large] = [1165, 1677, 2234].map(size_for);
+        assert_eq!((small.width, small.place, small.folder), (137, 14, 11));
+        assert_eq!((large.width, large.place, large.folder), (230, 18, 13));
+        assert!((170..200).contains(&middle.width), "{middle:?}");
+        assert_eq!(size_for(500), size_for(1150));
+        assert_eq!(size_for(5000), large);
     }
 
     #[test]

@@ -25,6 +25,8 @@ const KINDS: [(HistoryKind, &str); 3] = [
 struct HistorySwitch {
     root: gtk::Box,
     buttons: Vec<(HistoryKind, gtk::ToggleButton, gtk::Label)>,
+    /// Told what is shown, for the collage cards below the switch.
+    shown: Rc<dyn Fn(Option<HistorySwitchState>)>,
     /// Set while [`show`] writes the buttons, so their handlers stay quiet.
     syncing: Cell<bool>,
 }
@@ -33,8 +35,12 @@ thread_local! {
     static SWITCH: RefCell<Option<Rc<HistorySwitch>>> = const { RefCell::new(None) };
 }
 
-/// Build the heading row. `choose` runs when the user picks another kind.
-pub(super) fn build(choose: Rc<dyn Fn(HistoryKind)>) -> gtk::Widget {
+/// Build the heading row. `choose` runs when the user picks another kind,
+/// `shown` after every [`show`].
+pub(super) fn build(
+    choose: Rc<dyn Fn(HistoryKind)>,
+    shown: Rc<dyn Fn(Option<HistorySwitchState>)>,
+) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     root.add_css_class("history-switch-bar");
     root.set_margin_top(12);
@@ -78,6 +84,7 @@ pub(super) fn build(choose: Rc<dyn Fn(HistoryKind)>) -> gtk::Widget {
     let switch = Rc::new(HistorySwitch {
         root: root.clone(),
         buttons,
+        shown,
         syncing: Cell::new(false),
     });
     for (kind, button, _) in &switch.buttons {
@@ -103,6 +110,7 @@ pub(super) fn show(state: Option<HistorySwitchState>) {
         let Some(switch) = slot.borrow().clone() else {
             return;
         };
+        (switch.shown)(state);
         let Some(state) = state else {
             switch.root.set_visible(false);
             return;

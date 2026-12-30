@@ -69,8 +69,8 @@ Network path: `network_picker` (UI) -> `network_shares` -> `smb_transport` / `pr
 | `src/db/migration.rs` | **Orphan file** (GVfs FUSE-path -> `smb://`/`nfs://` rewrite) - tracked but referenced by nothing; not compiled. |
 | `src/db/settings.rs` | Generic settings table + `library_counts`/`sidebar_counts`. |
 | `src/db/history.rs` | Edit history; what an exported collage stores (`save_collage_project`). |
-| `src/db/collages.rs` | **Saved collages**: every collage, exported (`collage_projects`, beside its photo) or not (`collage_drafts`), as `CollageKey` + `SavedCollage`. `collages`, `save_collage` (where it lives; unchanged keeps its date), `delete_collage` (never the picture). Independent of History. An older library's one remembered collage becomes a draft on opening. Table tests inline. |
-| `src/collages_view/mod.rs`, `card.rs` | **Collages page** (`SidebarFilter::Collages`, stack page `collages`): cards that open a collage for editing, New, Duplicate, Show in Folder, Delete. `card.rs` is pure: what a card says. Refreshes when shown and on `collages_changed` (`window/build.rs`). |
+| `src/db/collages.rs` | **Saved collages**: every collage, exported (`collage_projects`, beside its photo) or not (`collage_drafts`), as `CollageKey` + `SavedCollage`. `collages`, `save_collage` (where it lives; unchanged keeps its date), `delete_collage` (never the picture). `history_drafts`: the unexported ones History lists, from their last change until History is cleared (`history_at`); clearing deletes no collage. An older library's one remembered collage becomes a draft on opening. Table tests inline. |
+| `src/collages_view/mod.rs`, `cards.rs`, `history.rs`, `card.rs` | **Collages page** (`SidebarFilter::Collages`, stack page `collages`): cards that open a collage for editing, New, Duplicate, Show in Folder, Delete. `cards.rs` is the card list, shared with History (`history.rs`). `card.rs` is pure: what a card says. Refreshes when shown and on `collages_changed` (`window/build.rs`). |
 | `src/collage/previews.rs` | `CollagePreview`: a card's picture, drawn by the export at 640 px and cached in `pic-rs/collages/` under a hash of the project. |
 | `src/db/library_home.rs` | Home dashboard aggregate queries. Library Hero: pin setting (`library_hero_pin`, `set_library_hero_pin`, old single-id value read as-is), shuffle seed, Reset, the system album (`ensure_library_hero_album`, `add_photos_to_library_hero`, `albums.system = 'library-hero'`) and its bounded seeded sample. |
 | `src/db/path_migration.rs` | Stored path rewrite after relocating application storage. |
@@ -81,7 +81,7 @@ Network path: `network_picker` (UI) -> `network_shares` -> `smb_transport` / `pr
 | `src/db/scrapbook.rs` | Scrapbook tags/notes. |
 | `src/db/overlay_assets.rs` | Legacy overlay asset metadata (display names of hash-only overlays). Copies live on disk: see `edit/overlay_store.rs`. |
 | `src/window/photo_sort.rs` | **Photo sort**: which sort and grouping each destination shows, and the order itself. |
-| `src/window/history_switch.rs` | History's All / Collages / Photos switch above the grid. |
+| `src/window/history_switch.rs` | History's All / Collages / Photos switch above the grid. Collages that were never exported are cards, not photos: `HistorySwitchState::cards` (`photo_list.rs`) decides row or page, `collages_view/history.rs` shows them. |
 | `src/window/result_heading.rs` | The heading above the grid for Duplicates and Find Similar Photos. |
 | `src/db/presets.rs` | Saved editing styles (My Presets) rows. |
 | `src/db/library_stats.rs` | **Library statistics** for the Library Manager, read without opening the library. |

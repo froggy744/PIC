@@ -83,7 +83,7 @@ For an event with thousands of photos, add a **Time blocks** condition to a new 
 
 Search matches photo and folder names and, since v1.0.5, capture dates ("May 2023", "14 May 2023", "14/05/2023"), album names and tags. Matching albums appear in the suggestions and open the album. Choose a folder suggestion with the keyboard and press Enter to navigate there; Esc clears search. **Open in Folder** on a photo returns to its folder section. Closing the viewer restores the photo selection and browsing position.
 
-History shows recently edited photos and recorded operations, including saved edits and collage work. It is distinct from Recently Added, which reflects catalogue additions. Since v1.0.7, the switch at the top shows **All**, **Collages** or **Photos**, each with its count.
+History shows recently edited photos and recorded operations, including saved edits and collage work. It is distinct from Recently Added, which reflects catalogue additions. Since v1.0.7, the switch at the top shows **All**, **Collages** or **Photos**, each with its count. A collage you have not exported shows there as a card; click it to change it. Clearing History keeps every collage in **Collages**.
 
 ![PIC v1.0.7 — History's All, Collages and Photos switch](../../screenshots/v1.07/history-switch.jpg)
 

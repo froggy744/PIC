@@ -32,6 +32,12 @@ pub(super) fn migrate(connection: &Connection) -> Result<()> {
             [],
         )?;
     }
+    if !has_column(connection, "collage_drafts", "history_at")? {
+        connection.execute_batch(
+            "ALTER TABLE collage_drafts ADD COLUMN history_at INTEGER;
+             UPDATE collage_drafts SET history_at=updated_at;",
+        )?;
+    }
     let Some(mut draft) =
         last_collage(connection)?.filter(|draft| draft.key().is_none() && !draft.items.is_empty())
     else {
@@ -99,6 +105,32 @@ pub fn collage_count(connection: &Connection) -> Result<i64> {
     )?)
 }
 
+/// The collages History shows beside its photos, the last changed first: the
+/// ones that were never exported. An exported one is a photo there.
+pub fn history_drafts(connection: &Connection) -> Result<Vec<SavedCollage>> {
+    let mut statement = connection.prepare(
+        "SELECT id, draft, updated_at FROM collage_drafts
+         WHERE history_at IS NOT NULL ORDER BY history_at DESC, id DESC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(SavedCollage {
+            key: CollageKey::Draft(row.get(0)?),
+            draft: row.get(1)?,
+            updated_at: row.get(2)?,
+            picture: None,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn history_draft_count(connection: &Connection) -> Result<i64> {
+    Ok(connection.query_row(
+        "SELECT COUNT(*) FROM collage_drafts WHERE history_at IS NOT NULL",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn collage(connection: &Connection, key: CollageKey) -> Result<Option<String>> {
     match key {
         CollageKey::Exported(photo_id) => collage_project(connection, photo_id),
@@ -114,6 +146,7 @@ pub fn collage(connection: &Connection, key: CollageKey) -> Result<Option<String
 
 /// Save a collage where it already lives, or as a new draft. A collage that
 /// did not change keeps its date; one that is gone becomes a draft again.
+/// Every change shows in History.
 pub fn save_collage(
     connection: &Connection,
     key: Option<CollageKey>,
@@ -128,7 +161,7 @@ pub fn save_collage(
         if stored.is_some() {
             let (query, id) = match key {
                 CollageKey::Draft(id) => (
-                    "UPDATE collage_drafts SET draft=?1, updated_at=?2 WHERE id=?3",
+                    "UPDATE collage_drafts SET draft=?1, updated_at=?2, history_at=?2 WHERE id=?3",
                     id,
                 ),
                 CollageKey::Exported(id) => (
@@ -137,11 +170,14 @@ pub fn save_collage(
                 ),
             };
             connection.execute(query, params![draft, now, id])?;
+            if let CollageKey::Exported(photo_id) = key {
+                record_edit(connection, photo_id, "collage_saved", None)?;
+            }
             return Ok(key);
         }
     }
     connection.execute(
-        "INSERT INTO collage_drafts(draft, updated_at) VALUES (?1, ?2)",
+        "INSERT INTO collage_drafts(draft, updated_at, history_at) VALUES (?1, ?2, ?2)",
         params![draft, now],
     )?;
     Ok(CollageKey::Draft(connection.last_insert_rowid()))
@@ -202,6 +238,40 @@ mod tests {
         clear_edit_history(&c).unwrap();
         assert_eq!(keys(&c).len(), 2);
         assert!(keys(&c).contains(&draft));
+    }
+
+    #[test]
+    fn history_lists_a_collage_from_its_last_change_until_it_is_cleared() {
+        let c = library();
+        c.execute_batch("INSERT INTO collage_projects(photo_id,draft) VALUES (2,'{}')")
+            .unwrap();
+        let shown = |c: &Connection| {
+            let drafts: Vec<_> = (history_drafts(c).unwrap().iter())
+                .map(|collage| collage.key)
+                .collect();
+            assert_eq!(history_draft_count(c).unwrap(), drafts.len() as i64);
+            let exported = history_photos(c).unwrap().len();
+            assert_eq!(
+                sidebar_counts(c).unwrap().history,
+                (drafts.len() + exported) as i64
+            );
+            (drafts, exported)
+        };
+        let draft = save_collage(&c, None, "{}").unwrap();
+        assert_eq!(shown(&c), (vec![draft], 0));
+        clear_edit_history(&c).unwrap();
+        assert_eq!(shown(&c), (vec![], 0));
+        save_collage(&c, Some(draft), "{}").unwrap();
+        assert_eq!(shown(&c), (vec![], 0), "only looked at");
+        save_collage(&c, Some(draft), "{\"a\":1}").unwrap();
+        save_collage(&c, Some(CollageKey::Exported(2)), "{\"a\":1}").unwrap();
+        assert_eq!(shown(&c), (vec![draft], 1));
+
+        // The first version with this table had no History column.
+        c.execute_batch("ALTER TABLE collage_drafts DROP COLUMN history_at")
+            .unwrap();
+        migrate(&c).unwrap();
+        assert_eq!(shown(&c), (vec![draft], 1));
     }
 
     #[test]

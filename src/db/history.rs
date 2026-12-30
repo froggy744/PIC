@@ -119,6 +119,7 @@ pub fn clear_edit_history(connection: &Connection) -> Result<()> {
     let transaction = write(connection)?;
     transaction.execute("DELETE FROM recently_edited", [])?;
     transaction.execute("DELETE FROM editing_events", [])?;
+    transaction.execute("UPDATE collage_drafts SET history_at=NULL", [])?;
     transaction.commit()?;
     Ok(())
 }

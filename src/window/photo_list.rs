@@ -88,6 +88,33 @@ pub(super) struct HistorySwitchState {
     pub(super) all: usize,
     pub(super) collages: usize,
     pub(super) photos: usize,
+    /// How many of `collages` were never exported: cards, not photos.
+    pub(super) drafts: usize,
+}
+
+/// Where History shows its collage cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HistoryCards {
+    Off,
+    /// One row above the photos.
+    Row,
+    /// The whole page: there are no photos to show.
+    Page,
+}
+
+impl HistorySwitchState {
+    pub(super) fn cards(&self) -> HistoryCards {
+        let shown = match self.kind {
+            db::HistoryKind::All => self.all,
+            db::HistoryKind::Collages => self.collages,
+            db::HistoryKind::Photos => return HistoryCards::Off,
+        };
+        match self.drafts {
+            0 => HistoryCards::Off,
+            drafts if drafts == shown => HistoryCards::Page,
+            _ => HistoryCards::Row,
+        }
+    }
 }
 
 impl Default for PhotoList {
@@ -119,11 +146,18 @@ pub(super) fn photo_list(connection: &Connection, request: &PhotoListRequest) ->
             .iter()
             .filter(|photo| photo.is_history_collage())
             .count();
+        // A filter asks about photos; a collage without a picture has no answer.
+        let drafts = if request.scope.is_narrowed() {
+            0
+        } else {
+            db::history_draft_count(connection).unwrap_or_default() as usize
+        };
         let state = HistorySwitchState {
             kind,
-            all: photos.len(),
-            collages,
+            all: photos.len() + drafts,
+            collages: collages + drafts,
             photos: photos.len() - collages,
+            drafts,
         };
         match kind {
             db::HistoryKind::All => {}
@@ -676,6 +710,7 @@ mod tests {
             all: 2,
             collages: 1,
             photos: 1,
+            drafts: 0,
         };
         assert_eq!(
             counts(db::HistoryKind::All),
@@ -689,6 +724,26 @@ mod tests {
             counts(db::HistoryKind::Photos),
             (vec![4], state(db::HistoryKind::Photos))
         );
+        // A collage that was never exported counts, but is no photo.
+        db::save_collage(&c, None, "{}").unwrap();
+        let with_draft = |kind| HistorySwitchState {
+            all: 3,
+            collages: 2,
+            drafts: 1,
+            ..state(kind)
+        };
+        for (kind, photos, cards) in [
+            (db::HistoryKind::All, vec![3, 4], HistoryCards::Row),
+            (db::HistoryKind::Collages, vec![3], HistoryCards::Row),
+            (db::HistoryKind::Photos, vec![4], HistoryCards::Off),
+        ] {
+            assert_eq!(counts(kind), (photos, with_draft(kind)));
+            assert_eq!(with_draft(kind).cards(), cards, "{kind:?}");
+            assert_eq!(state(kind).cards(), HistoryCards::Off);
+        }
+        c.execute("DELETE FROM collage_projects", []).unwrap();
+        let (photos, only_drafts) = counts(db::HistoryKind::Collages);
+        assert_eq!((photos, only_drafts.cards()), (vec![], HistoryCards::Page));
         // A search, or another destination, has no switch.
         let search = PhotoListRequest::for_view(&c, SidebarFilter::History, "c", BY_NAME);
         assert!(photo_list(&c, &search).unwrap().history.is_none());

@@ -160,7 +160,9 @@ CREATE TABLE IF NOT EXISTS collage_projects (
 CREATE TABLE IF NOT EXISTS collage_drafts (
   id INTEGER PRIMARY KEY,
   draft TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  -- When History lists it; NULL once History was cleared.
+  history_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_recently_edited_time ON recently_edited(edited_at DESC, event_id DESC);
 CREATE INDEX IF NOT EXISTS idx_editing_event_items_photo ON editing_event_items(photo_id);
@@ -451,7 +453,7 @@ pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, HistoryKind, Ra
 mod database_snapshot;
 mod collages;
 pub use collages::{
-    collage, collage_count, collages, delete_collage, save_collage, CollageKey, SavedCollage,
+    collage, collage_count, collages, delete_collage, history_draft_count, history_drafts, save_collage, CollageKey, SavedCollage,
 };
 pub mod files_choice;
 pub use files_choice::FilesChoice;

@@ -487,7 +487,7 @@
             Rc::new(move || {
                 let dialog = adw::AlertDialog::new(
                     Some("Clear History?"),
-                    Some("This removes History entries only. It does not remove photos, undo edits, or delete collage projects."),
+                    Some("This removes History entries only. It does not remove photos or undo edits. Your collages stay in Collages."),
                 );
                 dialog.add_response("cancel", "Cancel");
                 dialog.add_response("clear", "Clear History");

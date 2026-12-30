@@ -1702,6 +1702,46 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     });
     window.add_controller(context_menu_autohide);
 
+    let open_saved_collage_slot: Rc<RefCell<Option<Rc<dyn Fn(db::CollageKey)>>>> = Rc::default();
+    let collages_page_slot: Rc<RefCell<Option<Rc<crate::collages_view::CollagesPage>>>> =
+        Rc::default();
+    // A collage was made, changed or deleted: recount, and list them again
+    // where they are on screen.
+    let collages_changed: Rc<dyn Fn()> = {
+        let sidebar_selection = sidebar_selection_slot.clone();
+        let (connection, gallery) = (connection.clone(), gallery.clone());
+        let (filter, search_text, sort) = (filter.clone(), search_text.clone(), sort.clone());
+        let page = collages_page_slot.clone();
+        Rc::new(move || {
+            recount_library(&sidebar_selection, &connection);
+            if let Some(page) = page.borrow().as_ref() {
+                page.refresh();
+            }
+            if filter.get() == sidebar::SidebarFilter::History && search_text.borrow().is_empty() {
+                refresh_history_kind(&connection, sort.get(), &gallery, gallery.scroll_position());
+            }
+        })
+    };
+    let collage_actions = crate::collages_view::CollageActions {
+        open: {
+            let slot = open_saved_collage_slot.clone();
+            Rc::new(move |key| {
+                let open = slot.borrow().clone();
+                if let Some(open) = open {
+                    open(key);
+                }
+            })
+        },
+        create: {
+            let open_collage = open_collage.clone();
+            Rc::new(move || open_collage(Vec::new()))
+        },
+        changed: collages_changed.clone(),
+    };
+    let history_collages = crate::collages_view::HistoryCollages::new(
+        connection.clone(),
+        collage_actions.clone(),
+    );
     let photo_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     photo_page.set_hexpand(true);
     photo_page.set_vexpand(true);
@@ -1733,6 +1773,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 gallery.set_selected_photo_ids(&extras);
             }
         }));
+        let history_cards = history_collages.root.clone();
         photo_page.append(&history_switch::build(Rc::new(move |kind: db::HistoryKind| {
             let previous = db::HistoryKind::from_key(
                 &db::setting(&connection.borrow(), db::browse_scope::HISTORY_KIND_SETTING)
@@ -1754,7 +1795,19 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             // The switch is shown only in History without a search.
             let scroll_y = scrolled.borrow().get(&kind).copied().unwrap_or(0.0);
             refresh_history_kind(&connection, sort.get(), &gallery, scroll_y);
-        })));
+        }), {
+            let grid = grid_overlay.clone();
+            Rc::new(move |state| {
+                let cards = state.map_or(photo_list::HistoryCards::Off, |state| state.cards());
+                match cards {
+                    photo_list::HistoryCards::Off => history_collages.hide(),
+                    photo_list::HistoryCards::Row => history_collages.show_row(),
+                    photo_list::HistoryCards::Page => history_collages.show_page(),
+                }
+                grid.set_visible(cards != photo_list::HistoryCards::Page);
+            })
+        }));
+        photo_page.append(&history_cards);
     }
     photo_page.append(&grid_overlay);
 
@@ -1866,30 +1919,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         })));
     }
     main_stack.add_named(&albums_home, Some("albums"));
-    let open_saved_collage_slot: Rc<RefCell<Option<Rc<dyn Fn(db::CollageKey)>>>> = Rc::default();
-    let collages_page = crate::collages_view::CollagesPage::new(
-        connection.clone(),
-        crate::collages_view::CollageActions {
-            open: {
-                let slot = open_saved_collage_slot.clone();
-                Rc::new(move |key| {
-                    let open = slot.borrow().clone();
-                    if let Some(open) = open {
-                        open(key);
-                    }
-                })
-            },
-            create: {
-                let open_collage = open_collage.clone();
-                Rc::new(move || open_collage(Vec::new()))
-            },
-            changed: {
-                let sidebar_selection = sidebar_selection_slot.clone();
-                let connection = connection.clone();
-                Rc::new(move || recount_library(&sidebar_selection, &connection))
-            },
-        },
-    );
+    let collages_page =
+        crate::collages_view::CollagesPage::new(connection.clone(), collage_actions);
+    collages_page_slot.replace(Some(collages_page.clone()));
     main_stack.add_named(&collages_page.root, Some("collages"));
     let collage_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     collage_page.set_hexpand(true);
@@ -2718,15 +2750,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         edit_escape: edit_escape_slot.clone(),
         gallery: gallery.clone(),
         connection: connection.clone(),
-        collages_changed: {
-            let sidebar_selection = sidebar_selection_slot.clone();
-            let connection = connection.clone();
-            let page = collages_page.clone();
-            Rc::new(move || {
-                recount_library(&sidebar_selection, &connection);
-                page.refresh();
-            })
-        },
+        collages_changed: collages_changed.clone(),
     });
     {
         let edit_editor = edit_editor.clone();

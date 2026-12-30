@@ -24,6 +24,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 use rusqlite::Connection;
 
+use crate::photo_hover::Rise;
 use crate::photo_object::PhotoObject;
 use crate::spring::Spring;
 use crate::thumbnail_display::{self, DisplayOutcome, DisplayRequest};
@@ -591,36 +592,36 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
-/// How far the mark round each photo under the pointer has faded in, in
-/// percent: the one there now, and those it has left.
+/// The photo under the pointer on its way up, and those it has left on their
+/// way down.
 #[derive(Default)]
-struct Pointed(Vec<(usize, Spring)>);
+struct Pointed(Vec<(usize, Rise)>);
 
 impl Pointed {
-    /// `seconds` later, with the pointer on photo `on`. True while a mark is
-    /// still fading. Without `animate` all are there, or gone, at once.
+    /// `seconds` later, with the pointer on photo `on`. True while one is
+    /// still moving. Without `animate` all are there, or gone, at once.
     fn step(&mut self, on: Option<usize>, seconds: f64, animate: bool) -> bool {
         if let Some(on) = on.filter(|on| self.0.iter().all(|(index, _)| index != on)) {
-            self.0.push((on, Spring::at(0.0)));
+            self.0.push((on, Rise::default()));
         }
-        let mut fading = false;
-        self.0.retain_mut(|(index, level)| {
-            let goal = if Some(*index) == on { 100.0 } else { 0.0 };
+        let mut moving = false;
+        self.0.retain_mut(|(index, rise)| {
+            let up = Some(*index) == on;
             if !animate {
-                *level = Spring::at(goal);
-            } else if !level.step(goal, seconds, FOLLOW) {
-                fading = true;
+                *rise = Rise::at(up);
+            } else if rise.step(up, seconds) {
+                moving = true;
                 return true;
             }
-            goal > 0.0
+            up
         });
-        fading
+        moving
     }
 
     /// From 0 to 1.
     fn level(&self, index: usize) -> f32 {
-        let mark = self.0.iter().find(|(marked, _)| *marked == index);
-        mark.map_or(0.0, |(_, level)| (level.value / 100.0) as f32)
+        let pointed = self.0.iter().find(|(pointed, _)| *pointed == index);
+        pointed.map_or(0.0, |(_, rise)| rise.level() as f32)
     }
 }
 

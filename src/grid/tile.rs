@@ -45,12 +45,6 @@ fn queue_photo_presentation_async(photo: &PhotoObject, visible_priority: bool) -
     crate::thumbnail_display::submit(request)
 }
 
-/// How long the photo under the pointer takes to rise, and to sink back once
-/// the pointer has left. Slower down than up: on the way across the photos the
-/// ones behind are still sinking while the next one rises. The outline and the
-/// shadow fade in CSS meanwhile: `.hover-fades` in `photo_wall.css`.
-const RISE_MS: u32 = 240;
-const SINK_MS: u32 = 380;
 /// How far a raised photo reaches over its longer side's ends, in pixels, and
 /// at most so much larger than it was.
 const RAISE: f32 = 5.0;
@@ -1039,10 +1033,11 @@ impl SquareTile {
                 tile.set_raised(level as f32);
             }
         });
-        let time = if pointed { RISE_MS } else { SINK_MS };
+        // The outline and the shadow fade in CSS meanwhile, in the same time.
+        let time = crate::photo_hover::time_ms(pointed);
         let from = f64::from(imp.raised.get());
         let raising = libadwaita::TimedAnimation::new(self, from, f64::from(to), time, target);
-        raising.set_easing(libadwaita::Easing::EaseInOutSine);
+        raising.set_easing(crate::photo_hover::EASING);
         raising.play();
         imp.raising.replace(Some(raising));
     }

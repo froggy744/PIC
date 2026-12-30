@@ -31,6 +31,67 @@ pub struct Effects {
     pub outline: bool,
 }
 
+/// How long the photo under the pointer takes to rise, and to sink back once
+/// the pointer has left, in every view. Slower down than up: on the way across
+/// the photos the ones behind are still sinking while the next one rises.
+/// `photo_wall.css` has the same times and curve for the outline, the shadow
+/// and the album cards.
+const RISE_MS: u32 = 240;
+const SINK_MS: u32 = 380;
+pub const EASING: libadwaita::Easing = libadwaita::Easing::EaseInOutSine;
+
+pub fn time_ms(rising: bool) -> u32 {
+    if rising {
+        RISE_MS
+    } else {
+        SINK_MS
+    }
+}
+
+/// One photo on its way up or down, for a view with its own clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rise {
+    from: f64,
+    up: bool,
+    seconds: f64,
+}
+
+impl Rise {
+    /// Already there, or down.
+    pub fn at(up: bool) -> Self {
+        Self {
+            from: f64::from(up),
+            up,
+            seconds: 0.0,
+        }
+    }
+
+    /// `seconds` later, on the way `up` or down from where it is. True while
+    /// there is more to move.
+    pub fn step(&mut self, up: bool, seconds: f64) -> bool {
+        if up != self.up {
+            *self = Self {
+                from: self.level(),
+                up,
+                seconds: 0.0,
+            };
+        }
+        self.seconds += seconds;
+        self.level() != f64::from(up)
+    }
+
+    /// From 0, down, to 1.
+    pub fn level(&self) -> f64 {
+        let time = f64::from(time_ms(self.up)) / 1000.0;
+        if self.seconds >= time {
+            return f64::from(self.up);
+        }
+        // `EASING`, worked out here: libadwaita's own needs GTK to be running.
+        let eased = (1.0 - (std::f64::consts::PI * self.seconds / time).cos()) / 2.0;
+        self.from + (f64::from(self.up) - self.from) * eased
+    }
+}
+
 const ALL: Effects = Effects {
     raise: true,
     shadow: true,
@@ -129,6 +190,39 @@ mod tests {
         save(&connection, Effect::Raise, true).unwrap();
         assert_eq!(saved(&connection), ALL);
         assert!(raises());
+    }
+
+    #[test]
+    fn a_photo_turns_round_where_it_is_and_sinks_slower_than_it_rose() {
+        let frame = 1.0 / 60.0;
+        let mut rise = Rise::default();
+        assert!(!rise.step(false, frame), "nothing to do");
+        let up = 1 + (0..60).take_while(|_| rise.step(true, frame)).count();
+        assert_eq!((up, rise.level()), (15, 1.0));
+        for _ in 0..6 {
+            rise.step(false, frame);
+        }
+        let halfway = rise.level();
+        assert!(halfway > 0.5 && halfway < 1.0, "{halfway}");
+        rise.step(true, 0.0);
+        assert_eq!(rise.level(), halfway);
+        while rise.step(true, frame) {}
+        let down = 1 + (0..60).take_while(|_| rise.step(false, frame)).count();
+        assert_eq!((down, rise.level()), (23, 0.0));
+    }
+
+    /// The stylesheet cannot read these numbers, so it repeats them.
+    #[test]
+    fn the_outline_shadow_and_album_cards_keep_the_same_time() {
+        let css = crate::css::PHOTO_WALL;
+        let curve = "cubic-bezier(0.37, 0, 0.63, 1)";
+        for what in ["outline-color", "box-shadow", "transform"] {
+            for time in [RISE_MS, SINK_MS] {
+                let transition = format!("{what} {time}ms {curve}");
+                assert_eq!(css.matches(&transition).count(), 1, "{transition}");
+            }
+            assert_eq!(css.matches(&format!("{what} ")).count(), 2, "{what}");
+        }
     }
 
     #[test]

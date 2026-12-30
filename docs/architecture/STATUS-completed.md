@@ -490,6 +490,19 @@ Review: `mattpocock-skills:improve-codebase-architecture` on `src/collage/` (rep
 | 76 | Collage photo source: aspect and visual weight as plain values, computed once off the GTK thread | Worth exploring | merged 2026-12-11 (scope cut after measuring) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/editor.rs` |
 | 77 | One collage settings value; the draft is settings + arrangement, one serialiser, one `saved_photo_id` owner | Speculative | merged 2026-12-11 (narrowed) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/mod.rs`, `src/collage/editor.rs`, `src/db/history.rs` |
 
+## Mouse over photos (2026-12-30)
+
+On `main` as `8e4bb21f`, `bf1970de`, `3f71ec73` and the follow-up commit of the same day. Asked for by the owner step by step; no candidate number.
+
+- **One rule for all views.** Grid left the mouse-over look to 43 rules in 35 themes, the walls had their own and the photostrip had none, so albums (Grid) looked different from All Photos (Masonry). Now `css/photo_wall.css` draws it, Honeycomb and the photostrip in code with the same colours. A theme names colours only (`pic_photo_pointed`, `accent_bg_color`); the test `no_theme_draws_its_own_mark_round_the_photo_under_the_pointer` keeps it so.
+- **Colour** (owner: "same as the sidebar mouse over"). The sidebar's exact tint was tried and could not be seen as a thin line on a page of nearly the same colour. It is that grey, halfway to the text colour: about 3:1 against the page, light and dark.
+- **The photo rises** (`SquareTile::raise`), 5 px a side. Only the drawing grows, not the tile: no layout, clicks land where they did. In the walls the tile is moved to the end of its siblings, or a neighbour would cover it.
+- **Settings > Interface > Mouse over photos**: rise, shadow and outline, each apart, saved per library (`photo_hover.rs`).
+- **One time and curve** for all of it (240 ms up, 380 ms down).
+- **Albums on the bookshelf or in a cover frame have no outline** (owner): the cover's box is larger than what is seen.
+- **Fixed with it:** Grid's first fade began at GTK's own outline colour, a dark flash.
+- **Measured** (private 120 Hz display, 3,121 photos): `benchmarks/scroll-fps-walk-2026-12-16/README.md`, last section.
+
 ## Candidate 154 (2026-12-30): gliding highlight, one right-click menu, sidebar dividers
 
 On `main` as `7e5be636`, `b1f8ce9a`, `567926e7` and the follow-up commit of the same day.

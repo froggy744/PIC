@@ -216,3 +216,20 @@ with either size step; that did not come back in these six runs and is not expla
 - **Open:** All Photos Grid at zoom 100 loses more to the pointer (120 to 98-104 fps on the private display). Its themes'
   `:hover` rules are part of it (105 without them); ignoring the pointer altogether gives 110.
 - `sysprof-cli` asks for the administrator password, also with `--no-perf`.
+
+## Every frame of mouse-over, scroll, zoom and opening, 2026-12-30 (`3f71ec73`)
+
+Private display at 120 Hz, All Photos, zoom 219, High quality, one run each. The pointer, wheel and keys were real input
+events through `org.gnome.Mutter.RemoteDesktop` on the private session bus; `GDK_DEBUG=frames` prints each frame. fps:
+
+| | Grid | Masonry | Photo Wall | Honeycomb |
+|---|---:|---:|---:|---:|
+| Mouse over tiles, slow and fast | 120 | 118-120 | 119-120 | 120 |
+| Wheel, 12 notches/s | 119 | 111 | 120 | 119 |
+| Wheel, 36 notches/s | 74-75 | 93-96 | 119-120 | 109-118 |
+| Zoom | 122 | 120 | 121 | 120 |
+| Open, next photo, close | 111-119 | 120-121 | | |
+
+Against the build of 2026-12-27, in turn, 36 notches/s: Grid 80-93 (was 61-75, two runs each), Masonry 93-96 (was 58-65,
+one run). Grid now has no `:hover` rules of the themes' own. The first mouse-over of a session cost one frame of 40-65 ms
+in two of four runs.

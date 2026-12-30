@@ -55,15 +55,25 @@
    `photo_hover.rs`, which also hides the outline by making both its colours
    transparent. An album card rises as a whole. */
 .album-card:not(:active) {
-  transition: transform 300ms ease-in-out, background-color 150ms ease, border-color 150ms ease;
+  transition: transform 380ms cubic-bezier(0.37, 0, 0.63, 1), background-color 150ms ease, border-color 150ms ease;
+}
+.album-card:hover:not(:active) {
+  transition: transform 240ms cubic-bezier(0.37, 0, 0.63, 1), background-color 150ms ease, border-color 150ms ease;
 }
 /* It fades in and out, but only while the gallery stands still: photos that
-   slide past the pointer must not each run a fade. */
+   slide past the pointer must not each run a fade. The first is the way out,
+   the second the way in; both times and the curve are `photo_hover.rs`'s. */
 .hover-fades .photo-frame.photo-tile,
 .hover-fades .photo-frame.photo-tile .thumbnail,
 .album-card .album-cover,
 .album-card .album-cover .thumbnail {
-  transition: outline-color 240ms ease-in-out, box-shadow 300ms ease-in-out;
+  transition: outline-color 380ms cubic-bezier(0.37, 0, 0.63, 1), box-shadow 380ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+.hover-fades.pointed .photo-frame.photo-tile:not(.folder-photo-selected),
+.hover-fades.pointed .photo-frame.photo-tile:not(.folder-photo-selected) .thumbnail,
+.album-card:hover .album-cover,
+.album-card:hover .album-cover .thumbnail {
+  transition: outline-color 240ms cubic-bezier(0.37, 0, 0.63, 1), box-shadow 240ms cubic-bezier(0.37, 0, 0.63, 1);
 }
 /* The keyboard's ring stays where the pointer has been. */
 gridview.section-grid > child:focus-visible:not(:selected) .hover-fades .photo-frame.photo-tile {

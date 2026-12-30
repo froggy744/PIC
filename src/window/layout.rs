@@ -660,7 +660,7 @@
         },
         sidebar::SidebarVisibility::from_connection(&connection.borrow()),
     );
-    // Albums and Shared section heights the user dragged to (#296); the
+    // Library, Albums and Shared section heights the user dragged to (#296); the
     // connection is the current library's, also after a library switch.
     sidebar::set_section_heights(
         &sidebar,

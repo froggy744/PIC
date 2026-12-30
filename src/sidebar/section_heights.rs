@@ -1,7 +1,7 @@
-//! Sidebar section heights (#296): what the user chose for the Albums and
-//! Shared sections, and which native divider positions show that choice.
+//! Sidebar section heights (#296): what the user chose for the Library,
+//! Albums and Shared sections, and which divider positions show that choice.
 //!
-//! Library keeps its natural height, Albums and Shared keep the height the
+//! Library shows all its rows until its divider is dragged; Albums and Shared keep the height the
 //! user dragged them to, and Folders takes whatever is left. GTK's own
 //! `GtkPaned` clamping does the squeezing in a short window: the Albums
 //! divider is applied first and the Folders|Shared divider second, so Folders
@@ -16,6 +16,7 @@ pub(crate) const MAX_SECTION_HEIGHT: i32 = 4320;
 /// `None` means nothing was chosen yet; the section opens at its default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SectionHeights {
+    pub(crate) library: Option<i32>,
     pub(crate) albums: Option<i32>,
     pub(crate) shared: Option<i32>,
 }
@@ -41,9 +42,11 @@ impl Default for SectionsOpen {
     }
 }
 
-/// One of the two section dividers.
+/// One of the three section dividers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Divider {
+    /// Below Library: the Library rows height.
+    Library,
     /// Below Albums: the position is the Albums rows height.
     Albums,
     /// Above Shared: the Shared rows height is measured from the bottom.
@@ -83,7 +86,41 @@ impl SectionHeights {
         Self {
             albums: albums.map(clamp_height),
             shared: shared.map(clamp_height),
+            ..Self::default()
         }
+    }
+
+    /// The same, with Library's saved height.
+    pub(crate) fn with_library(self, library: Option<i32>) -> Self {
+        Self {
+            library: library.map(clamp_height),
+            ..self
+        }
+    }
+
+    /// The least and the natural height Library's rows ask for; `all_rows` is
+    /// what shows them all. Room below the last row gives way in a short
+    /// window; the rows themselves do not.
+    pub(crate) fn library_request(self, all_rows: i32) -> (i32, i32) {
+        let height = self.library.unwrap_or(all_rows);
+        (height.min(all_rows), height)
+    }
+
+    /// The user double-clicked `divider`: the section above it shows all its
+    /// `rows` and nothing more. Above Shared that is Folders, so Shared gets
+    /// what is left of `room`. Library goes back to showing all its rows,
+    /// also when it gets more of them.
+    pub(crate) fn fitted(self, divider: Divider, rows: i32, room: i32) -> Self {
+        match divider {
+            Divider::Library => self.with_library(None),
+            Divider::Albums => self.with(divider, rows),
+            Divider::Shared => self.with(divider, room.saturating_sub(rows)),
+        }
+    }
+
+    /// These heights with `height` for the section `divider` sizes.
+    pub(crate) fn with(self, divider: Divider, height: i32) -> Self {
+        self.chosen(divider, height).unwrap_or(self)
     }
 
     /// The positions that show these heights in `space`. GTK clamps each
@@ -121,7 +158,7 @@ impl SectionHeights {
             return None;
         }
         let height = match divider {
-            Divider::Albums => to,
+            Divider::Library | Divider::Albums => to,
             Divider::Shared => max_position.saturating_sub(to),
         };
         self.chosen(divider, height)
@@ -133,6 +170,10 @@ impl SectionHeights {
     pub(crate) fn chosen(self, divider: Divider, height: i32) -> Option<Self> {
         let height = Some(clamp_height(height));
         let next = match divider {
+            Divider::Library => Self {
+                library: height,
+                ..self
+            },
             Divider::Albums => Self {
                 albums: height,
                 ..self
@@ -184,6 +225,59 @@ mod tests {
         let positions = heights.positions(open_space());
         assert_eq!(positions.albums, Some(220));
         assert_eq!(positions.folder_share, Some(460));
+    }
+
+    #[test]
+    fn library_asks_for_all_its_rows_until_it_is_dragged() {
+        let heights = SectionHeights::saved(Some(200), None);
+        let cases = [
+            (None, (210, 210)),
+            (Some(90), (90, 90)),
+            (Some(280), (210, 280)),
+        ];
+        for (library, expected) in cases {
+            let heights = heights.with_library(library);
+            assert_eq!(heights.library_request(210), expected, "{library:?}");
+        }
+    }
+
+    #[test]
+    fn a_double_click_fits_the_section_above_the_divider() {
+        let heights = SectionHeights::saved(Some(200), Some(80)).with_library(Some(300));
+        let cases = [
+            (Divider::Library, 210, heights.with_library(None)),
+            (
+                Divider::Albums,
+                120,
+                SectionHeights {
+                    albums: Some(120),
+                    ..heights
+                },
+            ),
+            (
+                Divider::Shared,
+                350,
+                SectionHeights {
+                    shared: Some(150),
+                    ..heights
+                },
+            ),
+            (
+                Divider::Shared,
+                900,
+                SectionHeights {
+                    shared: Some(0),
+                    ..heights
+                },
+            ),
+        ];
+        for (divider, rows, expected) in cases {
+            assert_eq!(
+                heights.fitted(divider, rows, 500),
+                expected,
+                "{divider:?} {rows}"
+            );
+        }
     }
 
     #[test]
@@ -268,6 +362,7 @@ mod tests {
         assert_eq!(
             heights.dragged(Divider::Albums, 150, 230, 600),
             Some(SectionHeights {
+                library: None,
                 albums: Some(230),
                 shared: None,
             })
@@ -275,6 +370,7 @@ mod tests {
         assert_eq!(
             heights.dragged(Divider::Shared, 410, 350, 500),
             Some(SectionHeights {
+                library: None,
                 albums: None,
                 shared: Some(150),
             })
@@ -317,6 +413,7 @@ mod tests {
         assert_eq!(
             SectionHeights::saved(Some(-5), Some(99_999)),
             SectionHeights {
+                library: None,
                 albums: Some(0),
                 shared: Some(MAX_SECTION_HEIGHT),
             }

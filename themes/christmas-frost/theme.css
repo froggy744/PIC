@@ -1078,6 +1078,7 @@ button.album-card.framed-album-card:hover { opacity: 0.90; }
    colour is made transparent and the silver line is a 1 px background layer
    in the same place. */
 .layout-left-column separator { background-color: alpha(#cfe0f2, 0.25); }
+.layout-left-column .sidebar-section-line,
 .layout-left-column paned.sidebar-section-paned > separator {
     color: transparent;
     background-color: transparent;

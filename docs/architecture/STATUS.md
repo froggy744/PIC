@@ -72,7 +72,7 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 ## In progress
 
-- **154, the gliding highlight and one right-click menu** (owner, 2026-12-30): one highlight glides, instead of each row's own hover; no glow (tried and declined by the owner). Committed 2026-12-30: the sidebar's rows and all seven right-click menus. Each menu closes the way it did; the photo menu stays an overlay, not a popover. Reveal All's menu is now freed when it closes. The compact rail's buttons keep their plain hover.
+- **154, the gliding highlight and one right-click menu** (owner, 2026-12-30): one highlight glides, instead of each row's own hover; no glow (tried and declined by the owner). Committed 2026-12-30: the sidebar's rows and all seven right-click menus. Each menu closes the way it did; the photo menu stays an overlay, not a popover. Reveal All's menu is now freed when it closes. The compact rail's buttons keep their plain hover. The same day the sidebar got a third divider, between Library and Albums; a double click on any divider fits the section above it.
 
 ## Saved for later (owner, 2026-12-23)
 

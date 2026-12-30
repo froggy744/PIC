@@ -116,6 +116,7 @@ window {
 .navigation-sidebar .compact-sidebar-option { color: #4b3937; border-radius: 9px; }
 .navigation-sidebar .compact-sidebar-button:hover,
 .navigation-sidebar .compact-sidebar-option:hover { background: @scrapbook_lavender; }
+.sidebar-section-line,
 paned.sidebar-section-paned > separator {
   background: transparent;
   border-top: 1px dashed #cbb29b;

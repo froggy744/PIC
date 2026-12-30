@@ -59,6 +59,7 @@ button.filter-tile:focus-visible .filter-tile-preview { border-color: @pic_panel
  * separator. The grip is built from pieces that never overlap (two
  * half-circle caps, a bar, the line on each side), so the translucent
  * colour stays even. Hovering the divider darkens the grip. */
+.sidebar-section-line,
 paned.sidebar-section-paned > separator {
   min-height: 9px;
   border: none;
@@ -75,6 +76,7 @@ paned.sidebar-section-paned > separator {
   background-repeat: no-repeat;
 }
 
+.sidebar-section-line:hover,
 paned.sidebar-section-paned > separator:hover {
   background-image:
     radial-gradient(circle 2.5px at 100% 50%, alpha(currentColor, 0.6) 70%, transparent 100%),
@@ -84,10 +86,11 @@ paned.sidebar-section-paned > separator:hover {
     linear-gradient(alpha(currentColor, 0.18), alpha(currentColor, 0.18));
 }
 
-/* Between Library and Albums: the same line, nothing to drag. */
+/* The divider below Library is drawn by hand: a pane's handle reaches a little
+ * past its line, so this one does too. */
 .sidebar-section-line {
-  min-height: 9px;
-  background: linear-gradient(alpha(currentColor, 0.18), alpha(currentColor, 0.18)) center / 100% 1px no-repeat;
+  margin: -4px 0;
+  padding: 4px 0;
 }
 
 .navigation-sidebar .sidebar-primary-section-heading {

@@ -14,6 +14,7 @@ mod keyboard;
 mod photo_drop;
 mod rebuild;
 mod rows;
+mod library_rows;
 mod section_heights;
 mod section_layout;
 pub use folders::{append_folder, scroll_to_folder, set_scroll_location};
@@ -25,6 +26,7 @@ pub use keyboard::set_keyboard_grid_target;
 pub(crate) use keyboard::{focus_in_row_menu, is_sidebar};
 use keyboard::{folder_rows, handle_keyboard_navigation, remember_row};
 pub use photo_drop::connect_photo_drop;
+use library_rows::{library_divider, SectionRoom};
 use rebuild::replace_rows;
 pub(crate) use rows::sidebar_action_button;
 use rows::{
@@ -181,6 +183,7 @@ const RATING_INDICATOR_KEY: &str = "picasa-sidebar-rating-indicator";
 const HISTORY_CLEAR_CALLBACK_KEY: &str = "picasa-sidebar-history-clear-callback";
 const LIBRARY_HEADING_KEY: &str = "picasa-sidebar-library-heading";
 const LIBRARY_REVEALER_KEY: &str = "picasa-sidebar-library-revealer";
+const LIBRARY_SCROLL_KEY: &str = "picasa-sidebar-library-scroll";
 const LIBRARY_INDICATOR_KEY: &str = "picasa-sidebar-library-indicator";
 const ALBUM_LIST_KEY: &str = "picasa-sidebar-album-list";
 const ALBUM_HEADING_KEY: &str = "picasa-sidebar-album-heading";
@@ -337,7 +340,12 @@ pub fn build(
     let library_revealer = gtk::Revealer::new();
     library_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
     library_revealer.set_reveal_child(true);
-    library_revealer.set_child(Some(&RowGlide::round(&library_list)));
+    let library_scroll = gtk::ScrolledWindow::new();
+    library_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    library_scroll.set_propagate_natural_height(true);
+    show_gliding(&library_scroll, &library_list);
+    let (library_rows, library_room) = SectionRoom::library(&library_scroll);
+    library_revealer.set_child(Some(&library_rows));
     root.append(&library_revealer);
 
     let set_library_expanded: Rc<dyn Fn(bool)> = {
@@ -622,12 +630,9 @@ pub fn build(
     section_paned.set_shrink_end_child(false);
     section_paned.set_start_child(Some(&album_revealer));
     section_paned.set_end_child(Some(&folder_shared_section));
-    // Library keeps its own height, so its line has no grip to drag.
-    let library_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    library_line.add_css_class("sidebar-section-line");
-    root.append(&library_line);
+    root.append(&library_divider(&outer, &library_revealer));
     root.append(&album_heading);
-    root.append(&section_paned);
+    root.append(&SectionRoom::rest(&section_paned));
 
     // Section heights (#296): Albums and Shared keep the height the user
     // dragged them to and Folders takes the rest. Only the end of a divider
@@ -1008,6 +1013,7 @@ pub fn build(
         outer.set_data(LIBRARY_LIST_KEY, library_list);
         outer.set_data(LIBRARY_HEADING_KEY, library_heading);
         outer.set_data(LIBRARY_REVEALER_KEY, library_revealer);
+        outer.set_data(LIBRARY_SCROLL_KEY, library_scroll);
         outer.set_data(LIBRARY_INDICATOR_KEY, library_indicator);
         outer.set_data(ALBUM_LIST_KEY, album_list);
         outer.set_data(ALBUM_HEADING_KEY, album_heading);
@@ -1030,6 +1036,7 @@ pub fn build(
                     folders: set_folders_expanded.clone(),
                     shared: set_shares_expanded.clone(),
                 }),
+                library: Some(library_room),
                 ..SectionHeightsSlot::default()
             }),
         );

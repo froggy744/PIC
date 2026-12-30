@@ -31,6 +31,7 @@ pub(super) const SIDEBAR_WIDTH_FRACTION_SETTING_KEY: &str = "sidebar-width-fract
 pub(super) const PROPERTIES_WIDTH_FRACTION_SETTING_KEY: &str = "properties-width-fraction";
 pub(super) const SIDEBAR_COLLAPSED_WIDTH_SETTING_KEY: &str = "sidebar-collapsed-width";
 // The Albums and Shared section heights the user dragged to (#296).
+const SIDEBAR_LIBRARY_HEIGHT_SETTING_KEY: &str = "sidebar-library-height";
 const SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY: &str = "sidebar-albums-height";
 const SIDEBAR_SHARED_HEIGHT_SETTING_KEY: &str = "sidebar-shared-height";
 // Which sidebar sections are expanded ("false" when collapsed).
@@ -191,7 +192,8 @@ impl SessionState {
             section_heights: SectionHeights::saved(
                 parsed(store, SIDEBAR_ALBUMS_HEIGHT_SETTING_KEY),
                 parsed(store, SIDEBAR_SHARED_HEIGHT_SETTING_KEY),
-            ),
+            )
+            .with_library(parsed(store, SIDEBAR_LIBRARY_HEIGHT_SETTING_KEY)),
             sections_open: SectionsOpen {
                 library: expanded(store, SIDEBAR_LIBRARY_EXPANDED_SETTING_KEY),
                 albums: expanded(store, SIDEBAR_ALBUMS_EXPANDED_SETTING_KEY),
@@ -299,7 +301,14 @@ pub(super) fn record(store: &impl SessionStore, change: SessionChange) -> Result
             let shared = heights.shared.map_or(Ok(()), |height| {
                 store.set(SIDEBAR_SHARED_HEIGHT_SETTING_KEY, &height.to_string())
             });
-            albums.and(shared)
+            // None is a choice here: a double click shows all rows again.
+            let library = match heights.library {
+                Some(height) => {
+                    store.set(SIDEBAR_LIBRARY_HEIGHT_SETTING_KEY, &height.to_string())
+                }
+                None => store.delete(SIDEBAR_LIBRARY_HEIGHT_SETTING_KEY),
+            };
+            albums.and(shared).and(library)
         }
         SessionChange::SectionsOpen(open) => [
             (SIDEBAR_LIBRARY_EXPANDED_SETTING_KEY, open.library),
@@ -477,7 +486,7 @@ mod tests {
     #[test]
     fn collapsed_sections_round_trip_beside_their_heights() {
         let store = MemoryStore::default();
-        let heights = SectionHeights::saved(Some(140), Some(90));
+        let heights = SectionHeights::saved(Some(140), Some(90)).with_library(Some(110));
         let open = SectionsOpen {
             library: true,
             albums: false,

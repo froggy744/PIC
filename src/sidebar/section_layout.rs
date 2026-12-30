@@ -14,12 +14,24 @@ pub(super) struct SectionHeightsSlot {
     pub(super) scheduled: Cell<bool>,
     /// Divider position when the current drag began, per divider.
     pub(super) drag_from: [Cell<Option<i32>>; 2],
+    /// What is on screen instead of `heights` while Library's divider is
+    /// dragged or a double-clicked divider glides to its place.
+    pub(super) showing: Cell<Option<SectionHeights>>,
+    /// The divider pressed last, and when: a double click is two of those.
+    pub(super) last_press: Cell<Option<(Divider, u32)>>,
+    pub(super) library: Option<SectionRoom>,
     /// Who to tell when a section is expanded or collapsed.
     pub(super) on_open_change: RefCell<Option<Rc<dyn Fn(SectionsOpen)>>>,
     /// Set while saved expand states are being shown, so they are not
     /// reported back as new choices.
     pub(super) restoring: Cell<bool>,
     pub(super) setters: Option<SectionSetters>,
+}
+
+impl SectionHeightsSlot {
+    fn shown(&self) -> SectionHeights {
+        self.showing.get().unwrap_or(self.heights.get())
+    }
 }
 
 /// The sections' own expand/collapse steps (the ones their headings use).
@@ -153,7 +165,7 @@ pub(super) fn section_positions(
             .is_none_or(|expanded| expanded.as_ref().get())
     };
     let state = state.borrow();
-    Some(slot.heights.get().positions(PaneSpace {
+    Some(slot.shown().positions(PaneSpace {
         albums_open: visibility.albums
             && state.albums_expanded
             && albums_paned.start_child().is_some(),
@@ -192,6 +204,11 @@ pub(super) fn schedule_section_heights(sidebar: &gtk::ScrolledWindow) {
 /// the user is dragging it or a section animation owns it. Albums goes
 /// first so GTK squeezes Folders, then Shared, then Albums.
 fn apply_section_heights(sidebar: &gtk::ScrolledWindow) {
+    if let Some(slot) = section_heights_slot(sidebar) {
+        if let Some(library) = &slot.library {
+            library.show(slot.shown());
+        }
+    }
     let Some(positions) = section_positions(sidebar) else {
         return;
     };
@@ -227,7 +244,203 @@ fn apply_section_heights(sidebar: &gtk::ScrolledWindow) {
     }
 }
 
-/// The finish step of a section animation: show the saved heights in the
+/// A drag of Library's divider: where it began.
+#[derive(Clone, Copy)]
+pub(super) struct LibraryDrag {
+    pointer: f64,
+    height: i32,
+    /// It began with the second press of a double click.
+    twice: bool,
+}
+
+impl LibraryDrag {
+    pub(super) fn begin(sidebar: &gtk::ScrolledWindow, pointer: f64, twice: bool) -> Option<Self> {
+        let height = shown_height(sidebar, Divider::Library)?;
+        Some(Self {
+            pointer,
+            height,
+            twice,
+        })
+    }
+}
+
+/// The pointer is at `y`: Library's divider follows it, as far as the
+/// sections below can give way.
+pub(super) fn library_dragged(sidebar: &gtk::ScrolledWindow, began: LibraryDrag, y: f64) {
+    let (Some(slot), Some(height), Some(below)) = (
+        section_heights_slot(sidebar),
+        shown_height(sidebar, Divider::Library),
+        stored_widget::<gtk::Paned>(sidebar, SECTION_PANED_KEY),
+    ) else {
+        return;
+    };
+    let spare = below.height() - below.measure(gtk::Orientation::Vertical, -1).0;
+    let to = began.height + (y - began.pointer).round() as i32;
+    let to = to.clamp(0, (height + spare).max(0));
+    slot.showing
+        .set(Some(slot.heights.get().with(Divider::Library, to)));
+    apply_section_heights(sidebar);
+}
+
+pub(super) fn end_library_drag(sidebar: &gtk::ScrolledWindow, began: LibraryDrag) {
+    let Some(slot) = section_heights_slot(sidebar) else {
+        return;
+    };
+    let to = slot.showing.take().and_then(|shown| shown.library);
+    let moved = to.map_or(0, |to| (to - began.height).abs());
+    if began.twice && moved <= CLICK_WOBBLE {
+        return fit_section(sidebar, Divider::Library);
+    }
+    let next = to
+        .filter(|_| moved > 0)
+        .and_then(|to| slot.heights.get().chosen(Divider::Library, to));
+    save_section_heights(sidebar, next);
+}
+
+/// On every section divider.
+pub(super) const DIVIDER_TOOLTIP: &str = "Drag to resize. Double-click to fit.";
+
+/// How far a click may move a divider and still be a click, in pixels.
+const CLICK_WOBBLE: i32 = 3;
+
+/// Whether this press of `divider` makes a double click with the one before.
+pub(super) fn pressed_twice(
+    sidebar: &gtk::ScrolledWindow,
+    divider: Divider,
+    gesture: &gtk::GestureDrag,
+) -> bool {
+    let Some(slot) = section_heights_slot(sidebar) else {
+        return false;
+    };
+    let now = gesture.current_event_time();
+    let limit = sidebar.settings().gtk_double_click_time().max(0) as u32;
+    let twice = slot
+        .last_press
+        .get()
+        .is_some_and(|(last, then)| last == divider && now.wrapping_sub(then) <= limit);
+    // A third press starts a new pair.
+    slot.last_press.set((!twice).then_some((divider, now)));
+    twice
+}
+
+/// The height the section sized by `divider` has on screen.
+fn shown_height(sidebar: &gtk::ScrolledWindow, divider: Divider) -> Option<i32> {
+    let paned = |key| stored_widget::<gtk::Paned>(sidebar, key);
+    Some(match divider {
+        Divider::Library => {
+            stored_widget::<gtk::ScrolledWindow>(sidebar, LIBRARY_SCROLL_KEY)?.height()
+        }
+        Divider::Albums => {
+            let paned = paned(SECTION_PANED_KEY)?;
+            paned.position() - paned.min_position()
+        }
+        Divider::Shared => {
+            let paned = paned(FOLDER_SHARE_PANED_KEY)?;
+            paned.max_position() - paned.position()
+        }
+    })
+}
+
+/// A double click on `divider`: it glides to just below the last row of the
+/// section above it, or as near as the room allows, and stays there.
+fn fit_section(sidebar: &gtk::ScrolledWindow, divider: Divider) {
+    let list = match divider {
+        Divider::Library => LIBRARY_LIST_KEY,
+        Divider::Albums => ALBUM_LIST_KEY,
+        Divider::Shared => FOLDER_LIST_KEY,
+    };
+    let (Some(slot), Some(list), Some(from)) = (
+        section_heights_slot(sidebar),
+        stored_widget::<gtk::ListBox>(sidebar, list),
+        shown_height(sidebar, divider),
+    ) else {
+        return;
+    };
+    let rows = list_natural_height_for_rows(&list, usize::MAX);
+    // The room a divider has, and what its section may become in it.
+    let (room, most) = match divider {
+        Divider::Library => (rows, rows),
+        Divider::Albums | Divider::Shared => {
+            let key = if divider == Divider::Albums {
+                SECTION_PANED_KEY
+            } else {
+                FOLDER_SHARE_PANED_KEY
+            };
+            let Some(paned) = stored_widget::<gtk::Paned>(sidebar, key) else {
+                return;
+            };
+            let most = paned.max_position() - paned.min_position();
+            (paned.max_position(), most)
+        }
+    };
+    let next = slot.heights.get().fitted(divider, rows, room);
+    let to = match divider {
+        Divider::Library => rows,
+        Divider::Albums => next.albums.unwrap_or(rows).min(most),
+        Divider::Shared => next.shared.unwrap_or(0).min(most),
+    };
+    let changed = (next != slot.heights.get()).then_some(next);
+    let animate = sidebar.settings().is_gtk_enable_animations() && sidebar.is_mapped();
+    if from != to && animate {
+        slot.showing.set(Some(next.with(divider, from)));
+        glide_section(sidebar, divider, next, from, to);
+    }
+    save_section_heights(sidebar, changed);
+}
+
+/// Move `divider` from one height to another, as smoothly as a section
+/// opens. A drag, or another glide, takes over.
+fn glide_section(
+    sidebar: &gtk::ScrolledWindow,
+    divider: Divider,
+    heights: SectionHeights,
+    from: i32,
+    to: i32,
+) {
+    let started = std::time::Instant::now();
+    let last = Cell::new(heights.with(divider, from));
+    sidebar.add_tick_callback(move |sidebar, _| {
+        let Some(slot) = section_heights_slot(sidebar) else {
+            return glib::ControlFlow::Break;
+        };
+        if slot.showing.get() != Some(last.get()) {
+            return glib::ControlFlow::Break;
+        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let progress = (elapsed_ms / f64::from(ALBUM_PANE_ANIMATION_MS)).clamp(0.0, 1.0);
+        let height = f64::from(from) + f64::from(to - from) * sidebar_pane_ease(progress);
+        let step = heights.with(divider, height.round() as i32);
+        last.set(step);
+        let done = progress >= 1.0;
+        slot.showing.set((!done).then_some(step));
+        apply_section_heights(sidebar);
+        if done {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+}
+
+/// The line GtkPaned draws between its panes.
+pub(super) fn divider_line(paned: &gtk::Paned) -> Option<gtk::Widget> {
+    std::iter::successors(paned.first_child(), |child| child.next_sibling())
+        .find(|child| child.css_name() == "separator")
+}
+
+/// Whether a press at `y` is on `paned`'s divider, not inside a pane.
+fn on_divider(paned: &gtk::Paned, y: f64) -> bool {
+    divider_line(paned)
+        .filter(|line| line.is_visible())
+        .and_then(|line| line.compute_bounds(paned))
+        .is_some_and(|line| {
+            let reach = 4.0;
+            let (top, bottom) = (f64::from(line.y()), f64::from(line.y() + line.height()));
+            y >= top - reach && y <= bottom + reach
+        })
+}
+
+/// The finish step of a section animation:/// The finish step of a section animation: show the saved heights in the
 /// room the section left or took.
 pub(super) fn after_section_animation(
     sidebar: &glib::WeakRef<gtk::ScrolledWindow>,
@@ -265,19 +478,28 @@ pub(super) fn install_divider_recorder(
     divider: Divider,
 ) {
     let index = match divider {
+        Divider::Library => return, // Not a pane: `library_divider`.
         Divider::Albums => 0,
         Divider::Shared => 1,
     };
+    if let Some(line) = divider_line(paned) {
+        line.set_tooltip_text(Some(DIVIDER_TOOLTIP));
+    }
+    let twice = Rc::new(Cell::new(false));
     for gesture in divider_gestures(paned) {
         let weak_sidebar = sidebar.downgrade();
         let weak_paned = paned.downgrade();
-        gesture.connect_drag_begin(move |_, _, _| {
+        let twice_from = twice.clone();
+        gesture.connect_drag_begin(move |gesture, _, y| {
             if let (Some(sidebar), Some(paned)) = (weak_sidebar.upgrade(), weak_paned.upgrade()) {
+                twice_from.set(on_divider(&paned, y) && pressed_twice(&sidebar, divider, gesture));
                 if let Some(slot) = section_heights_slot(&sidebar) {
+                    slot.showing.set(None);
                     slot.drag_from[index].set(Some(paned.position()));
                 }
             }
         });
+        let twice = twice.clone();
         let weak_sidebar = sidebar.downgrade();
         let weak_paned = paned.downgrade();
         gesture.connect_drag_end(move |_, _, _| {
@@ -292,8 +514,13 @@ pub(super) fn install_divider_recorder(
                 return;
             };
             let to = paned.position();
+            if twice.take() && (to - from).abs() <= CLICK_WOBBLE {
+                // After GtkPaned has finished with the press.
+                glib::idle_add_local_once(move || fit_section(&sidebar, divider));
+                return;
+            }
             let next = match divider {
-                Divider::Albums => {
+                Divider::Library | Divider::Albums => {
                     let min = paned.min_position();
                     slot.heights.get().dragged(
                         divider,
@@ -327,7 +554,7 @@ pub(super) fn install_divider_recorder(
             let paned = values[0].get::<gtk::Paned>().ok()?;
             if let Some(sidebar) = weak_sidebar.upgrade() {
                 let height = match divider {
-                    Divider::Albums => paned.position() - paned.min_position(),
+                    Divider::Library | Divider::Albums => paned.position() - paned.min_position(),
                     Divider::Shared => paned.max_position() - paned.position(),
                 };
                 choose_section_height(&sidebar, divider, height);

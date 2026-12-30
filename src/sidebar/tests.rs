@@ -1662,3 +1662,50 @@ fn saved_network_shares_populate_at_startup_and_use_the_remaining_height() {
         .unwrap()
         .is_visible());
 }
+
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_saved_library_height_shows_and_gives_way_in_a_short_window() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(true);
+    let window = gtk::Window::new();
+    window.set_default_size(340, 1000);
+    window.set_child(Some(&sidebar));
+    window.present();
+    settle_sidebar_layout(&sidebar);
+    let scroll = stored_widget::<gtk::ScrolledWindow>(&sidebar, LIBRARY_SCROLL_KEY).unwrap();
+    let all_rows = scroll.height();
+    let least = || sidebar.measure(gtk::Orientation::Vertical, -1).0;
+    let least_before = least();
+
+    for height in [90, all_rows + 70] {
+        set_section_heights(
+            &sidebar,
+            SectionHeights::default().with_library(Some(height)),
+        );
+        settle_sidebar_layout(&sidebar);
+        assert_eq!(scroll.height(), height);
+    }
+    assert!(
+        least() <= least_before,
+        "the window can get as short as ever"
+    );
+    for key in [SECTION_PANED_KEY, FOLDER_SHARE_PANED_KEY] {
+        let paned = stored_widget::<gtk::Paned>(&sidebar, key).unwrap();
+        let line = super::section_layout::divider_line(&paned).expect("GtkPaned's divider");
+        assert_eq!(
+            line.tooltip_text().as_deref(),
+            Some(super::section_layout::DIVIDER_TOOLTIP)
+        );
+    }
+
+    window.set_default_size(340, least());
+    settle_sidebar_layout(&sidebar);
+    settle_sidebar_layout(&sidebar);
+    assert_eq!(scroll.height(), all_rows, "the empty room gives way");
+    window.set_default_size(340, 1000);
+    settle_sidebar_layout(&sidebar);
+    settle_sidebar_layout(&sidebar);
+    assert_eq!(scroll.height(), all_rows + 70, "the room came back");
+    window.close();
+}

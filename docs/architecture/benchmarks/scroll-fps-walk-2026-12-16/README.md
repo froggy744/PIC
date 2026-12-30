@@ -255,3 +255,21 @@ Two causes, both paid for with every tile a scroll recycles:
 
 `perf` works on a running PIC without a password: `perf record -e cpu-clock:u -F 1500 -t PID --call-graph fp
 --user-callchains`; without `--user-callchains` the system refuses.
+
+## Every layout maximised, and Grid on PIC's own surface, 2026-12-30 (`1cee2832`)
+
+As above, window 2560x1408, two rounds; range of the runs, fps. "New" is the first pass over photos, "again" scrolls back
+over them.
+
+| | All Photos, new | again | By folder, new | again |
+|---|---:|---:|---:|---:|
+| Grid | 83-95 | 105-106 | 89-100 | 115-116 |
+| Photo Wall | 111-113 | 118 | 106-111 | 117 |
+| Masonry | 85-90 | 113-114 | 82-89 | 114-116 |
+| Honeycomb | 78-89 | 115 | 76-80 | 114-117 |
+
+Is it worth drawing All Photos Grid on `SectionedFolderView` too, as every other view is? Tried behind a switch and
+measured in turn, two runs each: 94-103 fps new and 115-117 again, against 91-97 and 106-108 on `GtkGridView`. Dropped:
+5-9 fps, under fast flicks only. The switch was small (one range without a heading for ungrouped photos); selecting,
+arrow keys, opening, returning and zooming worked, and the photos sat closer together (`grid_metrics_for` caps the gap at
+54 px). Not tried: rubber band, dragging, Compare, large libraries. The slowest views already use that surface.

@@ -118,3 +118,31 @@ gridview.section-grid > child:selected .photo-frame.photo-tile {
   border-radius: 0;
 }
 .honeycomb-tile .selection-badge { opacity: 0; }
+
+/* Beside the scrollbar while it is dragged (`window/scroll_label.rs`): dark in
+   every theme, like the marks on photos, as it lies over photos.
+   It fades like a photo that closes (`CLOSE_FADE_MS`). */
+.scroll-label {
+  padding: 9px 16px;
+  border-radius: 12px;
+  background: alpha(#26262b, 0.95);
+  box-shadow: 0 4px 16px alpha(black, 0.27);
+  opacity: 0;
+  transition: opacity 160ms ease-in-out;
+}
+.scroll-label.shown {
+  opacity: 1;
+  transition: opacity 100ms ease-out;
+}
+.scroll-label label {
+  color: white;
+}
+.scroll-label .place {
+  font-size: 18px;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+}
+.scroll-label .folder {
+  font-size: 13px;
+  color: #cfcfd6;
+}

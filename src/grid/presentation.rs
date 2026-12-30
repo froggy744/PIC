@@ -883,6 +883,11 @@ impl Gallery {
         (distance > 0.0 || back_to_live).then_some((y, page))
     }
 
+    /// The position of the page a scrollbar drag shows; `None` without one.
+    pub(crate) fn dragged_page(&self) -> Option<f64> {
+        self.calm_drag.borrow().page()
+    }
+
     /// While the scrollbar is dragged, stop only where a row of photos begins
     /// (`calm_drag.rs`), and stay there when it is let go.
     pub(crate) fn keep_rows_in_place(self: &Rc<Self>, scroll: &gtk::ScrolledWindow) {

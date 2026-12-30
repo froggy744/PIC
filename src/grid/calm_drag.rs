@@ -72,6 +72,11 @@ impl CalmDrag {
         Page::Next
     }
 
+    /// The position of the page on screen during a drag.
+    pub(super) fn page(&self) -> Option<f64> {
+        self.shown
+    }
+
     /// Whether the frame after `now` may show the gallery where it is then,
     /// so that its photos are needed.
     pub(super) fn shows_next_frame(&self, now: Instant) -> bool {

@@ -22,7 +22,7 @@ use super::{
     HISTORY_SORT_FIELD_SETTING_KEY, SORT_DIRECTION_SETTING_KEY, SORT_FIELD_SETTING_KEY,
 };
 use crate::db;
-use crate::grid::{GroupDate, GroupMode};
+use crate::grid::{group_label, history_group_label, GroupDate, GroupMode};
 use crate::photo_object::PhotoObject;
 use crate::sidebar::SidebarFilter;
 
@@ -110,6 +110,24 @@ pub(super) fn group_date_for_sort(sort: PhotoSort) -> Option<GroupDate> {
         SortField::DateTaken => Some(GroupDate::Taken),
         SortField::DateAdded => Some(GroupDate::Added),
         _ => None,
+    }
+}
+
+/// Where `photo` is in a gallery sorted by `field`, in a word or two that stay
+/// the same for a while: the month, the rating. `way`: how far down, 0 to 1.
+pub(super) fn place_in(field: SortField, photo: &PhotoObject, way: f64) -> String {
+    match field {
+        SortField::DateTaken => group_label(photo, GroupMode::Month, GroupDate::Taken),
+        // Sorted by when PIC added it (seconds), not by the file's own time,
+        // which `GroupDate::Added` reads.
+        SortField::DateAdded => history_group_label(photo.added_at() * 1000),
+        SortField::DateEdited => history_group_label(photo.edited_at()),
+        SortField::Rating => match photo.rating() {
+            stars @ 1.. => "★".repeat(stars as usize),
+            _ => "Unrated".into(),
+        },
+        SortField::Name => photo.filename(),
+        SortField::FileSize | SortField::Dimensions => format!("{:.0} %", way * 100.0),
     }
 }
 
@@ -358,6 +376,25 @@ mod tests {
             .execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);")
             .unwrap();
         connection
+    }
+
+    #[test]
+    fn the_scroll_label_says_what_the_gallery_is_sorted_by() {
+        let photo: PhotoObject = gtk4::glib::Object::builder()
+            .property("filename", "DSC_1.NEF")
+            .property("taken-at", "2024-05-17 10:00:00")
+            .property("rating", 4)
+            .build();
+        for (field, says) in [
+            (SortField::DateTaken, "May 2024"),
+            (SortField::Rating, "★★★★"),
+            (SortField::Name, "DSC_1.NEF"),
+            (SortField::FileSize, "62 %"),
+        ] {
+            assert_eq!(place_in(field, &photo, 0.62), says);
+        }
+        photo.set_rating(0);
+        assert_eq!(place_in(SortField::Rating, &photo, 0.0), "Unrated");
     }
 
     #[test]

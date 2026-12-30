@@ -50,6 +50,7 @@ See also: decoding in [thumbnails and RAW](thumbnails-raw.md); which photos are 
 | `src/grid/page_hold.rs` | **Page Up/Down**: `PageHold` decides when the gallery turns the page: once its photos are loaded, or after 150 ms. Every press turns one page; a held key asks again only after the turn. Pure, table test. `selection.rs` loads the page (`load_page_around`), keeps it in `page_ahead`, as a page can be larger than the RAM cache, and turns it (`turn_page_when_loaded`, at the key and every frame). Not for All Photos Grid. |
 | `src/grid/calm_drag.rs` | **Scrollbar drag**, pure: which page a frame shows (`CalmDrag::frame`), on which row it stops (`row_near`), and the pages per second (`PAGES_PER_SECOND`, Masonry apart). Table tests inline. |
 | `src/grid/calm_drag_widgets.rs` | `CalmPage`, around each gallery scroller: draws the page kept during a scrollbar drag, under the live scrollbar. |
+| `src/window/scroll_label.rs` | **Scroll label**: beside the scrollbar while it is dragged, what the photos are sorted by (`photo_sort::place_in`: the month, the rating) and the folder of the first photo on the page. Settings > Interface > Effects turns it off. Look: `.scroll-label` in `css/photo_wall.css`, the same in every theme. |
 | `src/grid/motion.rs` | **Gallery motion**: scrolling, scrubbing, zooming; `blanks_recycled_tiles`, `scrolling` (read by worker threads too). |
 | `src/grid/blank_picture.rs` | **Blank picture**: the plain grey a recycled tile shows while the gallery moves, until its own thumbnail arrives. Never the previous photo (wrong photo under the new name), nor the placeholder (restyles every tile: a third of the frame rate). |
 | `src/grid/zoom_settle.rs` | **Zoom settle**: `ZoomSettle::{grid, wall}`, `scale(old_px, elapsed)`, `finished`. Pure, table tests; the frame callbacks are in `view.rs` (All Photos) and `sectioned_folder.rs` (grouped Grid, walls). |
@@ -109,6 +110,7 @@ All of these sit in `grid/presentation.rs`. Each gallery surface answers one que
 
 **A scrollbar drag shows whole pages** (`calm_drag.rs`, owner 2026-12-30), one rule at any speed: always a real row at the top, at most 30 pages a second (Masonry 20: only its left column lines up, so it shakes more; 12 felt slow to the owner), the true start and end, and no move when it is let go. Drawn in every frame, each page stopped at another height and the gallery flickered.
 - `keep_rows_in_place` puts the scrollbar's value on a row (`change-value`, only while the thumb is held: the wheel over the scrollbar comes there too), so the thumb moves a row at a time.
+- The scroll label gets new words only with a new page (`Gallery::dragged_page`, `first_photo_of_page`): no thumbnail, no database, no slower drag (1City).
 - Between two pages `CalmPage` draws the last one again; the gallery below has moved on and its photos are not loaded.
 - Tried and dropped, all code removed: 8 pages a second with a crossfade ("ugly"), pages gliding by, start and stop speeds (medium drags still flickered), a slide to the exact place on release. Test with about 0.4 rows a frame, not only very fast.
 

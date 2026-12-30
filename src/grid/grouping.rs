@@ -174,14 +174,10 @@ impl Gallery {
             .cloned()
     }
 
-    /// Month and year for the photo nearest a GridView scroll position. This
-    /// intentionally bypasses grouping, so a scrub indicator can be useful
-    /// even when the regular sticky date heading is disabled.
-    pub fn month_label_for_scroll_position(&self, scroll_y: f64, date: GroupDate) -> String {
-        // Grouped Grid scrolls the sectioned surface, not the GridView.
-        self.photo_for_scroll_position(scroll_y)
-            .map(|photo| group_label(&photo, GroupMode::Month, date))
-            .unwrap_or_else(|| "Unknown Date".to_string())
+    /// The first photo of the page a scrollbar drag stopped at. A little below
+    /// the edge, as rounding may leave a pixel of the row before.
+    pub(crate) fn first_photo_of_page(&self, scroll_y: f64) -> Option<PhotoObject> {
+        self.photo_for_scroll_position(scroll_y + GRID_ITEM_PADDING * 2.0)
     }
 
     fn index_for_scroll_position(&self, scroll_y: f64) -> usize {
@@ -468,7 +464,7 @@ fn rebuild_group_ranges_for(
     append_group_ranges_for(current_photos, group_mode, group_date, group_ranges, 0);
 }
 
-fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate) -> String {
+pub(crate) fn group_label(photo: &PhotoObject, mode: GroupMode, date: GroupDate) -> String {
     if mode == GroupMode::History {
         return history_group_label(photo.edited_at());
     }

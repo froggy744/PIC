@@ -1262,86 +1262,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         gallery.keep_rows_in_place(scroller);
     }
 
-    // A temporary date bubble makes a long chronological All Photos scrollbar
-    // usable like a timeline. It is deliberately attached only to the GridView
-    // scrollbar: Folder mode is not globally date-sorted.
-    let scrub_date_label = gtk::Label::new(None);
-    scrub_date_label.set_halign(gtk::Align::End);
-    scrub_date_label.set_valign(gtk::Align::Center);
-    scrub_date_label.set_margin_end(34);
-    scrub_date_label.set_can_target(false);
-    scrub_date_label.set_visible(false);
-    scrub_date_label.add_css_class("scroll-scrub-date");
-    let scrub_dragging = Rc::new(Cell::new(false));
-    let scrub_hide_generation = Rc::new(Cell::new(0_u64));
-    let update_scrub_date: Rc<dyn Fn(f64)> = Rc::new({
-        let gallery = gallery.clone();
-        let filter = filter.clone();
-        let sort = sort.clone();
-        let label = scrub_date_label.clone();
-        move |scroll_y: f64| {
-            let Some(date) = group_date_for_sort(sort.get()) else {
-                label.set_visible(false);
-                return;
-            };
-            // All Photos in Grid layout only (not the walls).
-            if filter.get() != sidebar::SidebarFilter::All
-                || gallery.layout() != grid::PhotoLayout::Grid
-            {
-                label.set_visible(false);
-                return;
-            }
-            label.set_text(&gallery.month_label_for_scroll_position(scroll_y, date));
-            label.set_visible(true);
-        }
-    });
-    // The flat GridView and the sectioned surface (grouped Grid) both show
-    // the bubble while their scrollbar is dragged.
-    for scroller in [&grid_scroll, &folder_scroll] {
-        let scrollbar = scroller.vscrollbar();
-        let scrub_press = gtk::GestureClick::new();
-        scrub_press.set_button(0);
-        {
-            let dragging = scrub_dragging.clone();
-            let hide_generation = scrub_hide_generation.clone();
-            let adjustment = scroller.vadjustment();
-            let update = update_scrub_date.clone();
-            scrub_press.connect_pressed(move |_, _, _, _| {
-                hide_generation.set(hide_generation.get().wrapping_add(1));
-                dragging.set(true);
-                update(adjustment.value());
-            });
-        }
-        {
-            let dragging = scrub_dragging.clone();
-            let hide_generation = scrub_hide_generation.clone();
-            let label = scrub_date_label.clone();
-            scrub_press.connect_released(move |_, _, _, _| {
-                if !dragging.replace(false) {
-                    return;
-                }
-                let generation = hide_generation.get().wrapping_add(1);
-                hide_generation.set(generation);
-                let label = label.clone();
-                let hide_generation = hide_generation.clone();
-                glib::timeout_add_local_once(Duration::from_millis(550), move || {
-                    if hide_generation.get() == generation {
-                        label.set_visible(false);
-                    }
-                });
-            });
-        }
-        scrollbar.add_controller(scrub_press);
-        {
-            let dragging = scrub_dragging.clone();
-            let update = update_scrub_date.clone();
-            scroller.vadjustment().connect_value_changed(move |adjustment| {
-                if dragging.get() {
-                    update(adjustment.value());
-                }
-            });
-        }
-    }
+    let grid_overlay = gtk::Overlay::new();
+    let scroll_label = scroll_label::ScrollLabel::new(&grid_overlay);
 
     let gallery_scroll_stack = gtk::Stack::new();
     gallery_scroll_stack.set_hexpand(true);
@@ -1440,8 +1362,18 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let inspector_trace_frames_for_tick = inspector_trace_frames.clone();
     let sidebar_hover_layout_freeze_for_tick = sidebar_hover_layout_freeze.clone();
     let inspector_trace_enabled = std::env::var_os("PIC_INSPECTOR_TRACE").is_some();
+    let sort_for_label = sort.clone();
+    let scrollers = (grid_scroll.clone(), folder_scroll.clone());
     crate::frame_watch::watch(&gallery_scroll_stack, move |surface, _clock| {
         gallery_for_resize.present_frame();
+        let scroller = if gallery_for_resize.using_virtual_photo_surface() {
+            &scrollers.1
+        } else {
+            &scrollers.0
+        };
+        scroll_label.follow(&gallery_for_resize, scroller, |photo, way| {
+            photo_sort::place_in(sort_for_label.get().field, photo, way)
+        });
         let live_resize =
             (sidebar_resize_active_for_tick.get() || inspector_resize_active_for_tick.get())
                 && !sidebar_hover_layout_freeze_for_tick.get();
@@ -1702,11 +1634,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         });
     }
 
-    let grid_overlay = gtk::Overlay::new();
     grid_overlay.set_hexpand(true);
     grid_overlay.set_vexpand(true);
     grid_overlay.set_child(Some(&grid_surface));
-    grid_overlay.add_overlay(&scrub_date_label);
 
     // The context menu is a normal GtkOverlay child, so give it the
     // autohide behaviour GtkPopover used to provide. Any pointer press

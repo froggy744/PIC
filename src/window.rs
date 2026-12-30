@@ -96,6 +96,7 @@ mod zoom_slider_widgets;
 pub(crate) use session_state::{choose_compact_sidebar_titles, compact_sidebar_shows_titles};
 use viewer_return::ViewerReturn;
 use viewer_return_widgets::ViewerReturnParts;
+pub(crate) mod scroll_label;
 mod scroll_motion;
 mod scroll_motion_widgets;
 use front_surface::{DateBrowser as DateBrowserLevel, Front, FrontSurface};

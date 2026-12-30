@@ -2595,6 +2595,24 @@ fn interface_page_with_corner_style(
         Some("Show a row of thumbnails under the open photo (Shift+T)."),
         Some(photostrip.upcast_ref()),
     );
+    let scroll_label = gtk::Switch::new();
+    scroll_label.set_valign(gtk::Align::Center);
+    scroll_label.set_active(crate::window::scroll_label::saved(&connection.borrow()));
+    {
+        let connection = connection.clone();
+        scroll_label.connect_active_notify(move |toggle| {
+            let saved = crate::window::scroll_label::save(&connection.borrow(), toggle.is_active());
+            if let Err(error) = saved {
+                eprintln!("Could not save the scroll label setting: {error}");
+            }
+        });
+    }
+    append_row(
+        &effects_list,
+        "Scroll label",
+        Some("Show the date and folder beside the scrollbar while you drag it."),
+        Some(scroll_label.upcast_ref()),
+    );
     content.append(&effects_list);
 
     let hover_heading = gtk::Label::new(Some("Mouse over photos"));

@@ -779,7 +779,6 @@ popover modelbutton:hover, popover row:hover, popover row:selected {
 }
 .album-context-menu > contents,
 .pic-folder-context-menu > contents,
-.sidebar-section-tooltip-menu > contents,
 .photo-actions-popover > contents {
     border: none;
     border-radius: 10px;
@@ -809,9 +808,7 @@ popover modelbutton:hover, popover row:hover, popover row:selected {
 .photo-context-menu button:hover,
 .photo-context-menu .photo-context-item:hover,
 .photo-context-menu .photo-context-submenu > button:hover,
-.album-context-menu button:hover,
-.pic-folder-context-menu button.folder-context-action:hover,
-.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:hover {
+.album-context-menu button:hover {
     background: @solid_bg;
     background-color: @solid_bg;
     color: @solid_fg;
@@ -991,7 +988,6 @@ dialog .linked > button:checked, .settings-window .linked > button:checked {
 }
 .pic-editor-panel .overlay-list row:selected label,
 .pic-editor-panel .overlay-list row:selected image { color: @solid_fg; }
-popover.sidebar-section-tooltip-menu > contents { background-color: @solid_bg; color: @solid_fg; }
 /* In a menu, deleting is a row like the others. */
 popover button.destructive-action, .photo-context-menu button.destructive-action { box-shadow: none; }
 

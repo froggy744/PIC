@@ -28,6 +28,7 @@
 /* What each one is for */
 @define-color pic_edge alpha(@studio_black, 0.25);   /* outline of an ordinary button */
 @define-color pic_press alpha(@studio_black, 0.14);
+@define-color pic_row_highlight alpha(#C08A45, 0.36); /* warm sand under the pointer: sidebar rows, right-click menus */
 @define-color pic_line alpha(@studio_white, 0.55);   /* decoration only */
 
 /* Names PIC's shared styles read, above the theme */
@@ -753,7 +754,6 @@ popover modelbutton:hover, popover row:hover, popover row:selected {
 }
 .album-context-menu > contents,
 .pic-folder-context-menu > contents,
-.sidebar-section-tooltip-menu > contents,
 .photo-actions-popover > contents {
     border: none;
     border-radius: 10px;
@@ -783,9 +783,7 @@ popover modelbutton:hover, popover row:hover, popover row:selected {
 .photo-context-menu button:hover,
 .photo-context-menu .photo-context-item:hover,
 .photo-context-menu .photo-context-submenu > button:hover,
-.album-context-menu button:hover,
-.pic-folder-context-menu button.folder-context-action:hover,
-.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:hover {
+.album-context-menu button:hover {
     background: @studio_black;
     background-color: @studio_black;
     color: @studio_white;
@@ -965,7 +963,6 @@ dialog .linked > button:checked, .settings-window .linked > button:checked {
 }
 .pic-editor-panel .overlay-list row:selected label,
 .pic-editor-panel .overlay-list row:selected image { color: @studio_white; }
-popover.sidebar-section-tooltip-menu > contents { background-color: @studio_black; color: @studio_white; }
 /* In a menu, deleting is a row like the others. */
 popover button.destructive-action, .photo-context-menu button.destructive-action { box-shadow: none; }
 

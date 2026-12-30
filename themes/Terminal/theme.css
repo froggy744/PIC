@@ -745,7 +745,6 @@ dialog.alert .response-area button.text-button.destructive-action {
 }
 .album-context-menu > contents,
 .pic-folder-context-menu > contents,
-.sidebar-section-tooltip-menu > contents,
 .photo-actions-popover > contents {
     border: none;
     border-radius: 0;
@@ -775,9 +774,7 @@ dialog.alert .response-area button.text-button.destructive-action {
 .photo-context-menu button:hover,
 .photo-context-menu .photo-context-item:hover,
 .photo-context-menu .photo-context-submenu > button:hover,
-.album-context-menu button:hover,
-.pic-folder-context-menu button.folder-context-action:hover,
-.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:hover {
+.album-context-menu button:hover {
     background: @pic_menu_hover;
     background-color: @pic_menu_hover;
     color: @pic_button_text;
@@ -931,5 +928,4 @@ scale slider:hover { background-color: @pic_button_primary_hover; }
 scale slider:active { background-color: @pic_button_selected; }
 .photo-context-menu, popover > contents,
 .album-context-menu > contents, .pic-folder-context-menu > contents,
-.sidebar-section-tooltip-menu > contents,
 .photo-actions-popover > contents { border: 1px solid @pic_background_border; }

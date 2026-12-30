@@ -810,7 +810,6 @@ popover modelbutton:hover, popover row:hover, popover row:selected {
 }
 .album-context-menu > contents,
 .pic-folder-context-menu > contents,
-.sidebar-section-tooltip-menu > contents,
 .photo-actions-popover > contents {
     border: none;
     border-radius: 10px;
@@ -848,9 +847,7 @@ popover modelbutton:hover, popover row:hover, popover row:selected {
 .photo-context-menu button:hover,
 .photo-context-menu .photo-context-item:hover,
 .photo-context-menu .photo-context-submenu > button:hover,
-.album-context-menu button:hover,
-.pic-folder-context-menu button.folder-context-action:hover,
-.sidebar-section-tooltip-menu button.sidebar-section-tooltip-item:hover {
+.album-context-menu button:hover {
     background: @pic_menu_hover;
     background-color: @pic_menu_hover;
     color: @pic_menu_hover_fg;
@@ -1217,7 +1214,6 @@ popover > contents,
 .photo-context-menu,
 .album-context-menu > contents,
 .pic-folder-context-menu > contents,
-.sidebar-section-tooltip-menu > contents,
 .photo-actions-popover > contents {
     box-shadow: 0 10px 28px @pic_shadow, 0 0 0 1px @pic_hairline, inset 0 1px 0 alpha(#ffe9b8, 0.06);
 }

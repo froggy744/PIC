@@ -7,7 +7,7 @@ use crate::row_highlight::{Row, RowHighlight};
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
-use gtk4::{glib, graphene, gsk};
+use gtk4::{gdk, glib, graphene, gsk};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
@@ -347,6 +347,16 @@ impl RowGlide {
         gsk::RoundedRect::from_rect(rect, if square { 2.0 } else { 6.0 })
     }
 
+    /// The theme's `pic_row_highlight`, or a tint of its text colour.
+    fn fill(&self) -> gdk::RGBA {
+        #[allow(deprecated)]
+        let named = self.style_context().lookup_color("pic_row_highlight");
+        named.unwrap_or_else(|| {
+            let text = self.color();
+            text.with_alpha(text.alpha() * FILL)
+        })
+    }
+
     fn draw_highlight(&self, snapshot: &gtk::Snapshot) {
         let Some(shown) = self.imp().highlight.borrow().shown() else {
             return;
@@ -355,8 +365,8 @@ impl RowGlide {
             top: shown.top,
             height: shown.height,
         });
-        let colour = self.color();
-        let strength = colour.alpha() * FILL * shown.opacity as f32;
+        let colour = self.fill();
+        let strength = colour.alpha() * shown.opacity as f32;
         snapshot.push_rounded_clip(&outline);
         snapshot.append_color(&colour.with_alpha(strength), outline.bounds());
         snapshot.pop();

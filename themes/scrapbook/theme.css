@@ -31,6 +31,7 @@
 @define-color scrapbook_purple #76529a;
 @define-color scrapbook_gold #d6a947;
 @define-color accent_bg_color @scrapbook_purple;
+@define-color pic_row_highlight alpha(@scrapbook_lavender, 0.60); /* under the pointer: sidebar rows, right-click menus */
 @define-color accent_fg_color #ffffff;
 @define-color accent_color @scrapbook_purple;
 @define-color window_bg_color @scrapbook_paper;
@@ -1151,9 +1152,7 @@ window {
     font-size: 15px;
 }
 .navigation-sidebar .sidebar-section-action,
-.navigation-sidebar .sidebar-section-action label,
-.navigation-sidebar .sidebar-section-tooltip-item,
-.navigation-sidebar .folder-context-action {
+.navigation-sidebar .sidebar-section-action label {
     font-family: "Patrick Hand", "Cantarell", sans-serif;
     font-size: 16px;
 }
@@ -1343,9 +1342,7 @@ popover.album-context-menu button,
 popover.album-context-menu label,
 .photo-context-menu label,
 .photo-context-item,
-.photo-context-item label,
-.folder-context-action,
-.folder-context-action label {
+.photo-context-item label {
   color: #342a29;
   font-family: "Patrick Hand", "Cantarell", sans-serif;
   font-size: 16px;
@@ -1354,8 +1351,7 @@ popover.menu modelbutton:hover,
 popover.menu modelbutton:focus-visible,
 popover.pic-folder-context-menu button:hover,
 popover.album-context-menu button:hover,
-.photo-context-item:hover,
-.folder-context-action:hover {
+.photo-context-item:hover {
   background: #e7d2ee;
   color: #3b2350;
 }
@@ -1363,8 +1359,7 @@ popover.menu modelbutton:hover label,
 popover.menu modelbutton:focus-visible label,
 popover.pic-folder-context-menu button:hover label,
 popover.album-context-menu button:hover label,
-.photo-context-item:hover label,
-.folder-context-action:hover label { color: #3b2350; }
+.photo-context-item:hover label { color: #3b2350; }
 popover.menu modelbutton:disabled,
 popover.menu modelbutton:disabled label,
 .photo-context-item:disabled,

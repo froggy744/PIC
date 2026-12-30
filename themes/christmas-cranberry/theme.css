@@ -908,7 +908,6 @@ button.album-card:focus-visible { outline: 2px solid alpha(@pic_focus, 0.9); out
 .plain-album-cover .thumbnail { border-radius: 7px; }
 .albums-standard > flowboxchild { padding: 0; margin: 0; min-height: 0; background: transparent; box-shadow: none; }
 .albums-standard button.album-card { color: @pic_photo_text; }
-.albums-standard button.album-card:hover .album-cover { border-color: alpha(@pic_accent, 0.65); }
 .albums-standard button.album-card:hover { background: alpha(@pic_photo_text, 0.04); }
 .albums-standard button.album-card:focus-visible { outline: 2px solid alpha(@pic_focus, 0.9); outline-offset: 3px; }
 .albums-standard .album-photo-count { color: @pic_photo_muted; }

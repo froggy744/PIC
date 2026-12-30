@@ -113,6 +113,7 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
     // These rules match Wall tiles only; Grid keeps the selected theme.
     let photo_wall = gtk::CssProvider::new();
     photo_wall.load_from_string(PHOTO_WALL);
+    crate::photo_hover::install(display);
     gtk::style_context_add_provider_for_display(
         display,
         &photo_wall,

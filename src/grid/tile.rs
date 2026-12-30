@@ -480,7 +480,7 @@ mod square_tile {
                 colour.red() as f64,
                 colour.green() as f64,
                 colour.blue() as f64,
-                opacity as f64,
+                (opacity * colour.alpha()) as f64,
             );
             cr.set_line_width(line);
             let _ = cr.stroke();
@@ -488,6 +488,9 @@ mod square_tile {
 
         /// How much larger a photo of this size is drawn now.
         fn raise_scale(&self, width: f32, height: f32) -> f32 {
+            if !crate::photo_hover::raises() {
+                return 1.0;
+            }
             let most = 1.0 + 2.0 * super::RAISE / width.max(height).max(1.0);
             1.0 + (most.min(super::MOST_RAISED) - 1.0) * self.raised.get()
         }

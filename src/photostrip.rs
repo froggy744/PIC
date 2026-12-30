@@ -465,7 +465,11 @@ mod imp {
                 let (texture, frame) = track.place(index);
                 // The one under the pointer rises, as in the galleries.
                 let pointed = self.motion.borrow().pointed.level(index);
-                let frame = frame.inset_r(-RAISE * pointed, -RAISE * pointed);
+                let grown = match crate::photo_hover::raises() {
+                    true => RAISE * pointed,
+                    false => 0.0,
+                };
+                let frame = frame.inset_r(-grown, -grown);
                 match texture {
                     Some(texture) => {
                         with_corners(snapshot, &frame, radius, || {
@@ -847,7 +851,8 @@ impl Track {
             (0.0, 1.0, "pic_photo_pointed_line", 0.8),
             (2.0, 2.0, "pic_photo_pointed", 1.0),
         ] {
-            let colour = colour(name).with_alpha(alpha * level);
+            let colour = colour(name);
+            let colour = colour.with_alpha(alpha * level * colour.alpha());
             let edge = graphene::Rect::new(
                 frame.x() - grow,
                 frame.y() - grow,

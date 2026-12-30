@@ -51,15 +51,12 @@
 .album-card:hover .album-cover:not(.framed-album-cover) .thumbnail {
   outline-color: alpha(@pic_photo_pointed_line, 0.8);
 }
-/* It rises too: PIC draws it larger (`SquareTile::raise`), the shadow under it
-   comes from here. An album card rises as a whole. */
-.pointed .photo-frame.photo-tile:not(.folder-photo-selected) {
-  box-shadow: 0 5px 14px alpha(black, 0.40);
-}
+/* It rises too, with a shadow, unless the user turned that off:
+   `photo_hover.rs`, which also hides the outline by making both its colours
+   transparent. An album card rises as a whole. */
 .album-card:not(:active) {
   transition: transform 300ms ease-in-out, background-color 150ms ease, border-color 150ms ease;
 }
-.album-card:hover { transform: scale(1.025); }
 /* It fades in and out, but only while the gallery stands still: photos that
    slide past the pointer must not each run a fade. */
 .hover-fades .photo-frame.photo-tile,

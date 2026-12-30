@@ -241,7 +241,6 @@ window, .layout-left-column, .navigation-sidebar { background: #F5F6FA; color: #
     .plain-album-cover .thumbnail { border-radius: 1px; }
     .albums-standard > flowboxchild { padding: 0; margin: 0; min-height: 0; background: transparent; box-shadow: none; }
     .albums-standard button.album-card { color: inherit; min-width: 0; padding: 0; margin: 0; border: none; border-radius: 6px; background: transparent; background-image: none; box-shadow: none; }
-    .albums-standard button.album-card:hover .album-cover { border-color: #7FB2F5; }
     .albums-standard button.album-card:hover { background: alpha(@accent_bg_color, 0.07); }
     .albums-standard button.album-card:focus-visible { outline: 2px solid @accent_bg_color; outline-offset: 3px; }
     .albums-standard .album-name { font-weight: 600; font-size: 13px; }

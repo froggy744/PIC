@@ -42,6 +42,7 @@ pub(super) struct LibrarySettings {
     pub(super) thumbnails: ThumbnailPreferences,
     pub(super) show_tooltips: bool,
     pub(super) show_photo_loading: bool,
+    pub(super) photo_hover: crate::photo_hover::Effects,
     pub(super) show_photostrip: bool,
     pub(super) photostrip_size: i32,
 }
@@ -89,6 +90,7 @@ impl LibrarySettings {
             group_mode,
             show_tooltips: crate::settings::tooltips::saved(connection),
             show_photo_loading: crate::photo_loading::saved(connection),
+            photo_hover: crate::photo_hover::saved(connection),
             show_photostrip: crate::photostrip::saved(connection),
             photostrip_size: crate::photostrip::saved_size(connection),
             thumbnails: ThumbnailPreferences {
@@ -127,6 +129,7 @@ pub(super) fn change_quality(gallery: &grid::Gallery, quality: ThumbnailQuality)
 pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, settings: &LibrarySettings) {
     crate::settings::tooltips::apply(settings.show_tooltips);
     crate::photo_loading::apply(settings.show_photo_loading);
+    crate::photo_hover::apply(settings.photo_hover);
     crate::photostrip::apply(settings.show_photostrip);
     crate::photostrip::apply_size(settings.photostrip_size);
     let preferences = &settings.thumbnails;
@@ -165,6 +168,8 @@ mod tests {
         assert!(settings.show_tooltips);
         assert!(settings.show_photo_loading);
         assert!(settings.show_photostrip);
+        let hover = settings.photo_hover;
+        assert!(hover.raise && hover.shadow && hover.outline);
         assert_eq!(settings.photostrip_size, 64);
         assert_eq!(settings.group_mode, grid::GroupMode::None);
         assert_eq!(
@@ -193,6 +198,8 @@ mod tests {
             ("show-tooltips", "false"),
             ("show-photo-loading", "false"),
             ("show-photostrip", "false"),
+            ("photo-hover-shadow", "false"),
+            ("photo-hover-outline", "false"),
             ("photostrip-size", "112"),
             ("honeycomb.gap", "borderless"),
             (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
@@ -204,6 +211,8 @@ mod tests {
         assert!(!settings.show_tooltips);
         assert!(!settings.show_photo_loading);
         assert!(!settings.show_photostrip);
+        let hover = settings.photo_hover;
+        assert!(hover.raise && !hover.shadow && !hover.outline);
         assert_eq!(settings.photostrip_size, 112);
         assert_eq!(settings.group_mode, grid::GroupMode::Year);
         assert_eq!(

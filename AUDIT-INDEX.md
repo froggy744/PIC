@@ -65,6 +65,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Library cleared, folder removed, formats changed | `window/library_change.rs` | window |
 | Leaving a library with work open | `window/workspace_session_widgets.rs` (`leave_library`) | window |
 | Search text: typed, waiting, ended | `window/search_session.rs` | window |
+| Photo under the pointer: rise, shadow, outline | `photo_hover.rs`, `css/photo_wall.css`, `grid/tile.rs` (`raise`) | gallery |
 | Photostrip | `photostrip.rs`, `window/viewer_photostrip.rs`, `window/edit_photostrip.rs` | viewer |
 | Print | `window/print.rs` | app |
 | Properties | `window/properties_presentation.rs`; content: `window/photo_actions.rs` | window |

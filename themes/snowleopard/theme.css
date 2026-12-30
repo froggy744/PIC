@@ -452,9 +452,6 @@ button.suggested-action:checked {
         background: transparent; background-image: none;
         box-shadow: none;
     }
-    .albums-standard button.album-card:hover .album-cover {
-        border-color: #7FB2F5;
-    }
     .albums-standard button.album-card:hover {
         background: alpha(#000000, 0.05);
     }

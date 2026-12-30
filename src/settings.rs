@@ -2597,6 +2597,54 @@ fn interface_page_with_corner_style(
     );
     content.append(&effects_list);
 
+    let hover_heading = gtk::Label::new(Some("Mouse over photos"));
+    hover_heading.set_halign(gtk::Align::Start);
+    hover_heading.set_hexpand(true);
+    hover_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    hover_heading.add_css_class("settings-section-title");
+    content.append(&hover_heading);
+
+    let hover_list = settings_list();
+    let hover = crate::photo_hover::saved(&connection.borrow());
+    for (effect, on, title, subtitle) in [
+        (
+            crate::photo_hover::Effect::Raise,
+            hover.raise,
+            "Raise photo",
+            "The photo under the mouse grows a little. Album covers and the photostrip too.",
+        ),
+        (
+            crate::photo_hover::Effect::Shadow,
+            hover.shadow,
+            "Drop shadow",
+            "A soft shadow under that photo in Grid, Photo Wall and Masonry.",
+        ),
+        (
+            crate::photo_hover::Effect::Outline,
+            hover.outline,
+            "Outline",
+            "A line round that photo. Selected photos always keep theirs.",
+        ),
+    ] {
+        let toggle = gtk::Switch::new();
+        toggle.set_valign(gtk::Align::Center);
+        toggle.set_active(on);
+        let connection = connection.clone();
+        toggle.connect_active_notify(move |toggle| {
+            let saved = crate::photo_hover::save(&connection.borrow(), effect, toggle.is_active());
+            if let Err(error) = saved {
+                eprintln!("Could not save the mouse-over setting: {error}");
+            }
+        });
+        append_row(
+            &hover_list,
+            title,
+            Some(subtitle),
+            Some(toggle.upcast_ref()),
+        );
+    }
+    content.append(&hover_list);
+
     let views_list = settings_list();
     let clear_views = gtk::Button::with_label("Clear all saved views");
     clear_views.set_valign(gtk::Align::Center);

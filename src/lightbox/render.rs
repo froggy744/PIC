@@ -512,6 +512,12 @@ fn start_viewer_request(key: ViewerRequestKey, request: Arc<ViewerRequest>) {
                     crate::develop::DevelopIntent::Foreground,
                     &cancelled,
                 ).map(|(mut image, provenance)| {
+                    crate::thumbnail::renew_transparent_thumbnail(
+                        &worker_key.pixels.path,
+                        worker_key.pixels.mtime,
+                        worker_key.pixels.size_bytes,
+                        &image,
+                    );
                     if from_camera_jpeg {
                         let recoloured = crate::thumbnail::recolour_camera_jpeg(
                             image,

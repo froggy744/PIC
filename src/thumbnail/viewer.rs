@@ -2262,6 +2262,24 @@ fn resize_viewer_rgba(
     .context("viewer RGBA resizer returned an invalid buffer")
 }
 
+/// Thumbnails made before the checkerboard (`transparency.rs`) show a
+/// transparent photo on black. Nothing in the file says so, and looking for
+/// them would mean decoding every PNG again. So the viewer, which has the
+/// pixels, asks for a new thumbnail, once a session, in the background.
+/// SVGs have their own cache version instead.
+pub(crate) fn renew_transparent_thumbnail(
+    reference: &str,
+    mtime: i64,
+    size_bytes: i64,
+    pixels: &image::RgbaImage,
+) {
+    if crate::image_format::uses(reference, crate::image_format::DecoderKind::Image)
+        && !rgba_fully_opaque(pixels)
+    {
+        request_quality_upgrade(reference.to_owned(), Some(mtime), Some(size_bytes));
+    }
+}
+
 /// True when every alpha byte is 255, scanned in bands on the rayon pool.
 fn rgba_fully_opaque(source: &image::RgbaImage) -> bool {
     use rayon::prelude::*;

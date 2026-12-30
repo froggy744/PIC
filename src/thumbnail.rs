@@ -20,6 +20,7 @@ pub(crate) const NORMAL_THUMBNAIL_SIZE: u32 = 320;
 const HIGH_QUALITY_THUMBNAIL_SIZE: u32 = 640;
 const EXTRA_QUALITY_THUMBNAIL_SIZE: u32 = 1024;
 const THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v5-icc-srgb";
+const SVG_THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v6-svg-checkerboard";
 const REMOTE_RAW_THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v1-remote-raw";
 const RAW_THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v6-generic-raw";
 const REMOTE_NEF_THUMBNAIL_CACHE_VERSION: &[u8] = b"picasa-thumb-v1-remote-nef-preview";
@@ -605,6 +606,7 @@ mod recolour;
 #[cfg(test)]
 mod raw_quality;
 mod raw_source;
+mod transparency;
 pub(crate) use raw_source::RawFailure;
 pub use raw_source::{NoticeSurface, SourceProvenance};
 include!("thumbnail/decoders.rs");

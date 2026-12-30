@@ -70,12 +70,8 @@ fn decode_with_image(bytes: &[u8]) -> Result<DecodedThumbnailSource> {
         .decode()?;
     let source_width = source.width();
     let source_height = source.height();
-    let image = match source {
-        DynamicImage::ImageRgb8(image) => image,
-        image => image.to_rgb8(),
-    };
     Ok(DecodedThumbnailSource {
-        image,
+        image: transparency::without_alpha(source),
         source_width,
         source_height,
         scale: "1/1",
@@ -352,7 +348,7 @@ fn decode_svg_thumbnail(bytes: &[u8]) -> Result<DecodedThumbnailSource> {
 fn decode_svg_thumbnail_with_max(bytes: &[u8], max_edge: u32) -> Result<DecodedThumbnailSource> {
     let (image, source_width, source_height) = decode_svg_rgba(bytes, max_edge, max_edge)?;
     Ok(DecodedThumbnailSource {
-        image: DynamicImage::ImageRgba8(image).to_rgb8(),
+        image: transparency::without_alpha(DynamicImage::ImageRgba8(image)),
         source_width,
         source_height,
         scale: "vector",

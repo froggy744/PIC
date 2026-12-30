@@ -89,6 +89,8 @@ pub fn cache_file_name(path: &str, mtime: Option<i64>, size_bytes: Option<i64>) 
         DNG_THUMBNAIL_CACHE_VERSION
     } else if crate::image_format::uses(path, crate::image_format::DecoderKind::Raw) {
         RAW_THUMBNAIL_CACHE_VERSION
+    } else if is_svg(path) {
+        SVG_THUMBNAIL_CACHE_VERSION
     } else {
         THUMBNAIL_CACHE_VERSION
     };

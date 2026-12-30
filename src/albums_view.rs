@@ -10,6 +10,7 @@ use libadwaita::prelude::*;
 use rusqlite::Connection;
 
 use crate::db::{self, Album};
+use crate::right_click_menu::RightClickMenu;
 use crate::settings::{self, AlbumAppearance};
 
 const DEFAULT_THUMBNAIL_WIDTH: i32 = 136;

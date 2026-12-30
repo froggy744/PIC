@@ -1,0 +1,39 @@
+/* Right-click menus (src/right_click_menu.rs). One highlight, drawn behind
+ * the items, shows the current one, so no theme's hover or focus fill may
+ * appear on an item and its text keeps one colour. The menu's surface stays
+ * the theme's. */
+popover.right-click-menu > contents {
+    padding: 5px;
+}
+.right-click-menu button.right-click-menu-item,
+.right-click-menu button.right-click-menu-item:hover,
+.right-click-menu button.right-click-menu-item:active,
+.right-click-menu button.right-click-menu-item:focus {
+    min-width: 40px;
+    min-height: 32px;
+    margin: 0;
+    padding: 0 12px;
+    border: none;
+    outline: none;
+    color: inherit;
+    background: none;
+    box-shadow: none;
+    text-shadow: none;
+    font-weight: 400;
+}
+.right-click-menu button.right-click-menu-item > label,
+.right-click-menu button.right-click-menu-item:hover > label {
+    padding: 0;
+    color: inherit;
+    font-weight: 400;
+}
+.right-click-menu button.right-click-menu-item:disabled {
+    opacity: 0.45;
+}
+popover.right-click-menu separator {
+    min-height: 1px;
+    margin: 5px 6px;
+}
+.right-click-menu label.right-click-menu-heading {
+    margin: 6px 12px;
+}

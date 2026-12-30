@@ -41,6 +41,9 @@ mod platform;
 mod private_nfs;
 #[cfg(target_os = "linux")]
 mod private_smb;
+mod right_click_menu;
+mod row_glide;
+mod row_highlight;
 mod save_dialog;
 mod scanner;
 mod screensaver;
@@ -50,6 +53,7 @@ mod settings;
 mod sidebar;
 mod similar;
 mod source;
+mod spring;
 mod startup_trace;
 mod thumbnail;
 mod thumbnail_display;

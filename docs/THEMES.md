@@ -103,6 +103,7 @@ Display providers use the following priorities relative to GTK's
 | +14 | Sidebar actions |
 | +15 | Quick filters (geometry and resets; colours from `pic_filter_*`) |
 | +16 | Thumbnail marks (geometry; colours from `pic_thumb_*`) |
+| +17 | Right-click menu items (no hover fill of their own; the highlight is drawn) |
 
 Rules are scoped to their components; a higher-priority provider only affects
 matching properties. At equal priority GTK's selector specificity and provider

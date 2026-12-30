@@ -128,6 +128,7 @@
                 let escape = edit_escape_slot_for_keys.borrow().clone();
                 handled(escape.map(|escape| escape()).is_some())
             }
+            Command::ContextMenu(key) => handled(photo_context_menu_key(key)),
             Command::DismissContextMenu => {
                 dismiss_active_photo_context_menu();
                 let root = lightbox_for_keys.root.clone();

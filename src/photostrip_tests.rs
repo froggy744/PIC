@@ -76,7 +76,7 @@ fn quick_steps_make_one_movement() {
     let mut moved = Vec::new();
     for index in 0..60 {
         let before = strip.value;
-        strip.step(100.0 * f64::from(index / 3 + 1), frame);
+        strip.step(100.0 * f64::from(index / 3 + 1), frame, FOLLOW);
         moved.push(strip.value - before);
     }
     // Up to speed, each frame moves about as far as the one before it.
@@ -87,7 +87,7 @@ fn quick_steps_make_one_movement() {
     let frames = (0..60)
         .take_while(|_| {
             assert!(strip.value <= 2000.0);
-            !strip.step(2000.0, frame)
+            !strip.step(2000.0, frame, FOLLOW)
         })
         .count();
     assert!(frames < 45, "{frames} frames");

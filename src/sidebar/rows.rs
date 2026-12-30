@@ -2,6 +2,7 @@
 //! album rows, the collapsible heading and its action buttons.
 
 use super::*;
+use crate::right_click_menu::RightClickMenu;
 
 pub(super) fn sidebar_icon_slot(icon_name: &str) -> gtk::Box {
     sidebar_icon_slot_with_size(icon_name, SIDEBAR_NAVIGATION_GLYPH_SIZE)
@@ -158,60 +159,24 @@ pub(super) fn append_album_filter(list: &gtk::ListBox, album: &Album, on_delete:
     let smart = album.is_smart();
     let on_delete = on_delete.clone();
     attach_row_menu(&row, move |popover| {
-        let delete = gtk::Button::with_label("Delete Album");
-        delete.add_css_class("flat");
-        delete.add_css_class("destructive-action");
+        popover.add_css_class("album-context-menu");
+        let menu = RightClickMenu::fill(popover);
+        let target = album_id.to_variant();
+        menu.window_item("Rename Album…", RENAME_ALBUM_ACTION, target.clone())
+            .add_css_class("rename-album-action");
+        if smart {
+            menu.window_item("Edit Rules…", EDIT_ALBUM_RULES_ACTION, target.clone())
+                .add_css_class("edit-album-rules-action");
+        }
+        menu.window_item("Export Album…", EXPORT_ALBUM_ACTION, target.clone())
+            .add_css_class("export-album-action");
+        menu.separator();
         let on_delete = on_delete.clone();
-        let popover_for_delete = popover.clone();
-        delete.connect_clicked(move |_| {
-            popover_for_delete.popdown();
-            on_delete(album_id);
-        });
-        let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let rename = gtk::Button::with_label("Rename Album…");
-        rename.add_css_class("flat");
-        rename.add_css_class("rename-album-action");
-        let popover_for_rename = popover.clone();
-        rename.connect_clicked(move |button| {
-            // Activate before closing: a closed menu leaves the window.
-            let _ = button.activate_action(RENAME_ALBUM_ACTION, Some(&album_id.to_variant()));
-            popover_for_rename.popdown();
-        });
-        menu.append(&rename);
+        menu.item("Delete Album", move || on_delete(album_id));
         if smart {
-            let edit = gtk::Button::with_label("Edit Rules…");
-            edit.add_css_class("flat");
-            edit.add_css_class("edit-album-rules-action");
-            edit.set_action_name(Some(EDIT_ALBUM_RULES_ACTION));
-            edit.set_action_target_value(Some(&album_id.to_variant()));
-            let popover_for_edit = popover.clone();
-            edit.connect_clicked(move |_| popover_for_edit.popdown());
-            menu.append(&edit);
+            menu.window_item("Delete Smart Albums…", DELETE_RULE_ALBUMS_ACTION, target)
+                .add_css_class("delete-rule-albums-action");
         }
-        let export = gtk::Button::with_label("Export Album…");
-        export.add_css_class("flat");
-        export.add_css_class("export-album-action");
-        let popover_for_export = popover.clone();
-        export.connect_clicked(move |button| {
-            let _ = button.activate_action(EXPORT_ALBUM_ACTION, Some(&album_id.to_variant()));
-            popover_for_export.popdown();
-        });
-        menu.append(&export);
-        menu.append(&delete);
-        if smart {
-            let delete_all = gtk::Button::with_label("Delete Smart Albums…");
-            delete_all.add_css_class("flat");
-            delete_all.add_css_class("destructive-action");
-            delete_all.add_css_class("delete-rule-albums-action");
-            let popover_for_all = popover.clone();
-            delete_all.connect_clicked(move |button| {
-                let _ =
-                    button.activate_action(DELETE_RULE_ALBUMS_ACTION, Some(&album_id.to_variant()));
-                popover_for_all.popdown();
-            });
-            menu.append(&delete_all);
-        }
-        popover.set_child(Some(&menu));
     });
 }
 
@@ -382,35 +347,25 @@ pub(super) fn set_sidebar_action_icon(button: &gtk::Button, icon_name: &str) {
 /// Uses the same Popover + flat-button construction as the folder context menu.
 /// Closes on item activation or on any click outside; left-click behaviour is untouched.
 pub(super) fn attach_section_context_menu(heading: &gtk::Box, on_reveal: Rc<dyn Fn()>) {
-    let heading = heading.clone();
-    let heading_for_controller = heading.clone();
+    let weak = heading.downgrade();
     let right_click = gtk::GestureClick::new();
     right_click.set_button(3);
     right_click.connect_pressed(move |gesture, _, x, y| {
+        let Some(heading) = weak.upgrade() else {
+            return;
+        };
         let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
-        // Keep the same compact presentation as the disclosure button's tooltip.
-        popover.add_css_class("sidebar-section-tooltip-menu");
-        popover.set_parent(&heading);
-        let menu = gtk::Box::new(gtk::Orientation::Vertical, 6);
-
-        let item = gtk::Button::with_label("Reveal All");
-        item.add_css_class("flat");
-        item.add_css_class("sidebar-section-tooltip-item");
-        let popover_for_reveal = popover.clone();
+        popover.add_css_class("album-context-menu");
         let reveal = on_reveal.clone();
-        item.connect_clicked(move |_| {
-            popover_for_reveal.popdown();
-            reveal();
-        });
-        menu.append(&item);
-
-        popover.set_child(Some(&menu));
+        RightClickMenu::fill(&popover).item("Reveal All", move || reveal());
+        popover.set_parent(&heading);
         popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(crate::closed_popover::free);
         popover.popup();
         gesture.set_state(gtk::EventSequenceState::Claimed);
     });
-    heading_for_controller.add_controller(right_click);
+    heading.add_controller(right_click);
 }
 
 pub(super) fn format_count(value: i64) -> String {

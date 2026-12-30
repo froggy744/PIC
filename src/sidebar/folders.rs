@@ -2,6 +2,7 @@
 //! expansion, the folder context menu, and the folder scroll location.
 
 use super::*;
+use crate::right_click_menu::RightClickMenu;
 
 /// Add the folder row immediately when an import starts. The normal refresh
 /// remains responsible for counts and ordering once the import completes.
@@ -789,50 +790,11 @@ fn add_folder_context_menu(list: &gtk::ListBox, row: &gtk::ListBoxRow, folder: &
     attach_row_menu(row, move |popover| {
         popover.add_css_class("album-context-menu");
         popover.add_css_class("pic-folder-context-menu");
-        // Compact native menu, matching the photo context menu rather than
-        // a large stack of centred GTK buttons.
-        FOLDER_MENU_CSS_INSTALLED.with(|installed| {
-            if installed.get() {
-                return;
-            }
-            let css = gtk::CssProvider::new();
-            css.load_from_string(
-                "popover.pic-folder-context-menu > contents { padding: 4px; border-radius: 10px; }                  popover.pic-folder-context-menu button.folder-context-action {                  min-height: 28px; padding: 3px 10px; font-size: 12px;                  border-radius: 6px; font-weight: normal; }                  popover.pic-folder-context-menu button.folder-context-action label {                  font-size: 12px; font-weight: normal; }"
-            );
-            if let Some(display) = gtk::gdk::Display::default() {
-                gtk::style_context_add_provider_for_display(
-                    &display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION
-                );
-                installed.set(true);
-            }
-        });
-        let menu = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        menu.set_size_request(228, -1);
-        menu.set_margin_top(2);
-        menu.set_margin_bottom(2);
-        menu.set_margin_start(2);
-        menu.set_margin_end(2);
-        let compact_item = |label: &str| {
-            let button = gtk::Button::with_label(label);
-            button.add_css_class("flat");
-            button.add_css_class("folder-context-action");
-            button.set_halign(gtk::Align::Fill);
-            button.set_focus_on_click(false);
-            if let Some(text) = button.child().and_then(|w| w.downcast::<gtk::Label>().ok()) {
-                text.set_xalign(0.0);
-                text.set_halign(gtk::Align::Start);
-            }
-            button
-        };
-        let separator = || {
-            let line = gtk::Separator::new(gtk::Orientation::Horizontal);
-            line.set_margin_top(3);
-            line.set_margin_bottom(3);
-            line
-        };
+        let menu = RightClickMenu::fill(popover);
 
-        let refresh_item = compact_item("Refresh folder");
-        refresh_item.add_css_class("flat");
+        let path = folder_for_menu.path.clone();
+        let refresh = refresh.clone();
+        let refresh_item = menu.item("Refresh folder", move || refresh(path.clone()));
         refresh_item.set_sensitive(folder_for_menu.imported_root);
         if folder_for_menu.imported_root {
             let gate = list_for_refresh_gate.upgrade().and_then(|list| unsafe {
@@ -844,85 +806,32 @@ fn add_folder_context_menu(list: &gtk::ListBox, row: &gtk::ListBoxRow, folder: &
                     .sync_create()
                     .build();
             }
-        }
-        if !folder_for_menu.imported_root {
+        } else {
             refresh_item.set_tooltip_text(Some("Refresh requires an imported folder"));
         }
-        let path = folder_for_menu.path.clone();
-        let popover_for_refresh = popover.clone();
-        let refresh = refresh.clone();
-        refresh_item.connect_clicked(move |_| {
-            popover_for_refresh.popdown();
-            refresh(path.clone());
-        });
-        menu.append(&refresh_item);
 
-        let watch_item = compact_item(if folder_for_menu.watched {
+        let label = if folder_for_menu.watched {
             "Stop Watching Folder"
         } else {
             "Watch Folder"
+        };
+        let (watch, folder) = (watch.clone(), folder_for_menu.clone());
+        menu.item(label, move || watch(folder.clone(), !folder.watched));
+
+        let (statistics, folder) = (statistics.clone(), folder_for_menu.clone());
+        menu.item("Folder statistics", move || statistics(folder.clone()));
+        menu.separator();
+
+        let (remove, folder) = (remove.clone(), folder_for_menu.clone());
+        menu.item("Remove from Library", move || remove(folder.clone()));
+        menu.separator();
+
+        let (add, folder) = (favorite.clone(), folder_for_menu.clone());
+        menu.item("Add all to Favourites", move || add(folder.clone(), true));
+        let (take, folder) = (favorite.clone(), folder_for_menu.clone());
+        menu.item("Remove all from Favourites", move || {
+            take(folder.clone(), false)
         });
-        watch_item.add_css_class("flat");
-        let folder = folder_for_menu.clone();
-        let watch = watch.clone();
-        let watched = !folder_for_menu.watched;
-        let popover_for_watch = popover.clone();
-        watch_item.connect_clicked(move |_| {
-            popover_for_watch.popdown();
-            watch(folder.clone(), watched);
-        });
-        menu.append(&watch_item);
-
-        let statistics_item = compact_item("Folder statistics");
-        statistics_item.add_css_class("flat");
-        let folder = folder_for_menu.clone();
-        let statistics = statistics.clone();
-        let popover_for_statistics = popover.clone();
-        statistics_item.connect_clicked(move |_| {
-            popover_for_statistics.popdown();
-            statistics(folder.clone());
-        });
-        menu.append(&statistics_item);
-
-        menu.append(&separator());
-
-        let remove_item = compact_item("Remove from Library");
-        remove_item.add_css_class("flat");
-        remove_item.add_css_class("destructive-action");
-        let folder = folder_for_menu.clone();
-        let remove = remove.clone();
-        let popover_for_remove = popover.clone();
-        remove_item.connect_clicked(move |_| {
-            popover_for_remove.popdown();
-            remove(folder.clone());
-        });
-        menu.append(&remove_item);
-
-        menu.append(&separator());
-
-        let add_favorites = compact_item("Add all to Favourites");
-        add_favorites.add_css_class("flat");
-        let folder = folder_for_menu.clone();
-        let favorite_for_add = favorite.clone();
-        let popover_for_add = popover.clone();
-        add_favorites.connect_clicked(move |_| {
-            popover_for_add.popdown();
-            favorite_for_add(folder.clone(), true);
-        });
-        menu.append(&add_favorites);
-
-        let remove_favorites = compact_item("Remove all from Favourites");
-        remove_favorites.add_css_class("flat");
-        let folder = folder_for_menu.clone();
-        let favorite = favorite.clone();
-        let popover_for_remove = popover.clone();
-        remove_favorites.connect_clicked(move |_| {
-            popover_for_remove.popdown();
-            favorite(folder.clone(), false);
-        });
-        menu.append(&remove_favorites);
-
-        popover.set_child(Some(&menu));
     });
 }
 

@@ -1,4 +1,6 @@
 use crate::delete_setting::Place;
+use crate::right_click_menu::{self, MenuKey};
+use crate::row_glide::RowGlide;
 use gio::prelude::{AppInfoExt, SettingsExt};
 
 thread_local! {
@@ -27,6 +29,35 @@ fn ensure_context_menu_css(display: &gtk::gdk::Display) {
 /// Avoid duplicating menu ownership inside Lightbox.
 pub(crate) fn photo_context_menu_is_open() -> bool {
     ACTIVE_PHOTO_MENU.with(|active| active.borrow().as_ref().is_some_and(|menu| menu.is_visible()))
+}
+
+/// A key in the open photo menu, which has no focus of its own: move its
+/// highlight, or choose the highlighted item. False without a menu.
+fn photo_context_menu_key(key: MenuKey) -> bool {
+    let menu = ACTIVE_PHOTO_MENU.with(|active| active.borrow().clone());
+    let viewport = menu
+        .and_downcast::<gtk::ScrolledWindow>()
+        .and_then(|menu| menu.child())
+        .and_downcast::<gtk::Viewport>();
+    let Some(viewport) = viewport else {
+        return false;
+    };
+    let Some(list) = viewport.child().and_downcast::<RowGlide>() else {
+        return false;
+    };
+    match key {
+        MenuKey::Move(to) => {
+            if let Some(item) = list.key_move(to) {
+                viewport.scroll_to(&item, None);
+            }
+        }
+        MenuKey::Choose => {
+            if let Some(item) = list.current_item() {
+                item.emit_clicked();
+            }
+        }
+    }
+    true
 }
 
 pub(crate) fn dismiss_active_photo_context_menu() -> bool {
@@ -469,27 +500,11 @@ fn show_photo_context_menu(
     // and measure like menu items instead of large push buttons.
     ensure_context_menu_css(&host.display());
 
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    menu.set_margin_top(0);
-    menu.set_margin_bottom(0);
-    menu.set_margin_start(0);
-    menu.set_margin_end(0);
+    let menu = RowGlide::for_items();
 
     let add_action = |text: &str| {
-        let button = gtk::Button::new();
-        button.set_focus_on_click(false);
-        button.set_halign(gtk::Align::Fill);
-        button.set_margin_top(0);
-        button.set_margin_bottom(0);
-        button.add_css_class("flat");
+        let button = right_click_menu::append_item(&menu, text);
         button.add_css_class("photo-context-item");
-
-        let label = gtk::Label::new(Some(text));
-        label.set_xalign(0.0);
-        label.set_hexpand(true);
-        button.set_child(Some(&label));
-
-        menu.append(&button);
         button
     };
 
@@ -1234,7 +1249,7 @@ fn show_photo_context_menu(
                 action.set_visible(false);
             }
         }
-        hide_orphan_separators(&menu);
+        hide_orphan_separators(menu.upcast_ref());
     }
 
     let photo_for_rename = photo.clone();
@@ -1280,6 +1295,7 @@ fn show_photo_context_menu(
     // no GtkPopover 0x0/popup lifecycle to fail.
     let menu_host = gtk::ScrolledWindow::new();
     menu_host.add_css_class("photo-context-menu");
+    menu_host.add_css_class("right-click-menu");
     menu_host.add_css_class("card");
     menu_host.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     menu_host.set_has_frame(false);
@@ -1294,6 +1310,7 @@ fn show_photo_context_menu(
     menu_host.set_valign(gtk::Align::Start);
     menu_host.set_can_target(true);
     menu_host.set_child(Some(&menu));
+    menu.wait_for_scroll(&menu_host.vadjustment());
 
     // Centre the menu on the pointer instead of treating the pointer as the
     // menu's top-left corner.  Measure after the complete menu has been built

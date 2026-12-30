@@ -25,6 +25,7 @@ use libadwaita::prelude::*;
 use rusqlite::Connection;
 
 use crate::photo_object::PhotoObject;
+use crate::spring::Spring;
 use crate::thumbnail_display::{self, DisplayOutcome, DisplayRequest};
 use crate::toolbar_action::icons;
 
@@ -576,36 +577,6 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
-/// A value on its way to a target, slowing down as it nears. The target may
-/// change at any moment: the speed carries over, so quick steps make one
-/// movement.
-#[derive(Clone, Copy, Default)]
-struct Spring {
-    value: f64,
-    speed: f64,
-}
-
-impl Spring {
-    fn at(value: f64) -> Self {
-        Self { value, speed: 0.0 }
-    }
-
-    /// `seconds` later (a critically damped spring, exact for any step).
-    /// True once it has arrived.
-    fn step(&mut self, target: f64, seconds: f64) -> bool {
-        let away = self.value - target;
-        let push = self.speed + FOLLOW * away;
-        let decay = (-FOLLOW * seconds).exp();
-        self.value = target + (away + push * seconds) * decay;
-        self.speed = (self.speed - FOLLOW * push * seconds) * decay;
-        let arrived = (self.value - target).abs() < 0.25 && self.speed.abs() < 10.0;
-        if arrived {
-            *self = Self::at(target);
-        }
-        arrived
-    }
-}
-
 /// What moves in the strip, all on one clock.
 #[derive(Default)]
 struct Motion {
@@ -740,7 +711,7 @@ impl Track {
             let goal = [goal.x(), goal.y(), goal.width(), goal.height()];
             let mut arrived = true;
             for (spring, goal) in springs.iter_mut().zip(goal) {
-                arrived &= spring.step(f64::from(goal), seconds);
+                arrived &= spring.step(f64::from(goal), seconds, FOLLOW);
             }
             if arrived {
                 motion.outline = None;
@@ -752,7 +723,7 @@ impl Track {
         let mut scroll = motion.scroll.filter(|it| (it.left_at - at).abs() < 0.5);
         let mut scrolled = None;
         if let Some(moving) = &mut scroll {
-            let arrived = moving.spring.step(moving.target, seconds);
+            let arrived = moving.spring.step(moving.target, seconds, FOLLOW);
             scrolled = Some((moving.spring.value, arrived));
         }
         motion.scroll = scroll;

@@ -102,16 +102,19 @@
     border-top-color: alpha(currentColor, 0.13);
 }
 
-/* Navigation rows form one list; only the selected row receives a fill. */
+/* Navigation rows form one list; only the selected row receives a fill. The
+ * highlight under the pointer glides from row to row and is drawn behind the
+ * list (src/row_glide.rs), so the list has no surface of its own: it shows
+ * the sidebar's. */
+.navigation-sidebar .row-glide > list.sidebar-section-list {
+    background: none;
+}
 .navigation-sidebar row.sidebar-navigation-row:not(:selected) {
     background: transparent;
     background-image: none;
     border: 0;
     border-radius: 5px;
     box-shadow: none;
-}
-.navigation-sidebar row.sidebar-navigation-row:not(:selected):hover {
-    background: alpha(@pic_panel_accent, 0.12);
 }
 .navigation-sidebar row.sidebar-navigation-row:selected {
     border-radius: 5px;

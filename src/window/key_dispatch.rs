@@ -18,6 +18,7 @@ use std::rc::Rc;
 use gtk4::gdk::{Key, ModifierType};
 
 use super::front_surface::Front;
+use crate::right_click_menu::{menu_key, MenuKey};
 
 /// Whether keyboard focus is in a text field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +68,8 @@ pub(super) enum KeyCommand {
     Consume,
     EditorEscape,
     DismissContextMenu,
+    /// Up, Down, Home, End or Enter in the open context menu.
+    ContextMenu(MenuKey),
     CloseViewer,
     /// Open Compare Mode on the gallery selection.
     OpenCompare,
@@ -210,6 +213,11 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     }
     if key == Key::Escape && context.context_menu_open {
         return DismissContextMenu;
+    }
+    if context.context_menu_open && !control && !other {
+        if let Some(key) = menu_key(key) {
+            return ContextMenu(key);
+        }
     }
 
     let typing_keeps_key = match context.typing {
@@ -857,6 +865,20 @@ mod tests {
                 NONE,
                 menu_over_viewer,
                 DismissContextMenu,
+            ),
+            (
+                "Down moves in the menu, not to another collection",
+                Key::Down,
+                NONE,
+                menu_over_viewer,
+                ContextMenu(MenuKey::Move(crate::row_glide::KeyMove::Next)),
+            ),
+            (
+                "Enter chooses its item",
+                Key::Return,
+                NONE,
+                menu_over_viewer,
+                ContextMenu(MenuKey::Choose),
             ),
             (
                 "then the viewer",

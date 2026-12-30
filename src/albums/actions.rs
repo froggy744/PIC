@@ -132,90 +132,45 @@ fn show_album_context_menu(
         1,
     )));
 
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    menu.set_margin_top(6);
-    menu.set_margin_bottom(6);
-    menu.set_margin_start(6);
-    menu.set_margin_end(6);
-    let heading = gtk::Label::new(Some(&album.name));
-    heading.set_xalign(0.0);
-    heading.set_margin_start(8);
-    heading.set_margin_end(8);
-    heading.set_margin_top(4);
-    heading.set_margin_bottom(4);
-    heading.add_css_class("heading");
-    menu.append(&heading);
+    let menu = RightClickMenu::fill(&popover);
+    menu.heading(&album.name);
 
-    let rename = gtk::Button::with_label("Rename Album…");
-    rename.set_halign(gtk::Align::Fill);
-    rename.add_css_class("flat");
-    rename.add_css_class("rename-album-action");
-    let popover_for_rename = popover.clone();
-    let rename_connection = connection.clone();
-    let rename_album = album.clone();
-    let rename_changed = on_appearance_changed.clone();
-    let rename_anchor = anchor.clone();
-    rename.connect_clicked(move |_| {
-        popover_for_rename.popdown();
-        show_rename_album_dialog(
-            &rename_anchor,
-            rename_connection.clone(),
-            rename_album.clone(),
-            rename_changed.clone(),
-        );
-    });
+    let target = album.id.to_variant();
     // PIC's own albums (Library Hero) keep their name.
-    rename.set_visible(!album.is_system());
-    menu.append(&rename);
+    if !album.is_system() {
+        let connection = connection.clone();
+        let album = album.clone();
+        let changed = on_appearance_changed.clone();
+        let anchor = anchor.clone();
+        menu.item("Rename Album…", move || {
+            show_rename_album_dialog(&anchor, connection.clone(), album.clone(), changed.clone());
+        })
+        .add_css_class("rename-album-action");
+    }
     let smart = album.is_smart();
     if smart {
-        let edit_rules = gtk::Button::with_label("Edit Rules…");
-        edit_rules.set_halign(gtk::Align::Fill);
-        edit_rules.add_css_class("flat");
-        edit_rules.add_css_class("edit-album-rules-action");
-        // Activate before closing: closing unparents the menu, and a button
-        // outside the window cannot reach `win.` actions any more.
-        let popover_for_rules = popover.clone();
-        let album_id = album.id;
-        edit_rules.connect_clicked(move |button| {
-            let _ = button.activate_action(
-                crate::sidebar::EDIT_ALBUM_RULES_ACTION,
-                Some(&album_id.to_variant()),
-            );
-            popover_for_rules.popdown();
-        });
-        menu.append(&edit_rules);
+        menu.window_item(
+            "Edit Rules…",
+            crate::sidebar::EDIT_ALBUM_RULES_ACTION,
+            target.clone(),
+        )
+        .add_css_class("edit-album-rules-action");
     }
-    let export = gtk::Button::with_label("Export Album…");
-    export.set_halign(gtk::Align::Fill);
-    export.add_css_class("flat");
-    export.add_css_class("export-album-action");
-    let popover_for_export = popover.clone();
-    let export_album_id = album.id;
-    export.connect_clicked(move |button| {
-        // Activate before closing: closing unparents the menu.
-        let _ = button.activate_action(
-            crate::sidebar::EXPORT_ALBUM_ACTION,
-            Some(&export_album_id.to_variant()),
-        );
-        popover_for_export.popdown();
-    });
-    menu.append(&export);
-    menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    menu.window_item(
+        "Export Album…",
+        crate::sidebar::EXPORT_ALBUM_ACTION,
+        target.clone(),
+    )
+    .add_css_class("export-album-action");
+    menu.separator();
 
     if allow_custom_cover {
-        let next_frame = gtk::Button::with_label("Next Album Cover");
-        next_frame.set_halign(gtk::Align::Fill);
-        next_frame.set_sensitive(!frames.is_empty());
-        next_frame.add_css_class("flat");
-        next_frame.add_css_class("next-album-frame-action");
-        let popover_for_action = popover.clone();
         let reset_connection = connection.clone();
         let reset_album = album.clone();
         let reset_appearance_changed = on_appearance_changed.clone();
         let album_has_own_cover = album.cover_frame.is_some() || album.cover_photo_id.is_some();
-        next_frame.connect_clicked(move |_| {
-            popover_for_action.popdown();
+        let has_frames = !frames.is_empty();
+        let next_frame = menu.item("Next Album Cover", move || {
             let result = (|| {
                 settings::set_covers_enabled(&connection.borrow(), true)?;
                 let cover_index = settings::album_appearance(&connection.borrow()).cover_index;
@@ -234,19 +189,13 @@ fn show_album_context_menu(
             }
             on_appearance_changed();
         });
-        menu.append(&next_frame);
+        next_frame.set_sensitive(has_frames);
+        next_frame.add_css_class("next-album-frame-action");
 
         // Only an album with a cover of its own can lose one, so the reset stays
         // disabled for albums that already follow the page-wide design and its
         // automatic thumbnail.
-        let reset_frame = gtk::Button::with_label("Reset Album Cover");
-        reset_frame.set_halign(gtk::Align::Fill);
-        reset_frame.set_sensitive(album_has_own_cover);
-        reset_frame.add_css_class("flat");
-        reset_frame.add_css_class("reset-album-frame-action");
-        let popover_for_reset = popover.clone();
-        reset_frame.connect_clicked(move |_| {
-            popover_for_reset.popdown();
+        let reset_frame = menu.item("Reset Album Cover", move || {
             let result = (|| {
                 let connection = reset_connection.borrow();
                 db::clear_album_cover_frame(&connection, reset_album.id)?;
@@ -259,31 +208,22 @@ fn show_album_context_menu(
             }
             reset_appearance_changed();
         });
-        menu.append(&reset_frame);
+        reset_frame.set_sensitive(album_has_own_cover);
+        reset_frame.add_css_class("reset-album-frame-action");
     }
     if smart {
         // Without cover actions, the line above is already there.
         if allow_custom_cover {
-            menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            menu.separator();
         }
-        let delete_all = gtk::Button::with_label("Delete Smart Albums…");
-        delete_all.set_halign(gtk::Align::Fill);
-        delete_all.add_css_class("flat");
-        delete_all.add_css_class("destructive-action");
-        delete_all.add_css_class("delete-rule-albums-action");
-        let popover_for_all = popover.clone();
-        delete_all.connect_clicked(move |button| {
-            // Activate before closing: closing unparents the menu.
-            let _ = button.activate_action(
-                crate::sidebar::DELETE_RULE_ALBUMS_ACTION,
-                Some(&export_album_id.to_variant()),
-            );
-            popover_for_all.popdown();
-        });
-        menu.append(&delete_all);
+        menu.window_item(
+            "Delete Smart Albums…",
+            crate::sidebar::DELETE_RULE_ALBUMS_ACTION,
+            target,
+        )
+        .add_css_class("delete-rule-albums-action");
     }
 
-    popover.set_child(Some(&menu));
     popover.set_parent(anchor);
     popover.connect_closed(|popover| {
         popover.unparent();
@@ -358,12 +298,7 @@ fn show_context_menu(
         1,
     )));
 
-    let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    menu.set_margin_top(6);
-    menu.set_margin_bottom(6);
-    menu.set_margin_start(6);
-    menu.set_margin_end(6);
-
+    let menu = RightClickMenu::fill(&popover);
     let current_layout = settings::album_layout(&connection.borrow());
     for mut item in album_context_menu_items(appearance) {
         if current_layout == settings::AlbumLayout::Bookshelf
@@ -387,13 +322,8 @@ fn show_context_menu(
                 | AlbumAppearanceAction::ResetBookshelfTheme
                 | AlbumAppearanceAction::OpenThemeSettings
         ) {
-            menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            menu.separator();
         }
-        let button = gtk::Button::new();
-        button.set_halign(gtk::Align::Fill);
-        button.set_sensitive(item.sensitive);
-        button.add_css_class("flat");
-
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         if let Some(checked) = item.checked {
             let mark = gtk::Image::from_icon_name("object-select-symbolic");
@@ -409,14 +339,11 @@ fn show_context_menu(
         label.set_xalign(0.0);
         label.set_hexpand(true);
         row.append(&label);
-        button.set_child(Some(&row));
 
-        let popover_for_action = popover.clone();
         let connection = connection.clone();
         let on_appearance_changed = on_appearance_changed.clone();
         let open_theme_settings = open_theme_settings.clone();
-        button.connect_clicked(move |_| {
-            popover_for_action.popdown();
+        let button = menu.item(item.label, move || {
             if item.action == AlbumAppearanceAction::OpenThemeSettings {
                 open_theme_settings();
                 return;
@@ -458,10 +385,10 @@ fn show_context_menu(
             }
             on_appearance_changed();
         });
-        menu.append(&button);
+        button.set_sensitive(item.sensitive);
+        button.set_child(Some(&row));
     }
 
-    popover.set_child(Some(&menu));
     popover.set_parent(anchor);
     popover.connect_closed(|popover| {
         popover.unparent();

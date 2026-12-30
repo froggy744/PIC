@@ -6,6 +6,8 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 use crate::db::{Album, Folder, SidebarCounts};
+use crate::right_click_menu::RightClickMenu;
+use crate::row_glide::RowGlide;
 
 mod folders;
 mod keyboard;
@@ -43,10 +45,6 @@ pub(crate) use section_layout::{
     connect_section_heights_changed, connect_sections_open_changed, set_section_heights,
     set_sections_open,
 };
-
-thread_local! {
-    static FOLDER_MENU_CSS_INSTALLED: Cell<bool> = const { Cell::new(false) };
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarFilter {
@@ -339,7 +337,7 @@ pub fn build(
     let library_revealer = gtk::Revealer::new();
     library_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
     library_revealer.set_reveal_child(true);
-    library_revealer.set_child(Some(&library_list));
+    library_revealer.set_child(Some(&RowGlide::round(&library_list)));
     root.append(&library_revealer);
 
     let set_library_expanded: Rc<dyn Fn(bool)> = {
@@ -420,7 +418,7 @@ pub fn build(
     // opens at its natural height without a large empty block.
     album_scroll.set_propagate_natural_height(true);
     album_scroll.set_max_content_height(260);
-    album_scroll.set_child(Some(&album_list));
+    show_gliding(&album_scroll, &album_list);
 
     let album_revealer = gtk::Revealer::new();
     album_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
@@ -464,7 +462,7 @@ pub fn build(
     folder_scroll.set_hexpand(true);
     folder_scroll.set_vexpand(true);
     folder_scroll.set_min_content_height(FOLDER_MIN_ROWS_HEIGHT);
-    folder_scroll.set_child(Some(&folder_list));
+    show_gliding(&folder_scroll, &folder_list);
 
     let folder_revealer = gtk::Revealer::new();
     folder_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
@@ -501,7 +499,7 @@ pub fn build(
     share_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     share_scroll.set_hexpand(true);
     share_scroll.set_vexpand(true);
-    share_scroll.set_child(Some(&share_list));
+    show_gliding(&share_scroll, &share_list);
     let share_revealer = gtk::Revealer::new();
     share_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
     share_revealer.set_reveal_child(true);
@@ -624,6 +622,10 @@ pub fn build(
     section_paned.set_shrink_end_child(false);
     section_paned.set_start_child(Some(&album_revealer));
     section_paned.set_end_child(Some(&folder_shared_section));
+    // Library keeps its own height, so its line has no grip to drag.
+    let library_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    library_line.add_css_class("sidebar-section-line");
+    root.append(&library_line);
     root.append(&album_heading);
     root.append(&section_paned);
 
@@ -1596,6 +1598,15 @@ fn section_list() -> gtk::ListBox {
     list
 }
 
+/// Put `list` in its scroller, with the highlight that glides behind it.
+fn show_gliding(scroll: &gtk::ScrolledWindow, list: &gtk::ListBox) {
+    let glide = RowGlide::round(list);
+    glide.wait_for_scroll(&scroll.vadjustment());
+    scroll.set_child(Some(&glide));
+    // GTK finds it by itself only for a list directly in a scroller.
+    list.set_adjustment(Some(&scroll.vadjustment()));
+}
+
 fn connect_filter_list(
     list: &gtk::ListBox,
     on_filter: Rc<dyn Fn(SidebarFilter)>,
@@ -1860,18 +1871,9 @@ fn rating_row(list: &gtk::ListBox, rating: u8) -> Option<gtk::ListBoxRow> {
 
 fn attach_history_context_menu(row: &gtk::ListBoxRow, on_clear_history: Rc<dyn Fn()>) {
     attach_row_menu(row, move |popover| {
-        popover.add_css_class("sidebar-section-tooltip-menu");
-        let clear = gtk::Button::with_label("Clear History");
-        clear.add_css_class("flat");
-        clear.add_css_class("destructive-action");
-        clear.add_css_class("sidebar-section-tooltip-item");
-        let popover_for_clear = popover.clone();
+        popover.add_css_class("album-context-menu");
         let clear_history = on_clear_history.clone();
-        clear.connect_clicked(move |_| {
-            popover_for_clear.popdown();
-            clear_history();
-        });
-        popover.set_child(Some(&clear));
+        RightClickMenu::fill(popover).item("Clear History", move || clear_history());
     });
 }
 

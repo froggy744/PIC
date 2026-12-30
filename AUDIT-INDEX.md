@@ -74,6 +74,8 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Screensaver | `screensaver/style.rs` | app |
 | Selection, arrow keys in the gallery | `grid/selection.rs` | gallery |
 | Settings window, Library Manager | `settings.rs`, `settings/shell.rs`, `settings/library_manager.rs` | app |
+| Gliding highlight (sidebar rows, right-click menus) | `row_glide.rs`, `row_highlight.rs` | app |
+| Right-click menu look and keys | `right_click_menu.rs` | app |
 | Sidebar rows, folders | `sidebar.rs`, `sidebar/folders.rs` | sidebar-home-albums |
 | Sidebar shown, pinned, compact | `window/sidebar_presentation.rs` | sidebar-home-albums |
 | Smart Albums | `db/albums.rs` (`album_membership`), `albums/rules.rs` | sidebar-home-albums |

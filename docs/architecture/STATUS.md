@@ -70,6 +70,10 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 114 | The Workspace session carries the whole editor visit, not only the route; extends 21 | Speculative | investigated 2026-12-24, no bug found, tidying only; not started | `src/window/build.rs` (`edit_open_slot`), `workspace_session.rs`, `workspace_session_widgets.rs` |
 | 115 | Date browser session: one way in, one way out | Speculative | its bug is fixed (2026-12-24); the refactor is not started | `src/window/build.rs`, `layout.rs`, `toolbar.rs`, `date_browser.rs` |
 
+## In progress
+
+- **154, the gliding highlight and one right-click menu** (owner, 2026-12-30): one highlight glides, instead of each row's own hover; no glow (tried and declined by the owner). Committed 2026-12-30: the sidebar's rows and all seven right-click menus. Each menu closes the way it did; the photo menu stays an overlay, not a popover. Reveal All's menu is now freed when it closes. The compact rail's buttons keep their plain hover.
+
 ## Saved for later (owner, 2026-12-23)
 
 Ideas and open checks after Find Similar Photos and Duplicates. None is started; each waits for the owner to ask.

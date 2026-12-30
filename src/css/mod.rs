@@ -355,6 +355,16 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 16,
     );
 
+    // Right-click menus draw their own highlight, so no theme's hover fill or
+    // hover text colour may show on an item.
+    let right_click_menu = gtk::CssProvider::new();
+    right_click_menu.load_from_string(include_str!("components/right_click_menu.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &right_click_menu,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 17,
+    );
+
     // Legacy square-tile rules remain active when Corner style is Square,
     // preserving the Photo Wall/Masonry behaviour and older UI tests.
     let square_corners = gtk::CssProvider::new();

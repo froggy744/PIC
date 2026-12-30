@@ -23,6 +23,7 @@ pub(super) struct SectionHeightsSlot {
     /// The divider pressed last, and when: a double click is two of those.
     pub(super) last_press: Cell<Option<(Divider, u32)>>,
     pub(super) library: Option<SectionRoom>,
+    pub(super) shared_rows: Option<SlidingRows>,
     /// Who to tell when a section is expanded or collapsed.
     pub(super) on_open_change: RefCell<Option<Rc<dyn Fn(SectionsOpen)>>>,
     /// Set while saved expand states are being shown, so they are not
@@ -181,11 +182,7 @@ pub(super) fn section_positions(
     let folder_share = stored_widget::<gtk::Paned>(sidebar, FOLDER_SHARE_PANED_KEY)?;
     let album_list = stored_widget::<gtk::ListBox>(sidebar, ALBUM_LIST_KEY)?;
     let share_list = stored_widget::<gtk::ListBox>(sidebar, SHARE_LIST_KEY)?;
-    let shares_expanded = unsafe {
-        sidebar
-            .data::<Rc<Cell<bool>>>(SHARES_EXPANDED_KEY)
-            .is_none_or(|expanded| expanded.as_ref().get())
-    };
+    let shares_expanded = shares_open(sidebar);
     let state = state.borrow();
     Some(slot.shown().positions(PaneSpace {
         albums_open: visibility.albums
@@ -259,12 +256,18 @@ fn apply_section_heights(sidebar: &gtk::ScrolledWindow) {
     ) {
         if paned.is_mapped()
             && !animating(FOLDER_PANE_ANIMATING_KEY)
+            && !shared_sliding(&slot)
             && !divider_dragging(&slot, 1, &paned)
             && paned.position() != target
         {
             paned.set_position(target);
         }
     }
+}
+
+fn shared_sliding(slot: &SectionHeightsSlot) -> bool {
+    let rows = slot.shared_rows.as_ref();
+    rows.is_some_and(|rows| rows.sliding().is_some())
 }
 
 /// A drag of Library's divider: where it began.
@@ -458,9 +461,14 @@ pub(super) fn size_shared(sidebar: &gtk::ScrolledWindow, why: SharedUse) {
     }
     // Heights are counted from the least GtkPaned leaves each section.
     let rows = |list: &gtk::ListBox| {
-        let scroll = list.ancestor(gtk::ScrolledWindow::static_type());
-        let least = scroll.map_or(0, |scroll| scroll.measure(gtk::Orientation::Vertical, -1).0);
-        (list_natural_height_for_rows(list, usize::MAX) - least).max(0)
+        (list_natural_height_for_rows(list, usize::MAX) - least_height(list)).max(0)
+    };
+    // Collapsed, Shared does not take that least from the room.
+    let open = shares_open(sidebar);
+    let room = if open {
+        room
+    } else {
+        (room - least_height(&shares)).max(0)
     };
     let default = list_natural_height_for_rows(&shares, STARTUP_VISIBLE_SHARE_ROWS);
     let rest = slot.heights.get().shared.unwrap_or(default);
@@ -480,8 +488,128 @@ pub(super) fn size_shared(sidebar: &gtk::ScrolledWindow, why: SharedUse) {
         SharedUse::RevealAll => now.revealed(),
         SharedUse::RevealFolders => Some(now.gives_way(from, default)),
     });
+    if !open || shared_sliding(&slot) {
+        // It opens to this height.
+        return schedule_section_heights(sidebar);
+    }
     let to = slot.shared_now.get().unwrap_or(rest).min(room);
     glide_to(sidebar, Divider::Shared, from, to);
+}
+
+/// The least height the scrolling rows of `list` ask for.
+fn least_height(list: &gtk::ListBox) -> i32 {
+    let scroll = list.ancestor(gtk::ScrolledWindow::static_type());
+    scroll.map_or(0, |scroll| scroll.measure(gtk::Orientation::Vertical, -1).0)
+}
+
+fn shares_open(sidebar: &gtk::ScrolledWindow) -> bool {
+    unsafe {
+        sidebar
+            .data::<Rc<Cell<bool>>>(SHARES_EXPANDED_KEY)
+            .is_none_or(|expanded| expanded.as_ref().get())
+    }
+}
+
+/// Hidden rows must not keep room for themselves: a closed revealer without a
+/// transition still asks for its child's least height.
+fn show_rows(revealer: &gtk::Revealer, shown: bool) {
+    revealer.set_reveal_child(shown);
+    if let Some(rows) = revealer.child() {
+        rows.set_visible(shown);
+    }
+}
+
+/// Open or close Shared: its rows slide, and the divider above it, when
+/// Folders is open, comes along.
+pub(super) fn slide_shared(
+    sidebar: &gtk::ScrolledWindow,
+    revealer: &gtk::Revealer,
+    rows: &SlidingRows,
+    open: bool,
+) {
+    let slide = rows.begin();
+    let settle = {
+        let (sidebar, revealer, rows) = (sidebar.clone(), revealer.clone(), rows.clone());
+        move || {
+            rows.rest();
+            show_rows(&revealer, open);
+            schedule_section_heights(&sidebar);
+        }
+    };
+    let (Some(slot), Some(list), Some(paned)) = (
+        section_heights_slot(sidebar),
+        stored_widget::<gtk::ListBox>(sidebar, SHARE_LIST_KEY),
+        stored_widget::<gtk::Paned>(sidebar, FOLDER_SHARE_PANED_KEY),
+    ) else {
+        return settle();
+    };
+    if !paned.settings().is_gtk_enable_animations() || !revealer.is_mapped() {
+        return settle();
+    }
+    let split = paned
+        .start_child()
+        .is_some_and(|folders| folders.is_visible());
+    let least = least_height(&list);
+    let all_rows = list.measure(gtk::Orientation::Vertical, -1).1;
+    let before = rows.sliding();
+    let height = list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .map_or(0, |scroll| scroll.height());
+    // The divider's position once Shared shows its heading only.
+    let lowest = if open || before.is_some() {
+        paned.max_position()
+    } else {
+        paned.max_position() + least
+    };
+    let full = match (before, open, split) {
+        (Some((full, _)), false, _) => full,
+        (None, false, true) => height,
+        (None, false, false) => height.min(all_rows),
+        (_, true, true) => {
+            let default = list_natural_height_for_rows(&list, STARTUP_VISIBLE_SHARE_ROWS);
+            let chosen = slot.resting().shared.unwrap_or(default);
+            (chosen + least).min(lowest - paned.min_position())
+        }
+        (_, true, false) => {
+            let heading = revealer
+                .prev_sibling()
+                .map_or(0, |heading| heading.height());
+            all_rows.min(paned.height() - heading)
+        }
+    };
+    let from = match before {
+        Some((_, shown)) => shown,
+        None if open => 0,
+        None => full,
+    };
+    let to = if open { full } else { 0 };
+    show_rows(revealer, true);
+    rows.slide(full, from);
+    slot.showing.set(None);
+
+    let rows = rows.clone();
+    let started = std::time::Instant::now();
+    sidebar.add_tick_callback(move |sidebar, _| {
+        if !rows.is_current(slide) {
+            return glib::ControlFlow::Break;
+        }
+        let (shown, done) = pane_step(started, from, to);
+        rows.slide(full, shown);
+        let folders_move = unsafe {
+            sidebar
+                .data::<Rc<Cell<bool>>>(FOLDER_PANE_ANIMATING_KEY)
+                .is_some_and(|flag| flag.as_ref().get())
+        };
+        if split && !folders_move {
+            paned.set_position(lowest - shown);
+        }
+        if done {
+            settle();
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
 }
 
 /// How far the divider of the pane at `key` can move.
@@ -543,12 +671,9 @@ fn glide_section(
         if slot.showing.get() != Some(last.get()) {
             return glib::ControlFlow::Break;
         }
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let progress = (elapsed_ms / f64::from(ALBUM_PANE_ANIMATION_MS)).clamp(0.0, 1.0);
-        let height = f64::from(from) + f64::from(to - from) * sidebar_pane_ease(progress);
-        let step = heights.with(divider, height.round() as i32);
+        let (height, done) = pane_step(started, from, to);
+        let step = heights.with(divider, height);
         last.set(step);
-        let done = progress >= 1.0;
         slot.showing.set((!done).then_some(step));
         apply_section_heights(sidebar);
         if done {
@@ -767,14 +892,22 @@ pub(super) fn install_divider_recorder(
 }
 
 fn sidebar_pane_ease(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    // Smoothstep: zero velocity at both ends, so the pane does not visibly
-    // snap when the Revealer starts or when the native handle disappears.
-    t * t * (3.0 - 2.0 * t)
+    // The curve and time GtkRevealer gives Library, so all sections feel alike.
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+/// Where something that left `from` at `started` is on its way to `to`, and
+/// whether it is there.
+fn pane_step(started: std::time::Instant, from: i32, to: i32) -> (i32, bool) {
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let progress = (elapsed_ms / f64::from(ALBUM_PANE_ANIMATION_MS)).clamp(0.0, 1.0);
+    let at = f64::from(from) + f64::from(to - from) * sidebar_pane_ease(progress);
+    (at.round() as i32, progress >= 1.0)
 }
 
 pub(super) fn animate_sidebar_pane_position(
     paned: &gtk::Paned,
+    rows: &SlidingRows,
     from: i32,
     to: i32,
     generation: Rc<Cell<u64>>,
@@ -782,40 +915,46 @@ pub(super) fn animate_sidebar_pane_position(
     animating: Rc<Cell<bool>>,
     on_complete: Option<Rc<dyn Fn()>>,
 ) {
-    // A pane that is not on screen (a collapsed section restored at
-    // startup) has nothing to animate: go straight to the end.
-    if from == to || !paned.is_mapped() {
-        if generation.get() == expected_generation {
+    let finish = {
+        let rows = rows.clone();
+        move |paned: &gtk::Paned| {
+            rows.rest();
             paned.set_position(to);
             animating.set(false);
             if let Some(callback) = on_complete.as_ref() {
                 callback();
             }
         }
+    };
+    // A pane that is not on screen (a collapsed section restored at
+    // startup) has nothing to animate: go straight to the end.
+    let animate = paned.settings().is_gtk_enable_animations() && paned.is_mapped();
+    if from == to || !animate {
+        if generation.get() == expected_generation {
+            finish(paned);
+        }
         return;
     }
 
+    // Closing again halfway: the rows are as high as they were going to be.
+    let full = match rows.sliding() {
+        Some((full, _)) if to < from => full,
+        _ => from.max(to),
+    };
+    rows.slide(full, from);
+    let rows = rows.clone();
     let started = std::time::Instant::now();
     paned.add_tick_callback(move |paned, _| {
         if generation.get() != expected_generation {
             return glib::ControlFlow::Break;
         }
-
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let progress = (elapsed_ms / f64::from(ALBUM_PANE_ANIMATION_MS)).clamp(0.0, 1.0);
-        let eased = sidebar_pane_ease(progress);
-        let position = f64::from(from) + f64::from(to - from) * eased;
-        paned.set_position(position.round() as i32);
-
-        if progress >= 1.0 {
-            paned.set_position(to);
-            animating.set(false);
-            if let Some(callback) = on_complete.as_ref() {
-                callback();
-            }
-            glib::ControlFlow::Break
-        } else {
-            glib::ControlFlow::Continue
+        let (position, done) = pane_step(started, from, to);
+        if done {
+            finish(paned);
+            return glib::ControlFlow::Break;
         }
+        rows.slide(full, position);
+        paned.set_position(position);
+        glib::ControlFlow::Continue
     });
 }

@@ -17,6 +17,7 @@ mod rows;
 mod library_rows;
 mod section_heights;
 mod section_layout;
+mod sliding_rows;
 pub use folders::{append_folder, scroll_to_folder, set_scroll_location, update_folder_counts};
 use folders::{
     folder_scroll_value, open_all_branches, populate_folders, rebuild_folder_list_from_rows,
@@ -40,13 +41,14 @@ pub(crate) use section_heights::SectionsOpen;
 use section_heights::{Divider, PaneSpace, SharedNow};
 use section_layout::{
     after_section_animation, animate_sidebar_pane_position, install_divider_recorder, reveal_rows,
-    schedule_section_heights, section_positions, sections_open_changed, size_shared,
+    schedule_section_heights, section_positions, sections_open_changed, size_shared, slide_shared,
     SectionHeightsSlot, SectionSetters, SharedUse,
 };
 pub(crate) use section_layout::{
     connect_section_heights_changed, connect_sections_open_changed, set_section_heights,
     set_sections_open,
 };
+use sliding_rows::SlidingRows;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarFilter {
@@ -458,11 +460,13 @@ pub fn build(
     show_gliding(&album_scroll, &album_list);
 
     let album_revealer = gtk::Revealer::new();
-    album_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+    // The rows slide with the divider: `SlidingRows`.
+    album_revealer.set_transition_type(gtk::RevealerTransitionType::None);
     album_revealer.set_reveal_child(true);
     album_revealer.set_hexpand(true);
     album_revealer.set_vexpand(true);
-    album_revealer.set_child(Some(&album_scroll));
+    let (album_part, album_rows) = SlidingRows::around(&album_scroll);
+    album_revealer.set_child(Some(&album_part));
 
     let (folder_heading, folder_indicator) = collapsible_heading(
         "FOLDERS",
@@ -507,11 +511,12 @@ pub fn build(
     show_gliding(&folder_scroll, &folder_list);
 
     let folder_revealer = gtk::Revealer::new();
-    folder_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+    folder_revealer.set_transition_type(gtk::RevealerTransitionType::None);
     folder_revealer.set_reveal_child(true);
     folder_revealer.set_hexpand(true);
     folder_revealer.set_vexpand(true);
-    folder_revealer.set_child(Some(&folder_scroll));
+    let (folder_part, folder_rows_part) = SlidingRows::around(&folder_scroll);
+    folder_revealer.set_child(Some(&folder_part));
 
     // Keep the Folders heading above the panes so it remains available when
     // the Folders rows are collapsed.
@@ -548,24 +553,27 @@ pub fn build(
     share_scroll.set_vexpand(true);
     show_gliding(&share_scroll, &share_list);
     let share_revealer = gtk::Revealer::new();
-    share_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+    share_revealer.set_transition_type(gtk::RevealerTransitionType::None);
     share_revealer.set_reveal_child(true);
     share_revealer.set_hexpand(true);
     share_revealer.set_vexpand(true);
-    share_revealer.set_child(Some(&share_scroll));
+    let (share_part, share_rows) = SlidingRows::around(&share_scroll);
+    share_revealer.set_child(Some(&share_part));
     let shares_expanded = Rc::new(Cell::new(true));
     let set_shares_expanded: Rc<dyn Fn(bool)> = {
         let revealer = share_revealer.clone();
+        let rows = share_rows.clone();
         let indicator = share_indicator.clone();
         let expanded = shares_expanded.clone();
         let sidebar = outer.downgrade();
         Rc::new(move |now| {
-            expanded.set(now);
-            revealer.set_reveal_child(now);
+            if expanded.replace(now) == now {
+                return;
+            }
             // Collapsed Shared shows its heading only; expanded, it returns
             // to its saved height. Folders takes the difference.
             if let Some(sidebar) = sidebar.upgrade() {
-                schedule_section_heights(&sidebar);
+                slide_shared(&sidebar, &revealer, &rows, now);
                 sections_open_changed(&sidebar);
             }
             set_sidebar_action_icon(
@@ -615,10 +623,11 @@ pub fn build(
                 if state.borrow().network_tree_mode {
                     open_all_branches(&list, &state);
                 }
-                set_expanded(true);
+                // First the height: a collapsed section opens to it.
                 if let Some(sidebar) = sidebar.upgrade() {
                     size_shared(&sidebar, SharedUse::RevealAll);
                 }
+                set_expanded(true);
             }),
         );
     }
@@ -697,19 +706,18 @@ pub fn build(
     // reaches by itself during restore, resize or animation never do.
     let folder_pane_animating = Rc::new(Cell::new(false));
     let folder_pane_animation_generation = Rc::new(Cell::new(0_u64));
-    folder_revealer.set_transition_duration(ALBUM_PANE_ANIMATION_MS);
     let album_pane_animating = Rc::new(Cell::new(false));
     let album_pane_animation_generation = Rc::new(Cell::new(0_u64));
 
     // Keep GtkPaned as the only resize mechanism. For section collapse/expand,
     // animate the native pane position over the same duration as GtkRevealer,
     // keeping the Albums heading visible while its rows collapse.
-    album_revealer.set_transition_duration(ALBUM_PANE_ANIMATION_MS);
 
     let set_albums_expanded: Rc<dyn Fn(bool)> = {
         let state = state.clone();
         let paned = section_paned.clone();
         let revealer = album_revealer.clone();
+        let rows = album_rows.clone();
         let indicator = album_indicator.clone();
         let sidebar = outer.downgrade();
         let animating = album_pane_animating.clone();
@@ -742,7 +750,6 @@ pub fn build(
                 // GtkPaned hides its divider whenever a pane is absent.
                 let was_detached = paned.start_child().is_none();
                 if was_detached {
-                    revealer.set_reveal_child(false);
                     paned.set_start_child(Some(&revealer));
                     paned.set_position(paned.min_position());
                 }
@@ -757,6 +764,7 @@ pub fn build(
                 let target = paned.min_position().saturating_add(album_height);
                 animate_sidebar_pane_position(
                     &paned,
+                    &rows,
                     from,
                     target,
                     animation_generation.clone(),
@@ -766,7 +774,6 @@ pub fn build(
                 );
             } else {
                 let from = paned.position().max(0);
-                revealer.set_reveal_child(false);
                 let target = paned.min_position();
                 let paned_for_finish = paned.clone();
                 let revealer_for_finish = revealer.clone();
@@ -783,6 +790,7 @@ pub fn build(
                 });
                 animate_sidebar_pane_position(
                     &paned,
+                    &rows,
                     from,
                     target,
                     animation_generation.clone(),
@@ -841,6 +849,7 @@ pub fn build(
         let state = state.clone();
         let paned = folder_share_paned.clone();
         let revealer = folder_revealer.clone();
+        let rows = folder_rows_part.clone();
         let indicator = folder_indicator.clone();
         let sidebar = outer.downgrade();
         let animating = folder_pane_animating.clone();
@@ -874,7 +883,6 @@ pub fn build(
                 // the current position instead of jumping back to zero.
                 let was_detached = paned.start_child().is_none();
                 if was_detached {
-                    revealer.set_reveal_child(false);
                     paned.set_start_child(Some(&revealer));
                     paned.set_position(0);
                 }
@@ -889,6 +897,7 @@ pub fn build(
                     .unwrap_or_else(|| paned.max_position());
                 animate_sidebar_pane_position(
                     &paned,
+                    &rows,
                     from,
                     target,
                     animation_generation.clone(),
@@ -898,8 +907,7 @@ pub fn build(
                 );
             } else {
                 let from = paned.position().max(0);
-                revealer.set_reveal_child(false);
-
+                let settle = after_section_animation(&sidebar);
                 let paned_for_finish = paned.clone();
                 let revealer_for_finish = revealer.clone();
                 let state_for_finish = state.clone();
@@ -910,10 +918,12 @@ pub fn build(
                         paned_for_finish.set_start_child(None::<&gtk::Widget>);
                         revealer_for_finish.set_reveal_child(false);
                     }
+                    settle();
                 });
 
                 animate_sidebar_pane_position(
                     &paned,
+                    &rows,
                     from,
                     0,
                     animation_generation.clone(),
@@ -1073,6 +1083,7 @@ pub fn build(
                     shared: set_shares_expanded.clone(),
                 }),
                 library: Some(library_room),
+                shared_rows: Some(share_rows),
                 ..SectionHeightsSlot::default()
             }),
         );

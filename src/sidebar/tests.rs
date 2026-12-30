@@ -79,7 +79,12 @@ fn settle_sidebar_layout(sidebar: &gtk::ScrolledWindow) {
         let revealers_settled = [&folder_revealer, &share_revealer].iter().all(|revealer| {
             !revealer.is_mapped() || revealer.reveals_child() == revealer.is_child_revealed()
         });
-        if animating.get() || !revealers_settled {
+        let shared_slides = share_list
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_then(|scroll| scroll.parent()?.layout_manager())
+            .and_downcast::<SlidingRows>()
+            .is_some_and(|rows| rows.sliding().is_some());
+        if animating.get() || shared_slides || !revealers_settled {
             frames_for_tick.set(0);
             return glib::ControlFlow::Continue;
         }
@@ -1022,6 +1027,80 @@ fn revealing_folders_fills_the_remaining_room() {
         (120, open_height),
         "a search reveal opens Folders at the remaining room, not two rows"
     );
+
+    window.close();
+    settle_sidebar_layout(&sidebar);
+}
+
+/// Opening or closing a section moves its rows and the divider below them as
+/// one: no empty gap between them (owner, 2026-12-30).
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_sections_rows_slide_with_its_divider() {
+    gtk::init().unwrap();
+    let sidebar = expansion_test_sidebar(true);
+    set_section_heights(&sidebar, SectionHeights::saved(Some(100), Some(120)));
+    let window = gtk::Window::new();
+    window.set_default_size(340, 1000);
+    window.set_child(Some(&sidebar));
+    window.present();
+    settle_sidebar_layout(&sidebar);
+
+    let clock = sidebar.frame_clock().unwrap();
+    for (name, paned, list, toggle) in [
+        (
+            "Folders",
+            FOLDER_SHARE_PANED_KEY,
+            FOLDER_LIST_KEY,
+            FOLDER_INDICATOR_KEY,
+        ),
+        (
+            "Albums",
+            SECTION_PANED_KEY,
+            ALBUM_LIST_KEY,
+            ALBUM_INDICATOR_KEY,
+        ),
+    ] {
+        let paned = stored_widget::<gtk::Paned>(&sidebar, paned).unwrap();
+        let rows = stored_widget::<gtk::ListBox>(&sidebar, list)
+            .unwrap()
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .unwrap();
+        let toggle = stored_widget::<gtk::Button>(&sidebar, toggle).unwrap();
+        for way in ["closing", "opening"] {
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let signal = clock.connect_after_paint({
+                let (seen, paned, rows) = (seen.clone(), paned.clone(), rows.clone());
+                move |_| {
+                    if paned.start_child().is_some() {
+                        let bounds = rows.compute_bounds(&paned).unwrap();
+                        let end = (bounds.y() + bounds.height()).round() as i32;
+                        seen.borrow_mut().push((end, paned.position()));
+                    }
+                }
+            });
+            toggle.emit_clicked();
+            pump_sidebar_frames(u64::from(ALBUM_PANE_ANIMATION_MS) + 150);
+            settle_sidebar_layout(&sidebar);
+            clock.disconnect(signal);
+            let mut seen = seen.take();
+            seen.dedup();
+            assert!(seen.len() > 3, "{name} {way} is a slide: {seen:?}");
+            assert!(
+                seen.iter().all(|(rows_end, divider)| rows_end == divider),
+                "{name} {way}: rows end at the divider: {seen:?}"
+            );
+        }
+    }
+
+    // Closed, Shared is its heading only: hidden rows keep no room.
+    let shared = stored_widget::<gtk::Box>(&sidebar, SHARE_SECTION_KEY).unwrap();
+    let heading = shared.first_child().unwrap();
+    let toggle = heading.last_child().and_downcast::<gtk::Button>().unwrap();
+    toggle.emit_clicked();
+    settle_sidebar_layout(&sidebar);
+    let heading_height = heading.measure(gtk::Orientation::Vertical, -1).1;
+    assert_eq!(shared.height(), heading_height, "only the heading is left");
 
     window.close();
     settle_sidebar_layout(&sidebar);

@@ -370,6 +370,9 @@ struct ThumbnailPaintableCache {
     /// They count as fresh, or every frame would ask for the develop again,
     /// so `forget_stand_ins` must drop them.
     stand_ins: HashMap<String, String>,
+    /// The decoded pixels behind an entry's texture, which shares them, so
+    /// they take no extra memory. For the Honeycomb masks; none for a stand-in.
+    pixels: HashMap<String, glib::Bytes>,
     bytes: usize,
     next_stamp: u64,
 }
@@ -380,6 +383,7 @@ impl ThumbnailPaintableCache {
             order: VecDeque::new(),
             entries: HashMap::new(),
             stand_ins: HashMap::new(),
+            pixels: HashMap::new(),
             bytes: 0,
             next_stamp: 0,
         }
@@ -436,6 +440,7 @@ impl ThumbnailPaintableCache {
             * 4;
         let stamp = self.take_stamp();
         self.stand_ins.remove(&path);
+        self.pixels.remove(&path);
         if let Some((_, previous, ..)) = self
             .entries
             .insert(path.clone(), (paintable, bytes, stamp, target))
@@ -450,10 +455,23 @@ impl ThumbnailPaintableCache {
 
     fn remove(&mut self, path: &str) {
         self.stand_ins.remove(path);
+        self.pixels.remove(path);
         // The recency record becomes stale and is skipped or compacted later.
         if let Some((_, bytes, ..)) = self.entries.remove(path) {
             self.bytes = self.bytes.saturating_sub(bytes);
         }
+    }
+
+    fn keep_pixels(&mut self, key: &str, pixels: glib::Bytes) {
+        if self.entries.contains_key(key) {
+            self.pixels.insert(key.to_owned(), pixels);
+        }
+    }
+
+    /// The pixels of `paintable`, if it is the entry cached under `key`.
+    fn pixels_of(&self, key: &str, paintable: &gtk::gdk::Paintable) -> Option<glib::Bytes> {
+        self.target_of(key, paintable)?;
+        self.pixels.get(key).cloned()
     }
 
     fn mark_stand_in(&mut self, key: &str, source_path: String) {
@@ -478,6 +496,7 @@ impl ThumbnailPaintableCache {
     fn clear(&mut self) {
         self.order.clear();
         self.stand_ins.clear();
+        self.pixels.clear();
         self.entries.clear();
         self.bytes = 0;
     }
@@ -534,6 +553,7 @@ impl ThumbnailPaintableCache {
                 continue;
             }
             self.stand_ins.remove(&oldest);
+            self.pixels.remove(&oldest);
             if let Some((_, bytes, ..)) = self.entries.remove(&oldest) {
                 self.bytes = self.bytes.saturating_sub(bytes);
             }
@@ -587,6 +607,13 @@ fn folder_thumbnail_cache_target_of(path: &str, paintable: &gtk::gdk::Paintable)
     FOLDER_THUMBNAIL_CACHE
         .with(|cache| cache.borrow().target_of(path, paintable))
         .flatten()
+}
+
+fn folder_thumbnail_cache_pixels_of(
+    path: &str,
+    paintable: &gtk::gdk::Paintable,
+) -> Option<glib::Bytes> {
+    FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow().pixels_of(path, paintable))
 }
 
 #[cfg(test)]
@@ -867,6 +894,12 @@ impl Gallery {
                                 .borrow_mut()
                                 .mark_stand_in(&completion.key, completion.source_path.clone())
                         });
+                    } else {
+                        FOLDER_THUMBNAIL_CACHE.with(|cache| {
+                            cache
+                                .borrow_mut()
+                                .keep_pixels(&completion.key, bytes.clone())
+                        });
                     }
                     // The stored Honeycomb masks have the same key as the
                     // photo's own thumbnail: none for a stand-in.
@@ -1115,6 +1148,36 @@ mod folder_thumbnail_cache_tests {
         assert!(set_presentation_target(Some(192)));
         assert!(set_presentation_target(None), "full size is larger than any bucket");
         set_presentation_target(previous);
+    }
+
+    #[test]
+    fn a_cached_thumbnail_keeps_its_pixels_as_long_as_its_own_texture() {
+        let pixels = glib::Bytes::from_owned(vec![9u8; 4 * 4 * 4]);
+        let texture = || -> gtk::gdk::Paintable {
+            gtk::gdk::MemoryTexture::new(4, 4, gtk::gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4)
+                .upcast()
+        };
+        let (first, sharper) = (texture(), texture());
+        let mut cache = ThumbnailPaintableCache::new();
+        cache.insert("photo".to_string(), first.clone(), Some(128));
+        assert!(cache.pixels_of("photo", &first).is_none());
+        cache.keep_pixels("photo", pixels.clone());
+        assert_eq!(cache.pixels_of("photo", &first), Some(pixels.clone()));
+        // Another texture, another size: never the pixels of the one before.
+        cache.insert("photo".to_string(), sharper.clone(), None);
+        assert!(cache.pixels_of("photo", &sharper).is_none());
+        cache.keep_pixels("photo", pixels.clone());
+        assert!(cache.pixels_of("photo", &first).is_none());
+        // Gone with the entry, or they would stay in memory for good.
+        cache.remove("photo");
+        cache.keep_pixels("photo", pixels.clone());
+        for index in 0..=FOLDER_THUMBNAIL_CACHE_CAPACITY {
+            cache.insert(index.to_string(), first.clone(), None);
+            cache.keep_pixels(&index.to_string(), pixels.clone());
+        }
+        assert_eq!(cache.pixels.len(), cache.len());
+        cache.clear();
+        assert!(cache.pixels.is_empty());
     }
 
     #[test]

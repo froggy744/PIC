@@ -2137,10 +2137,12 @@ impl SquareTile {
         }
     }
 
-    // A RAM thumbnail is already visible, but the mask worker requires decoded
-    // RGBA bytes. Ask the existing display worker for them instead of reading
-    // textures back from Vulkan on the GTK thread. The lookup key ensures a
-    // single in-flight request per tile/geometry; failed submissions retry.
+    // A thumbnail is already visible, but the mask worker requires decoded RGBA
+    // bytes. The RAM cache still has them for a recent photo; otherwise ask the
+    // display worker instead of reading textures back from Vulkan on the GTK
+    // thread. The lookup key ensures a single in-flight request per
+    // tile/geometry; failed submissions retry. True when this cost a texture or
+    // a load, of which the caller allows a few per frame.
     fn queue_cached_honeycomb_mask_source(&self) -> bool {
         if !honeycomb_raster::cached_mask_applies(self.width())
             || !self.imp().honeycomb.get()
@@ -2174,6 +2176,16 @@ impl SquareTile {
         // A completed mask might already be available in the cache.
         if self.try_apply_cached_honeycomb_mask() {
             return true;
+        }
+        let pixels = self
+            .imp()
+            .applied_visual_paintable
+            .borrow()
+            .as_ref()
+            .and_then(|shown| folder_thumbnail_cache_pixels_of(&key, shown));
+        if let Some(pixels) = pixels {
+            self.prepare_honeycomb_mask(pixels);
+            return false;
         }
         let Some(request) = self.presentation_request(&photo, true) else {
             return false;

@@ -4805,6 +4805,46 @@ fn a_photo_whose_size_is_found_late_gets_its_shape_in_both_walls() {
     }
 }
 
+/// Loading the photo again for its pixels kept a tile on the slow live mask for
+/// some frames more, and Honeycomb dropped from about 85 to 70 fps.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_honeycomb_tile_takes_its_mask_from_the_pixels_in_memory() {
+    gtk::init().unwrap();
+    motion::scroll_settled();
+    let photo = glib::Object::builder::<PhotoObject>()
+        .property("id", 731_i64)
+        .property("path", "/virtual/honeycomb-pixels.jpg")
+        .property("width", 60_i64)
+        .property("height", 40_i64)
+        .build();
+    photo.set_cached_thumbnail_path("/virtual/honeycomb-pixels-thumb.jpg".to_owned());
+    let key = photo_presentation_key(&photo).unwrap();
+    let pixels = glib::Bytes::from_owned(vec![200_u8; 60 * 40 * 4]);
+    let texture =
+        gtk::gdk::MemoryTexture::new(60, 40, gtk::gdk::MemoryFormat::R8g8b8a8, &pixels, 60 * 4);
+    folder_thumbnail_cache_insert_for_target(key.clone(), texture.upcast(), None);
+    FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow_mut().keep_pixels(&key, pixels));
+
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&gtk::Picture::new()));
+    let tile = SquareTile::new(180, 180, &overlay);
+    tile.set_honeycomb(true);
+    tile.set_hex_dimensions(180.0, 180.0, 5.0);
+    let window = gtk::Window::builder().child(&tile).build();
+    window.present();
+    assert!(wait_for_restore(|| tile.is_mapped() && tile.width() > 0));
+    tile.bind_photo_folder_fast(&photo, 0);
+    let loading = crate::thumbnail_display::pending_count();
+    tile.queue_cached_honeycomb_mask_source();
+    assert!(
+        tile.imp().honeycomb_mask_lookup_key.borrow().is_some(),
+        "no mask was asked for"
+    );
+    assert_eq!(crate::thumbnail_display::pending_count(), loading, "loaded again");
+    window.destroy();
+}
+
 /// A RAW edit's develop is often stored while no tile shows the photo: warmed
 /// ahead, or scrolled past. Its stand-in stayed as the final thumbnail.
 #[test]

@@ -45,9 +45,16 @@ fn queue_photo_presentation_async(photo: &PhotoObject, visible_priority: bool) -
     crate::thumbnail_display::submit(request)
 }
 
-/// How long the highlight of the photo under the pointer fades in or out. The
-/// other views fade in CSS: `.hover-fades` in `photo_wall.css`, same time.
-const HOVER_FADE_MS: u32 = 200;
+/// How long the photo under the pointer takes to rise, and to sink back once
+/// the pointer has left. Slower down than up: on the way across the photos the
+/// ones behind are still sinking while the next one rises. The outline and the
+/// shadow fade in CSS meanwhile: `.hover-fades` in `photo_wall.css`.
+const RISE_MS: u32 = 240;
+const SINK_MS: u32 = 380;
+/// How far a raised photo reaches over its longer side's ends, in pixels, and
+/// at most so much larger than it was.
+const RAISE: f32 = 5.0;
+const MOST_RAISED: f32 = 1.06;
 
 thread_local! {
     static TILE_UNDER_POINTER: glib::WeakRef<SquareTile> = glib::WeakRef::new();
@@ -299,8 +306,8 @@ mod square_tile {
         pub hex_height: Cell<f64>,
         pub hex_selected: Cell<bool>,
         /// How much of the hexagon's hover edge shows, 0 to 1.
-        pub hex_hover: Cell<f32>,
-        pub hex_hover_fade: RefCell<Option<libadwaita::TimedAnimation>>,
+        pub raised: Cell<f32>,
+        pub raising: RefCell<Option<libadwaita::TimedAnimation>>,
         pub hex_mask: RefCell<Option<(i32, i32, gtk::gsk::RenderNode)>>,
         pub honeycomb_mask_cached: Cell<bool>,
         pub honeycomb_mask_original: RefCell<Option<gtk::gdk::Paintable>>,
@@ -479,6 +486,12 @@ mod square_tile {
             let _ = cr.stroke();
         }
 
+        /// How much larger a photo of this size is drawn now.
+        fn raise_scale(&self, width: f32, height: f32) -> f32 {
+            let most = 1.0 + 2.0 * super::RAISE / width.max(height).max(1.0);
+            1.0 + (most.min(super::MOST_RAISED) - 1.0) * self.raised.get()
+        }
+
         fn snapshot_hexagon(&self, snapshot: &gtk::Snapshot) {
             let obj = self.obj();
             let w = obj.width();
@@ -508,14 +521,15 @@ mod square_tile {
             // hex mask or the pre-masked texture), so the gallery background
             // shows through. Borderless keeps the same masks and hit-testing.
             let selected = self.hex_selected.get();
-            let hover = self.hex_hover.get();
+            let hover = self.raised.get();
             if selected {
                 self.stroke_hexagon(snapshot, "accent_bg_color", 1.0, 2.0, 3.0);
             } else if hover > 0.0 {
-                // The marks of `photo_wall.css`: the hover colour, and the
-                // page's colour inside it.
-                self.stroke_hexagon(snapshot, "theme_bg_color", 0.8 * hover, 4.0, 2.0);
-                self.stroke_hexagon(snapshot, "pic_photo_pointed", 0.9 * hover, 1.5, 2.5);
+                // The marks of `photo_wall.css`: the hover colour, and a
+                // thin line inside it.
+                let line = "pic_photo_pointed_line";
+                self.stroke_hexagon(snapshot, line, 0.8 * hover, 3.5, 1.0);
+                self.stroke_hexagon(snapshot, "pic_photo_pointed", hover, 1.5, 3.0);
             }
             if !self.honeycomb_mask_cached.get() {
                 snapshot.pop();
@@ -675,7 +689,14 @@ mod square_tile {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             if self.honeycomb.get() {
+                let (width, height) = (self.obj().width() as f32, self.obj().height() as f32);
+                let raise = self.raise_scale(width, height);
+                snapshot.save();
+                snapshot.translate(&gtk::graphene::Point::new(width / 2.0, height / 2.0));
+                snapshot.scale(raise, raise);
+                snapshot.translate(&gtk::graphene::Point::new(-width / 2.0, -height / 2.0));
                 self.snapshot_hexagon(snapshot);
+                snapshot.restore();
                 return;
             }
 
@@ -712,7 +733,7 @@ mod square_tile {
                     // Scale only the image frame, around its own centre. The
                     // filename caption stays put so zoom is a thumbnail
                     // transform, not a whole-tile FLIP.
-                    if scaled && is_frame {
+                    if (scaled || self.raised.get() > 0.0) && is_frame {
                         snapshot.save();
                         let layout = super::tile_layout(
                             self.width.get(),
@@ -725,7 +746,9 @@ mod square_tile {
                         let cx = (layout.frame_x + layout.frame_width / 2) as f32;
                         let cy = (layout.frame_y + layout.frame_height / 2) as f32;
                         snapshot.translate(&gtk::graphene::Point::new(cx, cy));
-                        snapshot.scale(scale, scale);
+                        let raise =
+                            self.raise_scale(layout.frame_width as f32, layout.frame_height as f32);
+                        snapshot.scale(scale * raise, scale * raise);
                         snapshot.translate(&gtk::graphene::Point::new(-cx, -cy));
                         if translated {
                             snapshot.translate(&gtk::graphene::Point::new(dx, dy));
@@ -970,8 +993,8 @@ impl SquareTile {
                 self.remove_css_class("hover-fades");
             }
         }
-        self.fade_hex_hover(under, still);
         let pointed = under && still;
+        self.raise(pointed);
         if pointed != self.has_css_class("pointed") {
             if pointed {
                 self.add_css_class("pointed");
@@ -981,48 +1004,67 @@ impl SquareTile {
         }
     }
 
-    /// Honeycomb draws its own hover edge, so it fades here, not in CSS.
-    fn fade_hex_hover(&self, under: bool, still: bool) {
+    /// Raise the photo under the pointer, or let it sink back, from where it
+    /// is now. Only what is drawn moves, not the tile: no layout, and clicks
+    /// land where they did. Honeycomb's hover edge fades with it.
+    fn raise(&self, pointed: bool) {
         use libadwaita::prelude::AnimationExt;
         let imp = self.imp();
-        let to = f32::from(under);
-        let running = imp.hex_hover_fade.borrow().as_ref().map(|fade| {
+        let to = f32::from(pointed);
+        let moving = imp.raising.borrow().as_ref().map(|raising| {
             (
-                fade.state() == libadwaita::AnimationState::Playing,
-                fade.value_to() as f32,
+                raising.state() == libadwaita::AnimationState::Playing,
+                raising.value_to() as f32,
             )
         });
-        let heading = match running {
+        let heading = match moving {
             Some((true, target)) => target,
-            _ => imp.hex_hover.get(),
+            _ => imp.raised.get(),
         };
         if heading == to {
             return;
         }
-        if let Some(fade) = imp.hex_hover_fade.take() {
-            fade.pause();
+        if let Some(raising) = imp.raising.take() {
+            raising.pause();
         }
-        if !imp.honeycomb.get() || !still {
-            imp.hex_hover.set(to);
-            self.queue_draw();
-            return;
+        if pointed {
+            self.draw_above_neighbours();
         }
         let tile = self.downgrade();
         let target = libadwaita::CallbackAnimationTarget::new(move |level| {
             if let Some(tile) = tile.upgrade() {
-                tile.imp().hex_hover.set(level as f32);
-                tile.queue_draw();
+                tile.set_raised(level as f32);
             }
         });
-        let fade = libadwaita::TimedAnimation::new(
-            self,
-            imp.hex_hover.get() as f64,
-            to as f64,
-            HOVER_FADE_MS,
-            target,
-        );
-        fade.play();
-        imp.hex_hover_fade.replace(Some(fade));
+        let time = if pointed { RISE_MS } else { SINK_MS };
+        let from = f64::from(imp.raised.get());
+        let raising = libadwaita::TimedAnimation::new(self, from, f64::from(to), time, target);
+        raising.set_easing(libadwaita::Easing::EaseInOutSine);
+        raising.play();
+        imp.raising.replace(Some(raising));
+    }
+
+    fn set_raised(&self, level: f32) {
+        self.imp().raised.set(level);
+        // The walls clip each photo to its tile.
+        if self.has_css_class("photo-wall-tile") {
+            self.set_overflow(if level > 0.0 {
+                gtk::Overflow::Visible
+            } else {
+                gtk::Overflow::Hidden
+            });
+        }
+        self.queue_draw();
+    }
+
+    /// The walls' photos touch, and a later one is drawn over an earlier one.
+    fn draw_above_neighbours(&self) {
+        let Some(wall) = self.parent().and_downcast::<gtk::Fixed>() else {
+            return;
+        };
+        if wall.last_child().as_ref() != Some(self.upcast_ref()) {
+            self.insert_before(&wall, None::<&gtk::Widget>);
+        }
     }
 
     /// The photo's file name; for similar photos, whose names repeat, also

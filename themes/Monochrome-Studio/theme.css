@@ -69,7 +69,7 @@
 @define-color headerbar_bg_color @pic_bar_color;
 @define-color headerbar_fg_color @pic_bar_text;
 @define-color theme_fg_color @pic_text_color;
-@define-color pic_photo_pointed mix(@theme_fg_color, @theme_bg_color, 0.45); /* round the photo under the pointer: softer than the chosen one */
+@define-color pic_photo_pointed mix(@pic_bar_surface, @pic_bar_text, 0.5); /* round the photo under the pointer: the sidebar's row highlight, stronger */
 
 window { background: @pic_background_color; color: @pic_text_color; }
 

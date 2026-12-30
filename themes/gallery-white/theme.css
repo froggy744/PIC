@@ -41,7 +41,6 @@
 /* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
 @define-color theme_bg_color @view_bg_color;
 @define-color theme_fg_color @gw_ink;
-@define-color pic_photo_pointed mix(@theme_fg_color, @theme_bg_color, 0.45); /* round the photo under the pointer: softer than the chosen one */
 @define-color headerbar_bg_color @gw_wall;
 @define-color headerbar_fg_color @gw_ink;
 @define-color card_bg_color @gw_mat;        /* Library home cards show on white */

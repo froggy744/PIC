@@ -28,7 +28,7 @@
 /* What each one is for */
 @define-color pic_edge alpha(@studio_black, 0.25);   /* outline of an ordinary button */
 @define-color pic_press alpha(@studio_black, 0.14);
-@define-color pic_photo_pointed #C08A45; /* the same sand round the photo under the pointer */
+@define-color pic_photo_pointed mix(#C08A45, @theme_fg_color, 0.30); /* the same sand round the photo under the pointer, darker: a thin line on a beige page */
 @define-color pic_row_highlight alpha(#C08A45, 0.36); /* warm sand under the pointer: sidebar rows, right-click menus */
 @define-color pic_line alpha(@studio_white, 0.55);   /* decoration only */
 

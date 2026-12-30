@@ -469,7 +469,6 @@ button.suggested-action:checked {
 
 .albums-bookshelf-photo-count { color: #3a210f; }
 button.album-card.framed-album-card { color: #302014; }
-button.album-card.framed-album-card:hover { opacity: 0.90; }
 
 /* --------------------------------------------------------------------------
    8. SIDEBAR — Leopard source list (blue gradient selection)

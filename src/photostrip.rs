@@ -53,6 +53,9 @@ const GRIP: i32 = 6;
 /// most of the way in a fifth of a second. Higher is quicker.
 const FOLLOW: f64 = 20.0;
 
+/// How far the photo under the pointer grows on each side.
+const RAISE: f32 = 3.0;
+
 const MAX_LOADS: usize = 3;
 /// Loaded thumbnails kept before those away from the viewport are dropped.
 const KEEP_THUMBNAILS: usize = 400;
@@ -460,6 +463,9 @@ mod imp {
             for index in layout.between(from, to) {
                 let photo = &photos[index];
                 let (texture, frame) = track.place(index);
+                // The one under the pointer rises, as in the galleries.
+                let pointed = self.motion.borrow().pointed.level(index);
+                let frame = frame.inset_r(-RAISE * pointed, -RAISE * pointed);
                 match texture {
                     Some(texture) => {
                         with_corners(snapshot, &frame, radius, || {
@@ -490,8 +496,7 @@ mod imp {
                 if (picked || beside) && !current {
                     outline(&frame, beside);
                 } else if !current {
-                    let level = self.motion.borrow().pointed.level(index);
-                    track.draw_pointed(snapshot, &frame, radius, level);
+                    track.draw_pointed(snapshot, &frame, radius, pointed);
                 }
             }
             // The current photo's, over the others: it glides across them.
@@ -820,8 +825,8 @@ impl Track {
     }
 
     /// The mark round the photo under the pointer, as the galleries have it
-    /// (`photo_wall.css`): where the strip's other outlines go, and a line in
-    /// the page's colour inside it.
+    /// (`photo_wall.css`): where the strip's other outlines go, and a thin
+    /// line inside it.
     fn draw_pointed(
         &self,
         snapshot: &gtk::Snapshot,
@@ -838,10 +843,11 @@ impl Track {
             let named = self.style_context().lookup_color(name);
             named.unwrap_or_else(|| self.color())
         };
-        for (grow, colour) in [
-            (0.0, colour("theme_bg_color").with_alpha(0.8 * level)),
-            (2.0, colour("pic_photo_pointed").with_alpha(0.9 * level)),
+        for (grow, width, name, alpha) in [
+            (0.0, 1.0, "pic_photo_pointed_line", 0.8),
+            (2.0, 2.0, "pic_photo_pointed", 1.0),
         ] {
+            let colour = colour(name).with_alpha(alpha * level);
             let edge = graphene::Rect::new(
                 frame.x() - grow,
                 frame.y() - grow,
@@ -850,7 +856,7 @@ impl Track {
             );
             let radius = if radius > 0.0 { radius + grow } else { 0.0 };
             let edge = gsk::RoundedRect::from_rect(edge, radius);
-            snapshot.append_border(&edge, &[2.0; 4], &[colour; 4]);
+            snapshot.append_border(&edge, &[width; 4], &[colour; 4]);
         }
     }
 

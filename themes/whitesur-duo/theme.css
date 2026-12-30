@@ -52,6 +52,7 @@
 /* Sidebar crossfade cover (and Albums coverflow): the photo page surface (#277). */
 @define-color theme_bg_color @view_bg_color;
 @define-color theme_fg_color @ws_ink;
+@define-color pic_photo_pointed mix(@ws_dark, @ws_dark_text, 0.5); /* round the photo under the pointer: the sidebar's row highlight, stronger */
 @define-color headerbar_bg_color @ws_bar;
 @define-color headerbar_fg_color @ws_ink;
 @define-color card_bg_color @ws_bar;

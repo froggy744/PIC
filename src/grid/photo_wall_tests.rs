@@ -561,7 +561,8 @@ fn photo_wall_reuses_models_and_virtualizes_headerless_and_folder_collections() 
     // apart from their hover selector, and inspect settled style states.
     let hover_css = gtk::CssProvider::new();
     hover_css.load_from_string(&format!(
-        "{}\n.photo-wall-tile .photo-frame.photo-tile {{ transition: none; }}",
+        "@define-color pic_photo_pointed #808080; @define-color pic_photo_pointed_line white;\n\
+         {}\n.photo-wall-tile .photo-frame.photo-tile {{ transition: none; }}",
         crate::css::PHOTO_WALL.replace(".pointed", ".test-hover")
     ));
     gtk::style_context_add_provider_for_display(
@@ -589,7 +590,12 @@ fn photo_wall_reuses_models_and_virtualizes_headerless_and_folder_collections() 
             frame.has_css_class("folder-photo-selected"), scroll.vadjustment().value()
         )
                 });
-            let texture = window.renderer().unwrap().render_texture(&node, None);
+            // Without the shadow round it.
+            let bounds = tile.compute_bounds(&surface.root);
+            let texture = window
+                .renderer()
+                .unwrap()
+                .render_texture(&node, bounds.as_ref());
             let mut pixels = vec![0; texture.width() as usize * texture.height() as usize * 4];
             texture.download(&mut pixels, texture.width() as usize * 4);
             let pixel = |x: usize, y: usize| {
@@ -3497,7 +3503,7 @@ fn a_photo_is_highlighted_only_once_the_gallery_stands_still() {
 /// leaves halfway, and jumps for photos that slide past it.
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-fn a_hexagons_hover_edge_fades_only_while_the_gallery_stands_still() {
+fn the_photo_under_the_pointer_rises_only_while_the_gallery_stands_still() {
     libadwaita::init().unwrap();
     let tile = SquareTile::new(100, 100, &gtk::Overlay::new());
     tile.imp().honeycomb.set(true);
@@ -3512,23 +3518,83 @@ fn a_hexagons_hover_edge_fades_only_while_the_gallery_stands_still() {
         }
     };
     wait(300);
-    let level = || tile.imp().hex_hover.get();
+    let level = || tile.imp().raised.get();
     let hover = gtk::StateFlags::PRELIGHT;
     tile.set_state_flags(hover, false);
     wait(60);
     let halfway = level();
-    assert!(halfway > 0.0 && halfway < 1.0, "fades in: {halfway}");
+    assert!(halfway > 0.0 && halfway < 1.0, "rises: {halfway}");
     tile.unset_state_flags(hover);
     assert!((level() - halfway).abs() < 0.2, "turns round where it is");
-    wait(400);
+    wait(600);
     assert_eq!(level(), 0.0);
 
     motion::scroll_moved(false);
     tile.set_state_flags(hover, false);
-    assert_eq!(level(), 1.0, "no fade in a scroll");
-    tile.unset_state_flags(hover);
-    assert_eq!(level(), 0.0);
+    wait(60);
+    assert_eq!(level(), 0.0, "photos sliding past stay down");
     motion::scroll_settled();
+    highlight_tile_under_pointer();
+    wait(400);
+    assert_eq!(level(), 1.0, "the one under the pointer rises at rest");
+    window.close();
+}
+
+/// The first fade of a Grid photo began at GTK's own outline colour, the
+/// text: a dark flash before the grey mark (2026-12-30).
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn a_grid_photos_first_hover_fade_has_no_dark_flash() {
+    libadwaita::init().unwrap();
+    let display = gtk::gdk::Display::default().unwrap();
+    let theme = "@define-color theme_bg_color white; @define-color theme_fg_color black;
+        .photo-tile, .thumbnail { background: white; color: black; }";
+    for (offset, css) in [crate::css::BASE, theme, crate::css::PHOTO_WALL]
+        .into_iter()
+        .enumerate()
+    {
+        let provider = gtk::CssProvider::new();
+        provider.load_from_string(css);
+        let priority = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + offset as u32;
+        gtk::style_context_add_provider_for_display(&display, &provider, priority);
+    }
+    let tile = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    frame.add_css_class("photo-frame");
+    frame.add_css_class("photo-tile");
+    frame.set_size_request(100, 100);
+    tile.append(&frame);
+    let window = gtk::Window::new();
+    window.set_child(Some(&tile));
+    window.present();
+    let edge = || {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(10);
+        while std::time::Instant::now() < end {
+            glib::MainContext::default().iteration(false);
+        }
+        let snapshot = gtk::Snapshot::new();
+        tile.snapshot_child(&frame, &snapshot);
+        let node = snapshot.to_node().unwrap();
+        // Without the shadow round it.
+        let bounds = frame.compute_bounds(&tile);
+        let texture = window
+            .renderer()
+            .unwrap()
+            .render_texture(&node, bounds.as_ref());
+        let (width, height) = (texture.width() as usize, texture.height() as usize);
+        let mut pixels = vec![0; width * height * 4];
+        texture.download(&mut pixels, width * 4);
+        pixels[(height / 2 * width + 1) * 4]
+    };
+    for _ in 0..20 {
+        edge();
+    }
+    assert_eq!(edge(), 255);
+    tile.add_css_class("hover-fades");
+    tile.add_css_class("pointed");
+    let fade: Vec<u8> = (0..40).map(|_| edge()).collect();
+    assert!(fade.iter().all(|&shade| shade >= 120), "{fade:?}");
+    assert!(*fade.last().unwrap() < 140, "no mark: {fade:?}");
     window.close();
 }
 

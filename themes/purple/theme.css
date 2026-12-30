@@ -249,7 +249,6 @@ window {
     .albums-standard .album-photo-count { font-size: 12px; }
 
 .albums-bookshelf-photo-count { color: #3a210f; }
-button.album-card.framed-album-card:hover { opacity: 0.90; }
 
 /* --------------------------------------------------------------------------
    7. SIDEBAR — frosted rows, indigo selection

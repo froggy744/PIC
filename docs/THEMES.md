@@ -87,7 +87,7 @@ Display providers use the following priorities relative to GTK's
 | Offset | Providers |
 | --- | --- |
 | -1 | Named-colour defaults: quick filters (`pic_filter_*`), toolbar actions (`pic_toolbar_*`), thumbnail marks (`pic_thumb_*`) |
-| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_panel_*` (surface, text and accent of the sidebar, tools panel and Properties), `pic_sidebar_divider`, `pic_sidebar_divider_hover`, `pic_photostrip_edge`, `pic_compare_bg`, `pic_page_light` (define it, in any colour, to have the window's own background painted behind the viewer and Compare, and leave those clear), `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, `pic_photo_pointed` (round the photo or album cover under the pointer; default the text colour), listed in `src/css/base.css`; `pic_row_highlight`, the highlight under the pointer in the sidebar and right-click menus, has no default: without it the highlight is a tint of the text colour); the discovered base theme, installed afterwards |
+| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_panel_*` (surface, text and accent of the sidebar, tools panel and Properties), `pic_sidebar_divider`, `pic_sidebar_divider_hover`, `pic_photostrip_edge`, `pic_compare_bg`, `pic_page_light` (define it, in any colour, to have the window's own background painted behind the viewer and Compare, and leave those clear), `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, `pic_photo_pointed` and `pic_photo_pointed_line` (round the photo or album cover under the pointer: the sidebar's row highlight, five times as strong, and the page's colour for the thin line inside; default halfway from `theme_bg_color` to `theme_fg_color`), listed in `src/css/base.css`; `pic_row_highlight`, the highlight under the pointer in the sidebar and right-click menus, has no default: without it the highlight is a tint of the text colour); the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
 | +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom, Studio, Studio Colours); album components |
@@ -311,8 +311,11 @@ immersive overlay have no decoration.
 - **No `.photo-tile:hover` rule.** The marks round the photo under the pointer
   and round a chosen one are the same in every view and drawn by PIC
   (`src/css/photo_wall.css`). Choose their colours: `pic_photo_pointed` and
-  `accent_bg_color`. Keep them apart, and keep `pic_photo_pointed` readable on
-  `theme_bg_color`, which draws a thin line inside the first.
+  `accent_bg_color`. The first is the grey (or tint) of a sidebar row under
+  the pointer, made strong enough for a line (owner's choice): about 3:1
+  against `theme_bg_color`. As faint as in the sidebar it cannot be seen. Name
+  it when your sidebar has another colour than `theme_bg_color`, or your own
+  `pic_row_highlight`.
 - **Define `theme_bg_color` as your photo page colour** (the `.photo-grid` /
   `.gallery-content-surface` background) whenever it differs from
   `window_bg_color`. A sidebar switch away from Library or Albums covers the

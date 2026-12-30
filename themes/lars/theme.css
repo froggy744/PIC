@@ -9,7 +9,6 @@
 */
 
 @define-color theme_fg_color #FF9C00;
-@define-color pic_photo_pointed mix(@theme_fg_color, @theme_bg_color, 0.45); /* round the photo under the pointer: softer than the chosen one */
 @define-color headerbar_bg_color #000000;
 @define-color accent_bg_color #FF9C00;
 @define-color accent_fg_color #000000;

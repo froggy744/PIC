@@ -24,7 +24,6 @@
 }
 .albums-bookshelf button.album-card { padding: 0; border: none; background: transparent; background-image: none; box-shadow: none; }
 .albums-bookshelf button.album-card.framed-album-card { color: #302014; }
-button.album-card.framed-album-card:hover { opacity: 0.90; }
 
 
 /* Elevated album cards without changing the themed bookshelf treatment. */

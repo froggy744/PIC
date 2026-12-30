@@ -23,6 +23,7 @@
 @define-color popover_bg_color #E0E5EC;
 
 @define-color theme_fg_color #4A5056;
+@define-color pic_photo_pointed mix(@window_bg_color, @theme_fg_color, 0.7); /* round the photo under the pointer: strong enough for a line on this page */
 @define-color theme_dim_color #7A828A;
 
 @define-color accent_bg_color #C9D0D8;

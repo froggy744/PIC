@@ -67,7 +67,7 @@
 @define-color theme_bg_color @view_bg_color;
 @define-color headerbar_bg_color @pic_bar_color;
 @define-color theme_fg_color @pic_text_color;
-@define-color pic_photo_pointed mix(@theme_fg_color, @theme_bg_color, 0.45); /* round the photo under the pointer: softer than the chosen one */
+@define-color pic_photo_pointed mix(@pic_bar_surface, @pic_bar_text, 0.5); /* round the photo under the pointer: the sidebar's row highlight, stronger */
 /* libadwaita foregrounds default to white on dark: keep every text green
    (welcome page title-1, cards, dialogs, popovers). */
 @define-color window_fg_color @pic_text_color;

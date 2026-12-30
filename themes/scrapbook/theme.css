@@ -31,7 +31,7 @@
 @define-color scrapbook_purple #76529a;
 @define-color scrapbook_gold #d6a947;
 @define-color accent_bg_color @scrapbook_purple;
-@define-color pic_photo_pointed mix(@scrapbook_lavender, @scrapbook_purple, 0.35); /* the same round the photo under the pointer */
+@define-color pic_photo_pointed mix(@scrapbook_lavender, @scrapbook_purple, 0.65); /* the same round the photo under the pointer */
 @define-color pic_row_highlight alpha(@scrapbook_lavender, 0.60); /* under the pointer: sidebar rows, right-click menus */
 @define-color accent_fg_color #ffffff;
 @define-color accent_color @scrapbook_purple;

@@ -14,39 +14,59 @@
    colours, `SquareTile::snapshot_hexagon`). They are outlines inside the frame,
    so they take no layout space and cover the theme's own border.
    Themes choose the colours only: `pic_photo_pointed` and `accent_bg_color`.
-   A line in the page's colour runs inside the hover mark: text and page
-   colours always differ, so one of the two stands out on any photo. */
+   The pointed one is the colour of a sidebar row under the pointer, made
+   strong enough for a line on the page. A thin line in the page's colour
+   runs inside it and shows it on photos of the same tone. */
 .photo-wall-tile .photo-frame.photo-tile,
 .hover-fades .photo-frame.photo-tile,
 .album-card .album-cover {
   outline: 3px solid alpha(@pic_photo_pointed, 0);
   outline-offset: -3px;
 }
+/* An album in a cover frame or on the bookshelf has no mark: its cover's box is
+   larger than what is seen. It rises, that is enough. */
+.album-card .framed-album-cover,
+.album-card .framed-album-cover .thumbnail,
+.albums-bookshelf .album-card .album-cover,
+.albums-bookshelf .album-card .album-cover .thumbnail,
+.albums-bookshelf .album-card:hover .album-cover:not(.framed-album-cover),
+.albums-bookshelf .album-card:hover .album-cover:not(.framed-album-cover) .thumbnail {
+  outline: none;
+}
 /* The photo under the pointer. PIC sets `pointed` once the photos stand still
    (`SquareTile::sync_pointed`); with :hover every photo passing under the
    pointer was restyled in a scroll. */
 .pointed .photo-frame.photo-tile,
-.album-card:hover .album-cover {
-  outline-color: alpha(@pic_photo_pointed, 0.9);
+.album-card:hover .album-cover:not(.framed-album-cover) {
+  outline-color: @pic_photo_pointed;
 }
 .photo-wall-tile .photo-frame.photo-tile .thumbnail,
 .hover-fades .photo-frame.photo-tile .thumbnail,
 .album-card .album-cover .thumbnail {
-  outline: 2px solid alpha(@theme_bg_color, 0);
-  outline-offset: -3px; /* against the mark, inside the 2px frame themes have */
+  outline: 1px solid alpha(@pic_photo_pointed_line, 0);
+  outline-offset: -2px; /* against the mark, inside the 2px frame themes have */
 }
-.photo-wall-tile .photo-frame.photo-tile .thumbnail { outline-offset: -5px; }
+.photo-wall-tile .photo-frame.photo-tile .thumbnail { outline-offset: -4px; }
 .pointed .photo-frame.photo-tile:not(.folder-photo-selected) .thumbnail,
-.album-card:hover .album-cover .thumbnail {
-  outline-color: alpha(@theme_bg_color, 0.8);
+.album-card:hover .album-cover:not(.framed-album-cover) .thumbnail {
+  outline-color: alpha(@pic_photo_pointed_line, 0.8);
 }
+/* It rises too: PIC draws it larger (`SquareTile::raise`), the shadow under it
+   comes from here. An album card rises as a whole. */
+.pointed .photo-frame.photo-tile:not(.folder-photo-selected) {
+  box-shadow: 0 5px 14px alpha(black, 0.40);
+}
+.album-card:not(:active) {
+  transition: transform 300ms ease-in-out, background-color 150ms ease, border-color 150ms ease;
+}
+.album-card:hover { transform: scale(1.025); }
 /* It fades in and out, but only while the gallery stands still: photos that
    slide past the pointer must not each run a fade. */
 .hover-fades .photo-frame.photo-tile,
 .hover-fades .photo-frame.photo-tile .thumbnail,
 .album-card .album-cover,
 .album-card .album-cover .thumbnail {
-  transition: outline-color 200ms ease-out;
+  transition: outline-color 240ms ease-in-out, box-shadow 300ms ease-in-out;
 }
 /* The keyboard's ring stays where the pointer has been. */
 gridview.section-grid > child:focus-visible:not(:selected) .hover-fades .photo-frame.photo-tile {

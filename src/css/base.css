@@ -116,7 +116,8 @@ paned.sidebar-section-paned > separator:hover {
 @define-color pic_sidebar_divider_hover alpha(@theme_fg_color, 0.45);
 @define-color pic_compare_bg @window_bg_color; /* Behind the two photos of Compare */
 @define-color pic_photostrip_edge alpha(currentColor, 0.18); /* Line above the photostrip */
-@define-color pic_photo_pointed @theme_fg_color; /* Round the photo under the pointer. The sidebar's highlight is a tint of the same colour */
+@define-color pic_photo_pointed mix(@theme_bg_color, @theme_fg_color, 0.5); /* Round the photo under the pointer: the grey of a sidebar row under the pointer, but five times as strong. As faint as there (0.11) a line is lost on the page. A theme whose sidebar has other colours than its page mixes those */
+@define-color pic_photo_pointed_line @theme_bg_color; /* The thin line inside it, which parts it from the photo */
 @define-color pic_choice #3584e4;            /* Collage: chosen layout and swatch, focus */
 @define-color pic_drop_target #4d9fdb;       /* Collage: the photo a drag lands on */
 @define-color pic_overlay_frame rgba(64, 158, 255, 0.95); /* Frame round a chosen text or overlay */
@@ -129,6 +130,12 @@ paned.sidebar-section-paned > separator:hover {
 @define-color pic_selected_focus @accent_bg_color;  /* Keyboard focus on a chosen button */
 @define-color pic_slider_handle white;       /* Tools and Light sliders */
 @define-color pic_auto mix(@theme_fg_color, #f09a1a, 0.68); /* What RAW Auto chose, beside your own value */
+
+/* Where the fade of the mark round a photo starts (`photo_wall.css`). Without
+   it Grid's first fade starts at GTK's own outline colour, the text: a dark
+   flash. Here, so that a theme's keyboard ring stays above it. */
+.photo-frame.photo-tile { outline-color: alpha(@pic_photo_pointed, 0); }
+.photo-frame.photo-tile .thumbnail { outline-color: alpha(@pic_photo_pointed_line, 0); }
 
 /* The round dot after "PIC" in the header wordmark, coloured like the logo
  * artwork (logo/logo-long-SVG.svg). src/window/brand_heading.rs places it on

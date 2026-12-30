@@ -108,7 +108,6 @@
 @define-color pic_section_bg #E8D6D3;
 @define-color pic_section_border #D4B9B2;
 @define-color pic_photo_text #5A1822;
-@define-color pic_photo_pointed @pic_photo_text; /* round the photo under the pointer: the photo page is light */
 @define-color pic_photo_muted #7B5A57;
 @define-color pic_photo_border #D4B9B2;
 @define-color pic_photo_hover #f1dccf;
@@ -136,6 +135,7 @@
 @define-color dialog_bg_color @pic_panel;
 @define-color dialog_fg_color @pic_text;
 @define-color theme_fg_color @pic_text;
+@define-color pic_photo_pointed mix(@pic_side_top, @pic_side_text, 0.4); /* round the photo under the pointer: the sidebar's row highlight, stronger */
 
 /* Selected editor panel controls (tools, format and crop toggles, layer rows)
    use the same solid selection as the sidebar and the active tab. */
@@ -914,7 +914,6 @@ button.album-card:focus-visible { outline: 2px solid alpha(@pic_focus, 0.9); out
 .albums-standard .album-photo-count { color: @pic_photo_muted; }
 .albums-bookshelf-photo-count { color: #3a210f; }
 button.album-card.framed-album-card { color: #302014; }
-button.album-card.framed-album-card:hover { opacity: 0.90; }
 
 /* ---- Properties inspector ---- */
 .scrapbook-inspector-page {

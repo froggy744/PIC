@@ -373,6 +373,10 @@ struct ThumbnailPaintableCache {
     /// The decoded pixels behind an entry's texture, which shares them, so
     /// they take no extra memory. For the Honeycomb masks; none for a stand-in.
     pixels: HashMap<String, glib::Bytes>,
+    /// Thumbnails that left the budget, with their target, for as long as a
+    /// tile still holds them. Tiles outnumber the budget in a large window, so
+    /// without this a photo on screen is loaded again to be shown or warmed.
+    held: HashMap<String, (glib::WeakRef<gtk::gdk::Paintable>, Option<u32>)>,
     bytes: usize,
     next_stamp: u64,
 }
@@ -384,6 +388,7 @@ impl ThumbnailPaintableCache {
             entries: HashMap::new(),
             stand_ins: HashMap::new(),
             pixels: HashMap::new(),
+            held: HashMap::new(),
             bytes: 0,
             next_stamp: 0,
         }
@@ -400,6 +405,7 @@ impl ThumbnailPaintableCache {
     /// best stand-in until the sharper version arrives and replaces it (see
     /// `get_backstop`).
     fn get(&mut self, path: &str, required: Option<u32>) -> Option<gtk::gdk::Paintable> {
+        self.take_back_held(path);
         let (_, _, _, decoded_for) = self.entries.get(path)?;
         if !presentation_target_satisfies(*decoded_for, required) {
             return None;
@@ -410,6 +416,7 @@ impl ThumbnailPaintableCache {
     /// Look up `path` whatever size it was decoded for, returning the
     /// paintable and the presentation target it was decoded for.
     fn get_backstop(&mut self, path: &str) -> Option<(gtk::gdk::Paintable, Option<u32>)> {
+        self.take_back_held(path);
         let newest = self.next_stamp.wrapping_sub(1);
         let current = self.entries.get(path)?.2;
         if current != newest {
@@ -423,6 +430,24 @@ impl ThumbnailPaintableCache {
         self.entries
             .get(path)
             .map(|(paintable, _, _, decoded_for)| (paintable.clone(), *decoded_for))
+    }
+
+    /// Whether `path` left the budget but a tile still holds it.
+    fn is_held(&self, path: &str, required: Option<u32>) -> bool {
+        self.held.get(path).is_some_and(|(paintable, decoded_for)| {
+            presentation_target_satisfies(*decoded_for, required) && paintable.upgrade().is_some()
+        })
+    }
+
+    fn take_back_held(&mut self, path: &str) {
+        if self.entries.contains_key(path) {
+            return;
+        }
+        if let Some((paintable, decoded_for)) = self.held.remove(path) {
+            if let Some(paintable) = paintable.upgrade() {
+                self.insert(path.to_owned(), paintable, decoded_for);
+            }
+        }
     }
 
     /// Presentation target `paintable` was decoded for, if it is the entry
@@ -441,6 +466,7 @@ impl ThumbnailPaintableCache {
         let stamp = self.take_stamp();
         self.stand_ins.remove(&path);
         self.pixels.remove(&path);
+        self.held.remove(&path);
         if let Some((_, previous, ..)) = self
             .entries
             .insert(path.clone(), (paintable, bytes, stamp, target))
@@ -456,6 +482,7 @@ impl ThumbnailPaintableCache {
     fn remove(&mut self, path: &str) {
         self.stand_ins.remove(path);
         self.pixels.remove(path);
+        self.held.remove(path);
         // The recency record becomes stale and is skipped or compacted later.
         if let Some((_, bytes, ..)) = self.entries.remove(path) {
             self.bytes = self.bytes.saturating_sub(bytes);
@@ -497,6 +524,7 @@ impl ThumbnailPaintableCache {
         self.order.clear();
         self.stand_ins.clear();
         self.pixels.clear();
+        self.held.clear();
         self.entries.clear();
         self.bytes = 0;
     }
@@ -552,10 +580,16 @@ impl ThumbnailPaintableCache {
             if !self.is_live(stamp, &oldest) {
                 continue;
             }
-            self.stand_ins.remove(&oldest);
+            let stand_in = self.stand_ins.remove(&oldest).is_some();
             self.pixels.remove(&oldest);
-            if let Some((_, bytes, ..)) = self.entries.remove(&oldest) {
+            if let Some((paintable, bytes, _, target)) = self.entries.remove(&oldest) {
                 self.bytes = self.bytes.saturating_sub(bytes);
+                if !stand_in {
+                    if self.held.len() >= FOLDER_THUMBNAIL_CACHE_CAPACITY * 2 {
+                        self.held.retain(|_, (paintable, _)| paintable.upgrade().is_some());
+                    }
+                    self.held.insert(oldest, (paintable.downgrade(), target));
+                }
             }
         }
     }
@@ -586,6 +620,13 @@ fn folder_thumbnail_cache_prefetch_share() -> usize {
 fn folder_thumbnail_cache_get(path: &str) -> Option<gtk::gdk::Paintable> {
     let required = current_presentation_target();
     FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow_mut().get(path, required))
+}
+
+/// Whether a tile holds the thumbnail of `path`, sharp enough, though it left
+/// the RAM cache.
+fn folder_thumbnail_held_by_a_tile(path: &str) -> bool {
+    let required = current_presentation_target();
+    FOLDER_THUMBNAIL_CACHE.with(|cache| cache.borrow().is_held(path, required))
 }
 
 /// Cached thumbnail for `path` even if it was decoded for a smaller zoom
@@ -1181,6 +1222,39 @@ mod folder_thumbnail_cache_tests {
     }
 
     #[test]
+    fn a_thumbnail_a_tile_still_holds_is_reused_after_it_left_the_budget() {
+        let pixels = glib::Bytes::from_owned(vec![0u8; 4 * 4 * 4]);
+        let texture = || -> gtk::gdk::Paintable {
+            gtk::gdk::MemoryTexture::new(4, 4, gtk::gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4)
+                .upcast()
+        };
+        let mut cache = ThumbnailPaintableCache::new();
+        let fill = |cache: &mut ThumbnailPaintableCache| {
+            for index in 0..FOLDER_THUMBNAIL_CACHE_CAPACITY {
+                cache.insert(index.to_string(), texture(), None);
+            }
+        };
+        let on_a_tile = texture();
+        cache.insert("shown".to_string(), on_a_tile.clone(), Some(256));
+        cache.insert("gone".to_string(), texture(), Some(256));
+        cache.insert("stand-in".to_string(), on_a_tile.clone(), Some(256));
+        cache.mark_stand_in("stand-in", "/virtual/raw.nef".to_string());
+        fill(&mut cache);
+        assert!(cache.is_held("shown", Some(256)));
+        assert!(!cache.is_held("shown", None), "too small after a zoom-in");
+        assert!(!cache.is_held("gone", Some(256)));
+        assert!(cache.get("gone", Some(256)).is_none());
+        // Its develop may have been stored since: always asked for again.
+        assert!(cache.get("stand-in", Some(256)).is_none());
+        assert_eq!(cache.get("shown", Some(256)), Some(on_a_tile.clone()));
+        assert_eq!(cache.len(), FOLDER_THUMBNAIL_CACHE_CAPACITY);
+        // A changed thumbnail is dropped by key, on a tile or not.
+        fill(&mut cache);
+        cache.remove("shown");
+        assert!(cache.get("shown", Some(256)).is_none());
+    }
+
+    #[test]
     fn decoded_thumbnail_cache_misses_entries_too_small_for_the_zoom() {
         let bytes = glib::Bytes::from_owned(vec![0u8; 4 * 4 * 4]);
         let texture: gtk::gdk::Paintable =
@@ -1236,8 +1310,8 @@ mod folder_thumbnail_cache_tests {
         assert!(cache.get("photo-0", None).is_some(), "recently used entry evicted");
         assert!(cache.get("photo-5", None).is_some(), "recently used entry evicted");
         assert!(cache.get("photo-2", None).is_some(), "re-inserted entry evicted");
-        assert!(cache.get("photo-1", None).is_none(), "least recently used survived");
-        assert!(cache.get("photo-3", None).is_none(), "least recently used survived");
+        assert!(!cache.entries.contains_key("photo-1"), "least recently used survived");
+        assert!(!cache.entries.contains_key("photo-3"), "least recently used survived");
         assert!(cache.get("photo-4", None).is_some());
 
         crate::thumbnail::set_high_quality_thumbnails_enabled(previous_quality);

@@ -73,6 +73,10 @@ fn queue_prefetch_photos<'a>(
     budget: usize,
 ) -> usize {
     let photos = photos
+        // The nearest photos usually have a tile already, just off screen.
+        .filter(|photo| {
+            !photo_presentation_key(photo).is_some_and(|key| folder_thumbnail_held_by_a_tile(&key))
+        })
         .take(folder_thumbnail_cache_prefetch_share())
         .collect::<Vec<_>>();
     let wanted = photos

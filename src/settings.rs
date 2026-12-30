@@ -597,8 +597,9 @@ fn sidebar_page(
         Some(style.upcast_ref()),
     );
     prepend_row_icon(&list, Some("sidebar-show-symbolic"));
+    content.append(&list);
     // Each option shows the icon the sidebar itself uses for it.
-    for (icon, title, subtitle, key) in [
+    let sections = [
         (
             "folder-pictures-symbolic",
             "Library",
@@ -623,6 +624,8 @@ fn sidebar_page(
             "Show registered network shares.",
             crate::sidebar::NETWORK_SHARES_VISIBLE_SETTING_KEY,
         ),
+    ];
+    let library_items = [
         (
             "image-x-generic-symbolic",
             "All Photos",
@@ -659,29 +662,40 @@ fn sidebar_page(
             "Show Collages in the Library section once there is a collage.",
             crate::sidebar::COLLAGES_VISIBLE_SETTING_KEY,
         ),
+    ];
+    for (heading, rows) in [
+        ("Sections", &sections[..]),
+        ("In the Library section", &library_items[..]),
     ] {
-        let toggle = gtk::Switch::new();
-        toggle.set_valign(gtk::Align::Center);
-        toggle.set_active(saved_bool(&connection.borrow(), key).unwrap_or(true));
-        {
-            let connection = connection.clone();
-            let sidebar_changed = sidebar_changed.clone();
-            toggle.connect_active_notify(move |toggle| {
-                if let Err(error) = crate::db::set_setting(
-                    &connection.borrow(),
-                    key,
-                    &toggle.is_active().to_string(),
-                ) {
-                    eprintln!("Could not save sidebar visibility for {key}: {error}");
-                    return;
-                }
-                sidebar_changed();
-            });
+        let title = gtk::Label::new(Some(heading));
+        title.set_halign(gtk::Align::Start);
+        title.add_css_class("settings-section-title");
+        content.append(&title);
+        let list = settings_list();
+        for &(icon, title, subtitle, key) in rows {
+            let toggle = gtk::Switch::new();
+            toggle.set_valign(gtk::Align::Center);
+            toggle.set_active(saved_bool(&connection.borrow(), key).unwrap_or(true));
+            {
+                let connection = connection.clone();
+                let sidebar_changed = sidebar_changed.clone();
+                toggle.connect_active_notify(move |toggle| {
+                    if let Err(error) = crate::db::set_setting(
+                        &connection.borrow(),
+                        key,
+                        &toggle.is_active().to_string(),
+                    ) {
+                        eprintln!("Could not save sidebar visibility for {key}: {error}");
+                        return;
+                    }
+                    sidebar_changed();
+                });
+            }
+            append_row(&list, title, Some(subtitle), Some(toggle.upcast_ref()));
+            prepend_row_icon(&list, Some(icon));
         }
-        append_row(&list, title, Some(subtitle), Some(toggle.upcast_ref()));
-        prepend_row_icon(&list, Some(icon));
+        content.append(&list);
     }
-    content.append(&list);
     scroll_page(content)
 }
 

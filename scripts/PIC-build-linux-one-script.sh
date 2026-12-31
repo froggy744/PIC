@@ -962,6 +962,13 @@ if [ -n "\${APPDIR:-}" ] && [ -d "\$APPDIR/usr/share/$BIN_NAME" ]; then
     # layout among them) through the dconf backend shipped beside it.
     export GIO_EXTRA_MODULES="\$PREFIX/lib/gio/modules\${GIO_EXTRA_MODULES:+:\$GIO_EXTRA_MODULES}"
 
+    # Only there when the bundled GTK draws coloured shadows too strong; see
+    # scripts/fix-bundled-gtk-shadows.sh.
+    GTK_SHADOW_SHADER="\$PREFIX/share/$BIN_NAME/gtk/gskgpuboxshadow.glsl"
+    if [ -f "\$GTK_SHADOW_SHADER" ]; then
+        export G_RESOURCE_OVERLAYS="/org/gtk/libgsk/shaders/gl/gskgpuboxshadow.glsl=\$GTK_SHADOW_SHADER"
+    fi
+
     # SVG support is a dynamically loaded GdkPixbuf plugin. Generate its cache
     # at launch time so the module path contains the real AppImage mount point.
     PIXBUF_QUERY="\$PREFIX/libexec/pic-gdk-pixbuf-query-loaders"
@@ -1308,6 +1315,8 @@ build_appimage() {
 
     resource_root="$appdir/usr/share/$BIN_NAME"
     copy_runtime_resources "$resource_root"
+    bash "$SOURCE_DIR/scripts/fix-bundled-gtk-shadows.sh" "$appdir/usr/lib/libgtk-4.so.1" \
+        "$resource_root/gtk/gskgpuboxshadow.glsl" || die "Could not check the shadows of the bundled GTK"
 
     # GTK4/libadwaita applications rely on GLib schemas and Adwaita symbolic icons.
     # linuxdeploy follows shared libraries; these data files are added explicitly.

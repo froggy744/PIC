@@ -7,10 +7,11 @@ use gtk4 as gtk;
 /// Variables the AppImage/.deb/.rpm launcher (`usr/bin/pic-rs`) sets so PIC
 /// loads its bundled GTK stack. A host program started with them loads those
 /// libraries instead of its own and fails (#306).
-const BUNDLED_LOADER_VARIABLES: [&str; 3] = [
+const BUNDLED_LOADER_VARIABLES: [&str; 4] = [
     "LD_LIBRARY_PATH",
     "GIO_EXTRA_MODULES",
     "GDK_PIXBUF_MODULE_FILE",
+    "G_RESOURCE_OVERLAYS",
 ];
 
 /// Reveal through GTK: the FileManager1 D-Bus service (any desktop's file

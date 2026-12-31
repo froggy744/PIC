@@ -383,6 +383,53 @@ fn on_position_pick(button: &gtk::ToggleButton, pick: impl Fn() + 'static) {
 mod position_button_tests {
     use super::*;
 
+    /// Studio Colours has a light page and black panels: a button that is not
+    /// chosen must take the panel's text colour, not the page's.
+    #[test]
+    #[ignore = "needs a GTK display"]
+    fn buttons_that_are_not_chosen_can_be_read_on_a_dark_panel() {
+        adw::init().expect("GTK test display");
+        let display = gtk::gdk::Display::default().unwrap();
+        for (css, above) in [
+            (crate::css::BASE, 0),
+            (crate::css::EDIT_MODE, 2),
+            (include_str!("../../themes/studio-colours/theme.css"), 3),
+        ] {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(css);
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + above,
+            );
+        }
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        panel.add_css_class("pic-editor-panel");
+        let (buttons, across) = editor_position_buttons(&panel);
+        let icon = gtk::Image::from_icon_name("format-justify-center-symbolic");
+        let align = editor_tool_button(&icon, "Centre");
+        panel.append(&editor_button_group(1, &[&align]));
+        let window = gtk::Window::new();
+        window.set_child(Some(&panel));
+        window.present();
+        let context = gtk::glib::MainContext::default();
+        while context.pending() {
+            context.iteration(false);
+        }
+        let shown = |widget: &gtk::Widget| crate::css::accent::to_hex(&widget.color());
+        for (cell, button) in &buttons {
+            let expected = if button.is_active() {
+                "#151414"
+            } else {
+                "#FFFFFF"
+            };
+            assert_eq!(shown(&button.child().unwrap()), expected, "{cell:?}");
+        }
+        assert_eq!(shown(&across.child().unwrap()), "#FFFFFF");
+        assert_eq!(shown(icon.upcast_ref()), "#FFFFFF");
+        window.close();
+    }
+
     #[test]
     #[ignore = "needs a GTK display"]
     fn clicking_the_already_active_centre_button_still_picks_it() {

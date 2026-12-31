@@ -46,6 +46,7 @@ pub(super) struct LibrarySettings {
     pub(super) photo_hover: crate::photo_hover::Effects,
     pub(super) show_scroll_label: bool,
     pub(super) show_photostrip: bool,
+    pub(super) index_page: crate::library_home::look::IndexPage,
     pub(super) photostrip_size: i32,
 }
 
@@ -95,6 +96,7 @@ impl LibrarySettings {
             photo_hover: crate::photo_hover::saved(connection),
             show_scroll_label: super::scroll_label::saved(connection),
             show_photostrip: crate::photostrip::saved(connection),
+            index_page: crate::library_home::look::saved(connection),
             photostrip_size: crate::photostrip::saved_size(connection),
             thumbnails: ThumbnailPreferences {
                 fit_whole_photo: saved_bool(db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY),
@@ -144,6 +146,8 @@ pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, settings: &LibrarySe
     gallery.set_zoom_animations_enabled(preferences.zoom_animations);
     gallery.set_honeycomb_border_width(preferences.honeycomb_border_width);
     gallery.set_honeycomb_roundness(preferences.honeycomb_roundness);
+    crate::library_home::look::apply_roundness(preferences.honeycomb_roundness);
+    crate::library_home::look::apply(settings.index_page);
 }
 
 #[cfg(test)]
@@ -152,6 +156,7 @@ mod tests {
         SortDirection, SortField, SORT_DIRECTION_SETTING_KEY, SORT_FIELD_SETTING_KEY,
     };
     use super::*;
+    use crate::library_home::look::IndexPage;
 
     fn library(settings: &[(&str, &str)]) -> Connection {
         let connection = Connection::open_in_memory().unwrap();
@@ -174,6 +179,7 @@ mod tests {
         assert!(settings.show_tooltips);
         assert!(settings.show_photo_loading);
         assert!(settings.show_photostrip);
+        assert_eq!(settings.index_page, IndexPage::Honeycomb);
         assert!(settings.show_scroll_label);
         crate::window::scroll_label::save(&connection, false).unwrap();
         assert!(!LibrarySettings::read(&connection).show_scroll_label);
@@ -211,6 +217,7 @@ mod tests {
             ("show-tooltips", "false"),
             ("show-photo-loading", "false"),
             ("show-photostrip", "false"),
+            ("index-page", "blocks"),
             ("photo-hover-shadow", "false"),
             ("photo-hover-outline", "true"),
             ("photo-hover-zoom", "true"),
@@ -227,6 +234,7 @@ mod tests {
         assert!(!settings.show_tooltips);
         assert!(!settings.show_photo_loading);
         assert!(!settings.show_photostrip);
+        assert_eq!(settings.index_page, IndexPage::Blocks);
         let hover = settings.photo_hover;
         assert_eq!(hover.motion, crate::photo_hover::Motion::Zoom);
         assert_eq!(hover.size.name, "Strong");

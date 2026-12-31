@@ -55,11 +55,12 @@
    `photo_hover.rs`, which also hides the outline by making both its colours
    transparent. An album card rises as a whole. */
 .album-card:not(:active),
-.home-cinema-card .home-cinema-thumb {
+.home-cinema-tile {
   transition: transform 380ms cubic-bezier(0.37, 0, 0.63, 1), background-color 150ms ease, border-color 150ms ease;
 }
 .album-card:hover:not(:active),
-.home-cinema-card:hover .home-cinema-thumb {
+.home-cinema-card:hover .home-cinema-tile,
+.home-mosaic .home-cinema-tile:hover {
   transition: transform 240ms cubic-bezier(0.37, 0, 0.63, 1), background-color 150ms ease, border-color 150ms ease;
 }
 /* It fades in and out, but only while the gallery stands still: photos that

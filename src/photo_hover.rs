@@ -247,13 +247,13 @@ pub fn install(display: &gtk::gdk::Display) {
 fn css(effects: Effects) -> String {
     let mut css = String::new();
     // An album card rises as a whole, a card of the index page without its
-    // name; the photos are drawn larger by
+    // name, a large photo there in its own shape; the photos are drawn larger by
     // `SquareTile::raise` and the photostrip.
     if effects.motion == Motion::Raise {
         let scale = 1.0 + 0.025 * effects.size.raise / STANDARD_RAISE;
         css += &format!(
-            ".album-card:hover, .home-cinema-card:hover .home-cinema-thumb \
-             {{ transform: scale({scale}); }}\n"
+            ".album-card:hover, .home-cinema-card:hover .home-cinema-tile, \
+             .home-mosaic .home-cinema-tile:hover {{ transform: scale({scale}); }}\n"
         );
     }
     // Without it a theme's own shadow stays as it is. A photo that zooms stays

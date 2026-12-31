@@ -10,7 +10,11 @@ use gtk4 as gtk;
 
 use crate::{db, photo_object::PhotoObject, sidebar::SidebarFilter, thumbnail_display};
 
+mod arrange;
+mod comb;
 mod hero;
+pub(crate) mod look;
+mod mosaic;
 mod preview;
 mod scrapbook;
 mod setup;
@@ -43,6 +47,14 @@ const HOME_CSS: &str = r#"
 .home-cinema-card { padding: 0; border-radius: 10px; }
 .home-cinema-thumb { border-radius: 10px; background: @card_bg_color; }
 .home-cinema-caption { font-size: 14px; font-weight: 600; }
+.home-honeycomb .home-cinema-caption { font-size: 12px; }
+.home-honeycomb.home-cinema-medium .home-cinema-caption { font-size: 14px; }
+.home-honeycomb.home-cinema-large .home-cinema-caption { font-size: 17px; }
+.home-honeycomb .home-cinema-card:hover, .home-honeycomb .home-cinema-card:active {
+  background: none; box-shadow: none;
+}
+/* A hexagon without a photo. */
+.home-honeycomb .home-cinema-thumb, .home-mosaic-photo { background: alpha(currentColor, 0.06); }
 "#;
 
 fn install_home_css(display: &gtk::gdk::Display) {
@@ -75,21 +87,33 @@ struct Snapshot {
 }
 
 struct CinematicHome {
-    hero: gtk::DrawingArea,
-    previews: Rc<preview::Previews>,
-    hero_state: Rc<HeroState>,
+    photos: Rc<HomePhotos>,
     hero_menu: gtk::Button,
+    #[cfg(test)]
     cards: Vec<gtk::Picture>,
     summary: gtk::Label,
     resume: gtk::Button,
     latest_edit: Rc<Cell<Option<i64>>>,
 }
 
+/// The photos on the page: which ones, and where.
+struct HomePhotos {
+    arrangement: arrange::Arrangement,
+    previews: preview::Previews,
+    hero_state: Rc<HeroState>,
+    shown: Rc<arrange::Shown>,
+}
+
+/// The cards' previews come after those of the large photos.
+const CARD_SPOTS: usize = comb::MOST_PHOTOS;
+
 /// What the hero options menu needs from the last snapshot.
 #[derive(Default)]
 struct HeroState {
     pinned: Cell<bool>,
     shuffled: Cell<bool>,
+    /// Shuffle Hero would change nothing.
+    fixed: Cell<bool>,
 }
 
 /// A hero options command, carried out by the window with the library's
@@ -149,9 +173,9 @@ impl LibraryHome {
         content.set_margin_bottom(24);
         content.set_margin_start(28);
         content.set_margin_end(28);
-        let cinematic = CinematicHome::new(&root, &content, &navigate, &edit_photo);
+        let cinematic = CinematicHome::new(&root, &content, &navigate, &edit_photo, &open);
         let hero_menu = cinematic.hero_menu.clone();
-        let hero_state = cinematic.hero_state.clone();
+        let hero_state = cinematic.photos.hero_state.clone();
         let status = gtk::Label::new(Some("Loading library…"));
         status.add_css_class("dim-label");
         content.append(&status);
@@ -289,6 +313,7 @@ impl LibraryHome {
                 }
                 match result {
                     Ok(Some(snapshot)) => {
+                        let snapshot = Rc::new(snapshot);
                         let populated = snapshot.data.photo_count > 0;
                         has_photos_for_tick.set(Some(populated));
                         setup_for_tick.close.set_visible(populated);
@@ -299,7 +324,7 @@ impl LibraryHome {
                             setup_for_tick.activate();
                             presentations_for_tick.set_visible_child_name("setup");
                         } else {
-                            cinematic.populate(&snapshot);
+                            cinematic.populate(snapshot.clone());
                             if !manual_for_tick.get() {
                                 presentations_for_tick.set_visible_child_name("library");
                             }
@@ -590,6 +615,7 @@ impl CinematicHome {
         content: &gtk::Box,
         navigate: &Navigate,
         edit_photo: &PhotoCommand,
+        open: &OpenPhoto,
     ) -> Self {
         let hero_frame = gtk::Overlay::new();
         hero_frame.add_css_class("home-cinema-hero");
@@ -598,52 +624,18 @@ impl CinematicHome {
         hero_frame.set_hexpand(true);
         hero_frame.set_vexpand(false);
 
-        // The photographs fill the hero's right side at their own
-        // proportions (cropped to cover, never padded or blurred); see
-        // `hero`. Cached stand-ins appear before the background previews.
-        let backing = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        hero_frame.set_child(Some(&backing));
-        let hero = gtk::DrawingArea::new();
-        hero.set_hexpand(true);
-        hero.set_vexpand(true);
-        hero.set_halign(gtk::Align::Fill);
-        hero.set_valign(gtk::Align::Fill);
-        hero.set_can_target(false);
-        let previews = Rc::new(preview::Previews::default());
-        // The text block (logo, title, buttons): the photographs start clear of it.
-        let copy_slot: Rc<std::cell::RefCell<glib::WeakRef<gtk::Box>>> = Rc::default();
-        {
-            let view = previews.clone();
-            let copy_slot = copy_slot.clone();
-            hero.set_draw_func(move |area, cr, width, height| {
-                let page = page_color(area.upcast_ref());
-                let (width, height) = (f64::from(width), f64::from(height));
-                let text_right = copy_slot
-                    .borrow()
-                    .upgrade()
-                    .and_then(|copy| copy.compute_bounds(area))
-                    .map(|bounds| f64::from(bounds.x() + bounds.width()))
-                    .unwrap_or(0.0);
-                let start = hero::photo_start(width, text_right);
-                let pixbufs = view.hero();
-                hero::draw(cr, width, height, start, page, &pixbufs);
-                if pixbufs.is_empty() {
-                    return;
+        // The large photos, in blocks or in a honeycomb. A click opens the
+        // photo in the viewer, which goes on to the others.
+        let shown = Rc::new(arrange::Shown::default());
+        let mosaic = mosaic::Mosaic::new(comb::MOST_PHOTOS, {
+            let (open, shown) = (open.clone(), shown.clone());
+            Rc::new(move |index| {
+                let photos = shown.photos.borrow().clone();
+                if index < photos.len() {
+                    open(photos, index, false);
                 }
-                let panel = hero::panels(width, height, pixbufs.len(), start)
-                    .iter()
-                    .map(|p| {
-                        preview::physical(
-                            (p[1].0 - p[0].0).max(p[2].0 - p[3].0),
-                            height,
-                            area.scale_factor(),
-                        )
-                    })
-                    .fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
-                view.panel.set(panel);
-            });
-        }
-        hero_frame.add_overlay(&hero);
+            })
+        });
 
         // Draw the soft bottom shade across the actual hero allocation. A CSS
         // gradient on an empty overlay box did not reliably cover the photograph.
@@ -654,8 +646,8 @@ impl CinematicHome {
         gradient.set_vexpand(true);
         gradient.set_can_target(false);
         gradient.set_draw_func(|area, cr, width, height| {
-            // The left copy area is plain page colour (drawn by `hero`); the
-            // photographs start with a straight edge, no fade.
+            // The left copy area is plain page colour; the photographs
+            // start with a straight edge, no fade.
             let (r, g, b, a) = page_color(area.upcast_ref());
             let bottom = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, f64::from(height));
             bottom.add_color_stop_rgba(0.0, r, g, b, 0.0);
@@ -695,7 +687,7 @@ impl CinematicHome {
             image.set_tooltip_text(Some("PIC — Personal Image Catalogue"));
             image.set_visible(white == dark_page);
             brand.append(&image);
-            logos.push((image.clone(), svg, white));
+            logos.push((image.clone(), svg));
         }
         copy.append(&brand);
         let title = gtk::Label::new(Some("Rediscover your photography."));
@@ -741,18 +733,14 @@ impl CinematicHome {
         hero_menu.update_property(&[gtk::accessible::Property::Label("Hero options")]);
         actions.append(&hero_menu);
         copy.append(&actions);
-        copy_slot.borrow().set(Some(&copy));
-        hero_frame.add_overlay(&copy);
-        content.append(&hero_frame);
 
         let heading = gtk::Label::new(Some("Explore your library"));
         heading.add_css_class("home-cinema-heading");
         heading.set_xalign(0.0);
-        content.append(&heading);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         row.set_homogeneous(true);
         let mut cards = Vec::new();
-        let mut frames = Vec::new();
+        let mut pictures = Vec::new();
         for (label, destination, icon) in [
             (
                 "Recently Added",
@@ -792,8 +780,8 @@ impl CinematicHome {
             picture.set_halign(gtk::Align::Fill);
             picture.set_valign(gtk::Align::Fill);
             picture.set_can_target(false);
-            frames.push(frame.clone());
-            body.append(&frame);
+            let tile = mosaic::PhotoTile::new(&frame);
+            body.append(&tile);
             let caption = gtk::Label::new(Some(label));
             caption.add_css_class("home-cinema-caption");
             caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -805,97 +793,81 @@ impl CinematicHome {
             button.connect_clicked(move |_| navigate(destination));
             crate::photo_zoom::follow_pointer(&button, &picture);
             row.append(&button);
-            cards.push(picture);
+            pictures.push(picture);
+            cards.push(arrange::Card {
+                tile,
+                frame,
+                caption,
+            });
         }
-        content.append(&row);
         let summary = gtk::Label::new(None);
         summary.add_css_class("dim-label");
         summary.add_css_class("home-cinema-summary");
-        content.append(&summary);
 
-        // Use the viewport allocation, not physical monitor pixels. Only
-        // change geometry when the viewport actually changes size.
+        let previews = preview::Previews::new(spots(&mosaic, &pictures));
+        let themed_logos: Vec<_> = logos.iter().map(|(logo, _)| logo.clone()).collect();
+        let arrangement = arrange::Arrangement::new(arrange::Parts {
+            content: content.clone(),
+            mosaic,
+            hero_frame,
+            copy,
+            logos,
+            actions,
+            buttons: vec![browse, resume.clone()],
+            square: hero_menu.clone(),
+            heading,
+            row,
+            cards,
+            summary: summary.clone(),
+        });
+        let photos = Rc::new(HomePhotos {
+            arrangement,
+            previews,
+            hero_state: Rc::default(),
+            shown,
+        });
+
+        // Use the viewport allocation, not physical monitor pixels.
         let weak_content = content.downgrade();
-        let resume_for_resize = resume.clone();
-        let hero_menu_for_resize = hero_menu.clone();
-        let previous = Cell::new((0, 0));
-        let previous_logo_width = Cell::new(180);
+        let weak_photos = Rc::downgrade(&photos);
         let previous_dark_page = Cell::new(dark_page);
-        let queue = previews.clone();
-        let card_views = cards.clone();
-        let hero_area = hero.clone();
         crate::frame_watch::watch(root, move |root, _| {
-            let Some(content) = weak_content.upgrade() else {
+            let (Some(content), Some(photos)) = (weak_content.upgrade(), weak_photos.upgrade())
+            else {
                 return glib::ControlFlow::Break;
             };
             if !content.is_mapped() {
                 return glib::ControlFlow::Continue;
             }
-            queue.tick(&hero_area, &card_views);
             // A theme switch restyles without a signal; follow the page colour.
             let dark_page = page_is_dark(content.upcast_ref());
             if previous_dark_page.replace(dark_page) != dark_page {
-                for (logo, _, white) in &logos {
-                    logo.set_visible(*white == dark_page);
+                // White for a dark page first, as made above.
+                for (index, logo) in themed_logos.iter().enumerate() {
+                    logo.set_visible((index == 0) == dark_page);
                 }
             }
-            let size = (root.width(), root.height());
-            if size == previous.get() || size.0 <= 0 || size.1 <= 0 {
-                return glib::ControlFlow::Continue;
+            // Blocks and the honeycomb show other photos.
+            if photos.shown.page.get() != Some(look::now().page) {
+                photos.choose();
             }
-            previous.set(size);
-            let (w, h) = size;
-            let scale = (f64::from(w) / 1100.0)
-                .min(f64::from(h) / 650.0)
-                .clamp(0.75, 1.85);
-            let px = |base: f64| (base * scale).round() as i32;
-            content.remove_css_class("home-cinema-medium");
-            content.remove_css_class("home-cinema-large");
-            if scale >= 1.6 {
-                content.add_css_class("home-cinema-large");
-            } else if scale >= 1.2 {
-                content.add_css_class("home-cinema-medium");
-            }
-            let margin = px(24.0);
-            content.set_margin_top(margin);
-            content.set_margin_bottom(margin);
-            content.set_margin_start(margin);
-            content.set_margin_end(margin);
-            content.set_spacing(px(16.0));
-            copy.set_margin_start(px(32.0));
-            copy.set_spacing(px(12.0));
-            actions.set_spacing(px(8.0));
-            let logo_width = px(180.0).clamp(140, 320);
-            if previous_logo_width.replace(logo_width) != logo_width {
-                for (logo, svg, _) in &logos {
-                    set_brand_logo(logo, svg, logo_width);
-                }
-            }
-            browse.set_size_request(-1, px(36.0));
-            resume_for_resize.set_size_request(-1, px(36.0));
-            hero_menu_for_resize.set_size_request(px(36.0), px(36.0));
-            row.set_spacing(px(14.0));
-            for frame in &frames {
-                frame.set_size_request(1, px(145.0));
-            }
-            hero_frame.set_size_request(-1, px(340.0));
+            photos.arrangement.fit(root.width(), root.height());
+            photos.previews.tick();
             glib::ControlFlow::Continue
         });
         Self {
-            hero,
-            previews,
-            hero_state: Default::default(),
+            photos,
             hero_menu,
-            cards,
+            #[cfg(test)]
+            cards: pictures,
             summary,
             resume,
             latest_edit,
         }
     }
 
-    fn populate(&self, snapshot: &Snapshot) {
+    fn populate(&self, snapshot: Rc<Snapshot>) {
         let data = &snapshot.data;
-        self.show_hero(snapshot);
         let latest = data
             .edited
             .iter()
@@ -919,24 +891,67 @@ impl CinematicHome {
                 .filter_map(|(_, cover)| cover.as_ref())
                 .find(cached),
         ];
-        for (index, (picture, photo)) in self.cards.iter().zip(covers).enumerate() {
-            self.previews.set(
-                3 + index,
+        for (index, photo) in covers.into_iter().enumerate() {
+            self.photos.previews.set(
+                CARD_SPOTS + index,
                 photo.map(|p| (p, snapshot.images[&p.id].as_ref())),
             );
-            self.previews.show_card(index, picture);
         }
         self.summary.set_text(&format!(
             "{} photos   ·   {} favourites   ·   {} folders",
             data.photo_count, data.favorite_count, data.folder_count
         ));
+        self.photos.shown.snapshot.replace(Some(snapshot));
+        self.photos.choose();
     }
 }
 
-impl CinematicHome {
-    /// Choose and draw the hero from the snapshot's cached previews: pinned
-    /// photos, then the Library Hero album, then the automatic choice.
-    fn show_hero(&self, snapshot: &Snapshot) {
+/// Where a preview goes: the large photos, then the cards.
+fn spots(mosaic: &mosaic::Mosaic, cards: &[gtk::Picture]) -> Vec<preview::Spot> {
+    let large = (0..comb::MOST_PHOTOS).map(|index| {
+        let (sized, shown) = (mosaic.downgrade(), mosaic.downgrade());
+        preview::Spot::new(
+            move || {
+                sized
+                    .upgrade()
+                    .map_or((0, 0), |mosaic| mosaic.photo_size(index))
+            },
+            move |photo| {
+                if let Some(mosaic) = shown.upgrade() {
+                    mosaic.show(index, photo);
+                }
+            },
+        )
+    });
+    let cards = cards.iter().map(|card| {
+        let (sized, shown) = (card.downgrade(), card.downgrade());
+        preview::Spot::new(
+            move || {
+                sized.upgrade().map_or((0, 0), |card| {
+                    let (width, height) = (f64::from(card.width()), f64::from(card.height()));
+                    preview::physical(width, height, card.scale_factor())
+                })
+            },
+            move |photo| match (shown.upgrade(), photo) {
+                (Some(card), Some(photo)) => crate::photo_zoom::show(&card, photo.upcast_ref()),
+                (Some(card), None) => card.set_paintable(gtk::gdk::Paintable::NONE),
+                _ => {}
+            },
+        )
+    });
+    large.chain(cards).collect()
+}
+
+impl HomePhotos {
+    /// Choose the large photos from the last snapshot's cached previews, for
+    /// the look of now: `hero` for blocks, `comb` for the honeycomb.
+    fn choose(&self) {
+        let page = look::now().page;
+        self.shown.page.set(Some(page));
+        let snapshot = self.shown.snapshot.borrow();
+        let Some(snapshot) = &*snapshot else {
+            return;
+        };
         let data = &snapshot.data;
         let candidate = |photo: &db::Photo| {
             snapshot.images.get(&photo.id).map(|image| hero::Candidate {
@@ -956,13 +971,23 @@ impl CinematicHome {
             .chain(&data.edited)
             .filter_map(candidate)
             .collect();
-        let composition = hero::compose(&pinned, &album, &library, data.hero_shuffle);
-        let ids = composition.ids();
-        self.hero_state.pinned.set(!data.hero_pinned.is_empty());
+        let is_pinned = !data.hero_pinned.is_empty();
+        let (ids, spread, fixed) = match page {
+            look::IndexPage::Blocks => {
+                let composition = hero::compose(&pinned, &album, &library, data.hero_shuffle);
+                (composition.ids(), false, is_pinned)
+            }
+            look::IndexPage::Honeycomb => {
+                let choice = comb::choose(&pinned, &album, &library, data.hero_shuffle);
+                let spread = matches!(choice, comb::Choice::Spread(_));
+                (choice.ids(), spread, spread)
+            }
+        };
+        self.hero_state.pinned.set(is_pinned);
         self.hero_state.shuffled.set(data.hero_shuffle != 0);
+        self.hero_state.fixed.set(fixed);
         let sources: Vec<&db::Photo> = ids
             .iter()
-            .filter(|id| snapshot.images.contains_key(id))
             .filter_map(|id| {
                 data.hero_pinned
                     .iter()
@@ -973,7 +998,8 @@ impl CinematicHome {
                     .find(|photo| photo.id == *id)
             })
             .collect();
-        for index in 0..3 {
+        self.arrangement.set_photos(sources.len(), spread);
+        for index in 0..comb::MOST_PHOTOS {
             self.previews.set(
                 index,
                 sources
@@ -981,8 +1007,9 @@ impl CinematicHome {
                     .map(|&p| (p, snapshot.images[&p.id].as_ref())),
             );
         }
-        self.previews.panel.set((0, 0));
-        self.hero.queue_draw();
+        self.shown
+            .photos
+            .replace(sources.into_iter().map(PhotoObject::from_photo).collect());
     }
 }
 
@@ -1044,8 +1071,9 @@ fn install_hero_menu(
     }
     button.connect_clicked(move |_| {
         let pinned = state.pinned.get();
-        // A pinned hero (Set as Hero) stays put: Reset first to shuffle.
-        shuffle.set_enabled(!pinned);
+        // Chosen photos (Set as Hero) stay put: Reset first to shuffle. A
+        // honeycomb still has library photos round several of them.
+        shuffle.set_enabled(!state.fixed.get());
         reset.set_enabled(pinned || state.shuffled.get());
         let menu = gtk::gio::Menu::new();
         let first = gtk::gio::Menu::new();

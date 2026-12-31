@@ -1,10 +1,35 @@
 # Library Hero (#286)
 
 The hero is the wide photograph area at the top of the cinematic Library
-Home, behind the PIC logo, the title and the Browse Photos / Continue
-Editing / Hero options buttons. Code: `src/library_home/hero.rs` (choice
-and drawing), `CinematicHome::show_hero` in `src/library_home.rs`, and the
-data in `src/db/library_home.rs`.
+Home, beside the PIC logo, the title and the Browse Photos / Continue
+Editing / Hero options buttons. Settings > Interface > **Index page** shows it
+as a honeycomb (the default, #327) or in blocks; the choice is kept per library
+(`settings.index-page`, `src/library_home/look.rs`). The Scrapbook theme has its
+own Home. The data is in `src/db/library_home.rs`.
+
+## Honeycomb
+
+Code: `src/library_home/comb.rs` (pure: where the hexagons are and which photo
+goes in which), `arrange.rs` (the page), `mosaic.rs` (the tiles).
+
+- The comb is as high as the page and runs off its top and right edge; the
+  bottom row stays whole. The Explore your library cards are small hexagons
+  under the buttons. A page narrower than 760 px has a band of two rows
+  between the text and the cards.
+- **Nothing chosen:** every hexagon shows another photo: favourites, recently
+  added, recently edited. Shuffle Hero changes their order.
+- **One chosen photo** (Set as Hero, or a Library Hero album with one photo)
+  goes across all hexagons.
+- **Several chosen photos** come first, in the whole hexagons in the middle;
+  library photos fill the others. This differs from blocks on purpose (owner,
+  2026-12-31).
+- No photo comes twice; a hexagon without one stays faintly visible.
+- The corners follow Honeycomb roundness.
+
+In both looks the photo under the mouse does what Mouse over photos says (#329),
+and a click opens it in the viewer, with the other large photos beside it.
+
+The rest of this page is about blocks, unless it says otherwise.
 
 ## What it shows
 
@@ -91,7 +116,8 @@ of the whole album after Shuffle Hero.
   ones). Both are hidden for photos opened from outside the library. To
   undo a pin, use **Reset to Automatic** in the hero options.
 - Hero options button (image icon, beside Continue Editing): **Shuffle
-  Hero** (disabled while pinned), **Open Hero Album** (creates it if
+  Hero** (disabled while pinned; in the honeycomb only while one photo is
+  spread), **Open Hero Album** (creates it if
   needed), and **Reset to Automatic** (clears pin and shuffle; the album
   keeps its photos). There is no Pin Hero entry and no Start on Home pin
   button on Home (removed 2026-12-07); Start on Home is in Settings ▸
@@ -103,8 +129,10 @@ of the whole album after Shuffle Hero.
   results, refresh and missing files.
 - `home_upgrades_hero_and_all_four_card_stand_ins` checks the delivered
   image sizes on a GTK display.
-- `library_home::hero::tests`: choice rules, panel geometry and a pixel test
-  of the drawing (no padding, page-coloured gaps and text side).
+- `library_home::hero::tests` and `library_home::comb::tests`: choice rules
+  and places, for many window sizes.
+- `the_index_page_changes_between_honeycomb_and_blocks` and
+  `the_large_photos_zoom_and_open` (display).
 - `db::home_tests::library_hero_*`: old pin value, pinned compositions,
   album creation, name clash, rename/delete refusal, removal, trash,
   sampling, shuffle and reset.

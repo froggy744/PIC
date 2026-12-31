@@ -1,6 +1,8 @@
+//! The photos on Library Home, sharp for the size they are shown at: first the
+//! cached thumbnail, then a preview made in the background.
+
 use super::{db, PreviewImage};
 use gtk::gdk_pixbuf::Pixbuf;
-use gtk::prelude::*;
 use gtk4 as gtk;
 use std::{
     cell::{Cell, RefCell},
@@ -71,21 +73,50 @@ fn pixbuf(w: i32, h: i32, bytes: glib::Bytes) -> Pixbuf {
     )
 }
 
-/// The first three slots are hero panels. Only the currently displayed slots
-/// own their results, so a library switch or new edit invalidates pending work.
-#[derive(Default)]
+/// A place on the page for one photo: the pixels it needs now (0 when it is
+/// not on screen) and how it is shown there.
+pub(super) struct Spot {
+    size: Box<dyn Fn() -> Size>,
+    show: Box<dyn Fn(Option<gtk::gdk::Texture>)>,
+}
+
+impl Spot {
+    pub(super) fn new(
+        size: impl Fn() -> Size + 'static,
+        show: impl Fn(Option<gtk::gdk::Texture>) + 'static,
+    ) -> Self {
+        Self {
+            size: Box::new(size),
+            show: Box::new(show),
+        }
+    }
+}
+
+/// One slot for every spot. Only the currently displayed slots own their
+/// results, so a library switch or new edit invalidates pending work.
 pub(super) struct Previews {
-    slots: RefCell<[Option<Rc<Slot>>; 7]>,
-    pub(super) panel: Cell<Size>,
+    spots: Rc<Vec<Spot>>,
+    slots: RefCell<Vec<Option<Rc<Slot>>>>,
     running: Rc<Cell<usize>>,
 }
 
 impl Previews {
+    /// The spots, those to make sharp first in front.
+    pub(super) fn new(spots: Vec<Spot>) -> Self {
+        Self {
+            slots: RefCell::new(spots.iter().map(|_| None).collect()),
+            spots: Rc::new(spots),
+            running: Rc::default(),
+        }
+    }
+
     pub(super) fn set(&self, index: usize, source: Option<(&db::Photo, &PreviewImage)>) {
         let mut slots = self.slots.borrow_mut();
         let entry = &mut slots[index];
         let Some((photo, image)) = source else {
-            *entry = None;
+            if entry.take().is_some() {
+                (self.spots[index].show)(None);
+            }
             return;
         };
         if let Some(slot) = entry
@@ -97,13 +128,15 @@ impl Previews {
             }
             return;
         }
+        let pixels = pixbuf(
+            image.width,
+            image.height,
+            glib::Bytes::from(&image.pixels[..]),
+        );
+        (self.spots[index].show)(Some(gtk::gdk::Texture::for_pixbuf(&pixels)));
         *entry = Some(Rc::new(Slot {
             photo: photo.clone(),
-            pixels: RefCell::new(pixbuf(
-                image.width,
-                image.height,
-                glib::Bytes::from(&image.pixels[..]),
-            )),
+            pixels: RefCell::new(pixels),
             attempted: Cell::default(),
             busy: Cell::default(),
             failed_at: Cell::default(),
@@ -111,30 +144,19 @@ impl Previews {
         }));
     }
 
-    pub(super) fn hero(&self) -> Vec<Pixbuf> {
-        self.slots.borrow()[..3]
-            .iter()
-            .flatten()
-            .map(|s| s.pixels.borrow().clone())
-            .collect()
-    }
-
-    pub(super) fn show_card(&self, index: usize, picture: &gtk::Picture) {
+    #[cfg(test)]
+    pub(super) fn pixels(&self, index: usize) -> Pixbuf {
         let slots = self.slots.borrow();
-        let pixels = slots[3 + index].as_ref().map(|s| s.pixels.borrow());
-        let texture = pixels.as_deref().map(gtk::gdk::Texture::for_pixbuf);
-        match texture {
-            Some(texture) => crate::photo_zoom::show(picture, texture.upcast_ref()),
-            None => picture.set_paintable(gtk::gdk::Paintable::NONE),
-        }
+        let pixels = slots[index].as_ref().unwrap().pixels.borrow().clone();
+        pixels
     }
 
     /// Called only on mapped Home frames. Coalesce resizes while each slot
     /// has a decode in flight, and never queue a backlog of obsolete sizes.
-    pub(super) fn tick(&self, hero: &gtk::DrawingArea, cards: &[gtk::Picture]) {
+    pub(super) fn tick(&self) {
         let slots = self.slots.borrow();
-        if slots[0].is_some() && self.panel.get() == (0, 0) {
-            // Wait for the first hero draw before filling both workers with cards.
+        if slots[0].is_some() && (self.spots[0].size)() == (0, 0) {
+            // Wait for the first layout before filling both workers with cards.
             return;
         }
         for (i, entry) in slots.iter().enumerate() {
@@ -145,12 +167,7 @@ impl Previews {
             if slot.busy.get() {
                 continue;
             }
-            let card = i.checked_sub(3).map(|j| &cards[j]);
-            let target = if let Some(pic) = card {
-                physical(pic.width() as f64, pic.height() as f64, pic.scale_factor())
-            } else {
-                self.panel.get()
-            };
+            let target = (self.spots[i].size)();
             if let Some(version) = slot.failed_at.get() {
                 if crate::source::roots().version() == version {
                     continue;
@@ -175,8 +192,7 @@ impl Previews {
             running.set(running.get() + 1);
             let photo = slot.photo.clone();
             let weak = Rc::downgrade(slot);
-            let area = hero.downgrade();
-            let picture = card.map(|p| p.downgrade());
+            let spots = Rc::downgrade(&self.spots);
             let task = gtk::gio::spawn_blocking(move || sharp_preview(&photo, target.0, target.1));
             glib::spawn_future_local(async move {
                 let result = task.await;
@@ -194,11 +210,9 @@ impl Previews {
                     );
                 }
                 if accepted {
-                    if let Some(pic) = picture.and_then(|p| p.upgrade()) {
+                    if let Some(spots) = spots.upgrade() {
                         let texture = gtk::gdk::Texture::for_pixbuf(&slot.pixels.borrow());
-                        crate::photo_zoom::show(&pic, texture.upcast_ref());
-                    } else if let Some(area) = area.upgrade() {
-                        area.queue_draw();
+                        (spots[i].show)(Some(texture));
                     }
                 }
             });
@@ -270,10 +284,16 @@ fn sharp_preview(photo: &db::Photo, box_width: u32, box_height: u32) -> Option<i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gtk::prelude::*;
     #[test]
     fn resize_and_refresh_preserve_detail_and_drop_replaced_work() {
         assert_eq!(physical(486.25, 254., 2), (973, 508));
-        let previews = Previews::default();
+        let shown = Rc::new(Cell::new(0));
+        let spot = Spot::new(|| (0, 0), {
+            let shown = shown.clone();
+            move |photo| shown.set(photo.map_or(0, |_| shown.get() + 1))
+        });
+        let previews = Previews::new(vec![spot]);
         let mut photo = db::Photo {
             path: "smb://offline/share/example.jpg".into(),
             ..Default::default()
@@ -296,7 +316,8 @@ mod tests {
         };
         previews.set(0, Some((&photo, &cached)));
         assert_eq!(old.upgrade().unwrap().attempted.get(), (0, 0));
-        assert_eq!(previews.hero()[0].width(), 1200);
+        assert_eq!(previews.pixels(0).width(), 1200);
+        assert_eq!(shown.get(), 1, "the same photo is not shown again");
         // The develop landed: it replaces the stand-in, sharpened or not.
         let developed = PreviewImage {
             pixels: vec![60; 32],
@@ -305,11 +326,13 @@ mod tests {
         };
         previews.set(0, Some((&photo, &developed)));
         assert!(old.upgrade().is_none());
-        assert_eq!(previews.hero()[0].read_pixel_bytes()[0], 60);
+        assert_eq!(previews.pixels(0).read_pixel_bytes()[0], 60);
         let cached = developed;
         photo.rotation = 90;
         previews.set(0, Some((&photo, &cached)));
-        assert_eq!(previews.hero()[0].width(), 4);
+        assert_eq!(previews.pixels(0).width(), 4);
+        previews.set(0, None);
+        assert_eq!(shown.get(), 0);
     }
 
     #[test]

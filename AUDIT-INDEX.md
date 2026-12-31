@@ -58,7 +58,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Honeycomb, Masonry, Photo Wall | `grid/photo_wall.rs`, `grid/photo_wall_layout.rs`, `grid/honeycomb.rs` | gallery |
 | Immersive Mode | `window/immersive.rs` | window |
 | InfoBar | `infobar_presentation.rs` (what it shows), `infobar.rs` | window |
-| Library Home, Library Hero | `library_home.rs`, `library_home/hero.rs` | sidebar-home-albums |
+| Library Home, Library Hero, its honeycomb | `library_home.rs`, `library_home/hero.rs`, `library_home/comb.rs`, `library_home/arrange.rs`, `library_home/look.rs` | sidebar-home-albums |
 | Metadata filters panel, search | `db/filters.rs`, `window/metadata_panel.rs`, `window/search.rs` | library |
 | Missing, offline or moved photos | `scanner/missing_photos.rs`, `source/availability.rs`, `source/root_availability.rs` | library |
 | Network shares (SMB, NFS) | `network_shares.rs`, `db/network_import.rs` | library |

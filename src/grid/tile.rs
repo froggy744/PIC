@@ -65,6 +65,29 @@ fn shared_hex_mask(shape: HexMaskShape) -> Option<gtk::gsk::RenderNode> {
     })
 }
 
+/// The mask of a hexagon photo that is not in the gallery, `size` logical
+/// pixels: Library Home's.
+pub(crate) fn hexagon_mask(
+    size: (i32, i32),
+    roundness: u32,
+    scale: i32,
+) -> Option<gtk::gsk::RenderNode> {
+    shared_hex_mask(HexMaskShape {
+        size,
+        hexagon: (f64::from(size.0), f64::from(size.1)),
+        edge: honeycomb::HexEdge {
+            separator: 0,
+            roundness,
+        },
+        scale,
+    })
+}
+
+/// Whether the point is on such a photo.
+pub(crate) fn on_hexagon(size: (i32, i32), roundness: u32, x: f64, y: f64) -> bool {
+    honeycomb::contains(f64::from(size.0), f64::from(size.1), roundness, x, y)
+}
+
 fn draw_hex_mask(shape: HexMaskShape) -> Option<gtk::gsk::RenderNode> {
     use gtk::cairo;
     let (width, height) = (shape.size.0 * shape.scale, shape.size.1 * shape.scale);

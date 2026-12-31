@@ -716,93 +716,242 @@ fn scrapbook_refill_frees_the_replaced_photo_tiles() {
     let _ = std::fs::remove_file(path);
 }
 
-#[test]
-#[ignore = "requires a GTK display"]
-fn home_upgrades_hero_and_all_four_card_stand_ins() {
-    libadwaita::init().unwrap();
-    let (path, connection) = fixture();
-    let original = path.with_extension("jpg");
-    image::RgbImage::from_fn(2400, 1200, |x, _| {
-        image::Rgb([if x % 24 < 12 { 0 } else { 255 }; 3])
-    })
-    .save(&original)
-    .unwrap();
-    let photo = db::Photo {
-        id: 1,
-        path: original.to_string_lossy().into_owned(),
-        ..Default::default()
-    };
-    let mut data = db::library_home_data(&connection).unwrap();
-    data.hero_pinned = vec![photo.clone()];
-    data.added = vec![photo.clone()];
-    data.edited = vec![photo.clone()];
-    data.favorites = vec![photo.clone()];
-    data.albums[0].1 = Some(photo);
-    let snapshot = Snapshot {
-        data,
-        images: HashMap::from([(
-            1,
-            Arc::new(PreviewImage {
-                width: 64,
-                height: 32,
-                pixels: vec![128; 64 * 32 * 4],
-                stand_in: false,
-            }),
-        )]),
-    };
-    let root = gtk::ScrolledWindow::new();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
-    root.set_child(Some(&content));
-    let navigate: Navigate = Rc::new(|_| {});
-    let edit: PhotoCommand = Rc::new(|_| {});
-    let home = CinematicHome::new(&root, &content, &navigate, &edit);
-    home.populate(&snapshot);
-    assert_eq!(home.previews.hero()[0].width(), 64);
-    let window = gtk::Window::new();
-    window.set_default_size(1440, 900);
-    window.set_child(Some(&root));
-    window.present();
-    let ready = || {
-        let (w, h) = home.previews.panel.get();
-        let hero = &home.previews.hero()[0];
-        w > 64
-            && hero.width() >= w as i32
-            && hero.height() >= h as i32
-            && home.cards.iter().all(|card| {
-                let pixels = card.paintable().unwrap();
-                card.width() > 64
-                    && pixels.intrinsic_width() >= card.width() * card.scale_factor()
-                    && pixels.intrinsic_height() >= card.height() * card.scale_factor()
+/// Home in a window `width` × `height`, with one 2400 × 1200 photo that is
+/// everywhere on the page and only a small stand-in of it so far.
+struct Shown {
+    window: gtk::Window,
+    home: CinematicHome,
+    snapshot: Rc<Snapshot>,
+    content: gtk::Box,
+    opened: Rc<std::cell::RefCell<Vec<(usize, usize)>>>,
+    files: [std::path::PathBuf; 2],
+}
+
+impl Shown {
+    fn new(width: i32, height: i32, library: std::ops::RangeInclusive<i64>) -> Self {
+        libadwaita::init().unwrap();
+        install_home_css(&gtk::gdk::Display::default().unwrap());
+        let (path, connection) = fixture();
+        let original = path.with_extension("jpg");
+        image::RgbImage::from_fn(2400, 1200, |x, _| {
+            image::Rgb([if x % 24 < 12 { 0 } else { 255 }; 3])
+        })
+        .save(&original)
+        .unwrap();
+        let photo = |id| db::Photo {
+            id,
+            path: original.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let mut data = db::library_home_data(&connection).unwrap();
+        data.added = library.map(photo).collect();
+        data.edited = vec![data.added[0].clone()];
+        data.favorites = vec![data.added[0].clone()];
+        data.albums[0].1 = Some(data.added[0].clone());
+        let stand_in = Arc::new(PreviewImage {
+            width: 64,
+            height: 32,
+            pixels: vec![128; 64 * 32 * 4],
+            stand_in: false,
+        });
+        let images = data.added.iter().map(|p| (p.id, stand_in.clone()));
+        let snapshot = Rc::new(Snapshot {
+            images: images.collect(),
+            data,
+        });
+        let root = gtk::ScrolledWindow::new();
+        root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        root.set_child(Some(&content));
+        let navigate: Navigate = Rc::new(|_| {});
+        let edit: PhotoCommand = Rc::new(|_| {});
+        let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let open: OpenPhoto = {
+            let opened = opened.clone();
+            Rc::new(move |photos, index, _| opened.borrow_mut().push((photos.len(), index)))
+        };
+        let home = CinematicHome::new(&root, &content, &navigate, &edit, &open);
+        home.populate(snapshot.clone());
+        let window = gtk::Window::new();
+        window.set_default_size(width, height);
+        window.set_child(Some(&root));
+        window.present();
+        Self {
+            window,
+            home,
+            snapshot,
+            content,
+            opened,
+            files: [original, path],
+        }
+    }
+
+    fn mosaic(&self) -> mosaic::Mosaic {
+        let mut found = Vec::new();
+        collect(self.content.upcast_ref(), &mut found);
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    }
+
+    /// Every photo on the page is as sharp as its place.
+    fn sharp(&self) -> bool {
+        let mosaic = self.mosaic();
+        let covers = |index: usize, (w, h): (u32, u32)| {
+            let pixels = self.home.photos.previews.pixels(index);
+            w > 30 && pixels.width() >= w as i32 && pixels.height() >= h as i32
+        };
+        let large = match mosaic.photo_size(0) {
+            (0, 0) => return false,
+            _ => (0..self.home.photos.shown.photos.borrow().len())
+                .map(|index| (index, mosaic.photo_size(index)))
+                .filter(|(_, size)| size.0 > 0)
+                .all(|(index, size)| covers(index, size)),
+        };
+        large
+            && self.home.cards.iter().enumerate().all(|(index, card)| {
+                let (w, h) = (f64::from(card.width()), f64::from(card.height()));
+                covers(
+                    CARD_SPOTS + index,
+                    preview::physical(w, h, card.scale_factor()),
+                )
             })
-    };
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        self.window.close();
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
+        }
+        look::apply(look::IndexPage::Honeycomb);
+    }
+}
+
+fn wait(what: &str, ready: impl Fn() -> bool) {
     let start = std::time::Instant::now();
-    while !ready() && start.elapsed() < Duration::from_secs(8) {
+    while !ready() {
+        assert!(start.elapsed() < Duration::from_secs(10), "{what}");
         glib::MainContext::default().iteration(false);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(ready(), "Home still showing undersized images");
-    let bytes = home.previews.hero()[0].read_pixel_bytes();
+}
+
+/// Issue #327: Settings > Interface > Index page changes the page at once; the
+/// honeycomb fits a wide and a narrow window.
+#[test]
+#[ignore = "requires a GTK display"]
+fn the_index_page_changes_between_honeycomb_and_blocks() {
+    let shown = Shown::new(1300, 860, 1..=20);
+    let tiles = || shown.mosaic().tiles().len();
+    let bounds = |widget: &gtk::Widget| widget.compute_bounds(&shown.content).unwrap();
+    wait("no honeycomb", || shown.sharp() && tiles() > 8);
+    let mosaic = shown.mosaic();
+    for (_, picture) in &shown.mosaic().tiles() {
+        for card in &shown.home.cards {
+            let (card, tile) = (bounds(card.upcast_ref()), bounds(picture.upcast_ref()));
+            assert!(card.intersection(&tile).is_none(), "a card under the comb");
+        }
+    }
+    assert_eq!(mosaic.height(), shown.content.parent().unwrap().height());
+
+    look::apply(look::IndexPage::Blocks);
+    // Square stand-ins of wide photos: one cinematic photo alone.
+    wait("no blocks", || tiles() == 1 && shown.sharp());
+    let mosaic = shown.mosaic();
+    let hero = bounds(mosaic.upcast_ref());
+    assert!(hero.y() + hero.height() < bounds(shown.home.cards[0].upcast_ref()).y());
+
+    look::apply(look::IndexPage::Honeycomb);
+    wait("no honeycomb again", || shown.sharp() && tiles() > 8);
+    drop(shown);
+
+    let shown = Shown::new(600, 900, 1..=20);
+    wait("no narrow honeycomb", || shown.sharp());
+    let bounds = |widget: &gtk::Widget| widget.compute_bounds(&shown.content).unwrap();
+    let comb = bounds(shown.mosaic().upcast_ref());
+    assert_eq!(
+        (comb.x(), comb.width() as i32),
+        (0.0, shown.content.width())
+    );
+    assert!(comb.y() > 150.0, "below the text");
+    for card in &shown.home.cards {
+        let card = bounds(card.upcast_ref());
+        assert!(card.y() >= comb.y() + comb.height(), "cards below the comb");
+        assert!(card.x() + card.width() <= shown.content.width() as f32);
+    }
+}
+
+/// The mouse on a large photo zooms it, in both looks, and a click opens it.
+#[test]
+#[ignore = "requires a GTK display"]
+fn the_large_photos_zoom_and_open() {
+    for (page, library) in [
+        (look::IndexPage::Honeycomb, 1..=12),
+        (look::IndexPage::Honeycomb, 1..=1),
+        (look::IndexPage::Blocks, 1..=12),
+    ] {
+        look::apply(page);
+        let count = library.end() - library.start() + 1;
+        let shown = Shown::new(1300, 860, library);
+        wait("no photos", || shown.sharp());
+        let tiles = shown.mosaic().tiles();
+        let (tile, picture) = &tiles[0];
+        tile.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+        assert!(crate::photo_zoom::is_zoomed(picture), "ignores the mouse");
+        assert!(!tiles[1..]
+            .iter()
+            .any(|(_, other)| crate::photo_zoom::is_zoomed(other)));
+        shown.home.populate(shown.snapshot.clone());
+        assert!(
+            crate::photo_zoom::is_zoomed(picture),
+            "a refresh stopped it"
+        );
+        tile.unset_state_flags(gtk::StateFlags::PRELIGHT);
+        wait("stays zoomed", || !crate::photo_zoom::is_zoomed(picture));
+
+        let click = tile
+            .observe_controllers()
+            .into_iter()
+            .find_map(|item| item.unwrap().downcast::<gtk::GestureClick>().ok())
+            .unwrap();
+        let (x, y) = (
+            f64::from(tile.width()) / 2.0,
+            f64::from(tile.height()) / 2.0,
+        );
+        click.emit_by_name::<()>("released", &[&1, &x, &y]);
+        let photos = if page == look::IndexPage::Blocks {
+            1
+        } else {
+            count as usize
+        };
+        assert_eq!(*shown.opened.borrow(), [(photos, 0)]);
+        if page == look::IndexPage::Honeycomb {
+            click.emit_by_name::<()>("released", &[&1, &1.0, &1.0]);
+            assert_eq!(shown.opened.borrow().len(), 1, "beside the hexagon");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn home_upgrades_hero_and_all_four_card_stand_ins() {
+    let shown = Shown::new(1440, 900, 1..=1);
+    assert_eq!(shown.home.photos.previews.pixels(0).width(), 64);
+    wait("Home still showing undersized images", || shown.sharp());
+    let bytes = shown.home.photos.previews.pixels(0).read_pixel_bytes();
     assert!(bytes.as_ref().chunks_exact(4).any(|px| px[0] < 30));
 
     // The mouse over a card zooms its photo, as in the galleries, and a
     // refresh of the page meanwhile does not stop it (issue #329).
     let zoomed = |card: &gtk::Picture| crate::photo_zoom::is_zoomed(card);
-    for card in &home.cards {
+    for card in &shown.home.cards {
         let button = card.ancestor(gtk::Button::static_type()).unwrap();
         button.set_state_flags(gtk::StateFlags::PRELIGHT, false);
         assert!(zoomed(card), "the photo ignores the mouse");
-        home.populate(&snapshot);
+        shown.home.populate(shown.snapshot.clone());
         assert!(zoomed(card), "a refresh stopped the zoom");
         button.unset_state_flags(gtk::StateFlags::PRELIGHT);
-        let start = std::time::Instant::now();
-        while zoomed(card) && start.elapsed() < Duration::from_secs(3) {
-            glib::MainContext::default().iteration(false);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(!zoomed(card), "stays zoomed");
+        wait("stays zoomed", || !zoomed(card));
     }
-    window.close();
-    drop(connection);
-    std::fs::remove_file(original).unwrap();
-    std::fs::remove_file(path).unwrap();
 }

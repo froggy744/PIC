@@ -2321,6 +2321,34 @@ fn interface_page(
     )
 }
 
+/// How Library Home shows its photos (issue #327).
+fn append_index_page(list: &gtk::ListBox, connection: &Rc<RefCell<Connection>>) {
+    use crate::library_home::look::{self, IndexPage};
+    const PAGES: [(IndexPage, &str); 2] = [
+        (IndexPage::Honeycomb, "Honeycomb *"),
+        (IndexPage::Blocks, "Blocks"),
+    ];
+    let choice = gtk::DropDown::from_strings(&PAGES.map(|(_, name)| name));
+    choice.set_valign(gtk::Align::Center);
+    choice.set_tooltip_text(Some(DEFAULT_MARK_HINT));
+    let saved = look::saved(&connection.borrow());
+    let selected = PAGES.iter().position(|(page, _)| *page == saved);
+    choice.set_selected(selected.unwrap_or(0) as u32);
+    let connection = connection.clone();
+    choice.connect_selected_notify(move |dropdown| {
+        let (page, _) = PAGES[dropdown.selected() as usize];
+        if let Err(error) = look::save(&connection.borrow(), page) {
+            eprintln!("Could not save the index page: {error}");
+        }
+    });
+    append_row(
+        list,
+        "Index page",
+        Some("Honeycomb shows your photos in hexagons, Blocks in rectangles. The Scrapbook theme has its own page."),
+        Some(choice.upcast_ref()),
+    );
+}
+
 fn interface_page_with_corner_style(
     connection: Rc<RefCell<Connection>>,
     corner_context: Option<(
@@ -2399,6 +2427,7 @@ fn interface_page_with_corner_style(
             Some("Open this library on Home instead of the last view."),
             Some(start_switch.upcast_ref()),
         );
+        append_index_page(&start_list, &connection);
         content.append(&start_list);
     }
 

@@ -50,7 +50,10 @@ pub(crate) fn saved_roundness(connection: &Connection) -> u32 {
         .unwrap_or(DEFAULT_ROUNDNESS)
 }
 pub(super) fn save_roundness(connection: &Connection, percent: u32) -> anyhow::Result<()> {
-    crate::db::set_setting(connection, ROUNDNESS_KEY, &percent.to_string())
+    crate::db::set_setting(connection, ROUNDNESS_KEY, &percent.to_string())?;
+    // The honeycomb of the index page has the same corners.
+    crate::library_home::look::apply_roundness(percent);
+    Ok(())
 }
 #[cfg(test)]
 mod tests {

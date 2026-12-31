@@ -39,7 +39,7 @@ PIC manages photos but does not back them up, so keep separate backups of your o
 
 ## Learn more
 
-[Getting started](docs/guides/getting-started.md) · [User guides](docs/README.md) · [Videos](https://froggy744.github.io/PIC/#videos) · [Screenshots](docs/SHOWCASE.md) · [Themes](docs/THEMES.md) · [Press kit](docs/creator-kit.md)
+[Getting started](docs/guides/getting-started.md) · [User guides](docs/README.md) · [Videos](https://froggy744.github.io/PIC/#videos) · [YouTube](https://www.youtube.com/@picphotomanager) · [Screenshots](docs/SHOWCASE.md) · [Themes](docs/THEMES.md) · [Press kit](docs/creator-kit.md)
 
 Bug reports, ideas and code are welcome: [Issues](https://github.com/froggy744/PIC/issues) · [Discussions](https://github.com/froggy744/PIC/discussions) · [Contributing](CONTRIBUTING.md)
 

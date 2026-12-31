@@ -1535,7 +1535,7 @@ pub fn build(
     });
 
     let reset_crop = gtk::Button::with_label("Reset Crop");
-    reset_crop.set_tooltip_text(Some("Restore full frame"));
+    reset_crop.set_tooltip_text(Some("Reset crop, Straighten and Perspective"));
     let apply_crop_button = gtk::Button::with_label("Apply Crop");
     apply_crop_button.set_tooltip_text(Some(APPLY_CROP_HINT));
     apply_crop_button.add_css_class("suggested-action");
@@ -2309,9 +2309,17 @@ pub fn build(
         });
     }
 
+    // The photo's size after its library rotation.
+    let source_size: Rc<dyn Fn() -> (u32, u32)> = {
+        let (width, height) = (photo.width().max(1) as u32, photo.height().max(1) as u32);
+        let rotation = active_rotation.clone();
+        Rc::new(move || match rotation.get().rem_euclid(360) {
+            90 | 270 => (height, width),
+            _ => (width, height),
+        })
+    };
     {
         use super::perspective::Perspective;
-        let source_size = (photo.width().max(1) as u32, photo.height().max(1) as u32);
         let [vertical, horizontal] = &controls.perspective;
         let sliders: [(&gtk::Scale, fn(&mut EditRecipe, f32)); 3] = [
             (&controls.straighten, |recipe, degrees| {
@@ -2327,13 +2335,9 @@ pub fn build(
             }),
         ];
         for (scale, set) in sliders {
-            let rotation = active_rotation.clone();
+            let source_size = source_size.clone();
             connect_scale(scale, &changes, 0.0, move |recipe, value| {
-                let mut size = source_size;
-                if matches!(rotation.get().rem_euclid(360), 90 | 270) {
-                    size = (size.1, size.0);
-                }
-                super::render::change_upright(recipe, size, |recipe| set(recipe, value));
+                super::render::change_upright(recipe, source_size(), |recipe| set(recipe, value));
             });
         }
     }
@@ -2829,7 +2833,7 @@ pub fn build(
     }
     {
         let crop = crop.clone();
-        reset_crop.connect_clicked(move |_| crop.uncrop());
+        reset_crop.connect_clicked(move |_| crop.reset(source_size()));
     }
 
     // Overlay canvas layer + Overlays panel.
@@ -4291,6 +4295,59 @@ mod panel_tests {
         assert_eq!(told.get(), editor.current_manual_zoom_scale());
         editor.undo_button().emit_clicked();
         assert!(!editor.undo_button().is_sensitive(), "two steps in all");
+    }
+
+    #[test]
+    #[ignore = "requires a display"]
+    fn reset_crop_puts_the_whole_tab_back_in_one_undo_step() {
+        let mut recipe = EditRecipe {
+            straighten: 3.0,
+            perspective: super::super::perspective::Perspective::new(0.3, 0.0),
+            ..EditRecipe::default()
+        };
+        recipe.crop.left = 0.25;
+        let open = OpenEditor::new("reset-crop", &recipe);
+        let widgets = descendants(&open.editor.root);
+        let button = |label: &str| {
+            widgets
+                .iter()
+                .filter_map(|widget| widget.downcast_ref::<gtk::Button>())
+                .find(|button| button.label().as_deref() == Some(label))
+        };
+        let sliders = || -> [f64; 3] {
+            let values: Vec<f64> = widgets
+                .iter()
+                .filter(|widget| {
+                    widget.has_css_class("crop-straighten-scale")
+                        || widget.has_css_class("crop-perspective-scale")
+                })
+                .filter_map(|widget| widget.downcast_ref::<gtk::Scale>())
+                .map(gtk::Scale::value)
+                .collect();
+            values.try_into().unwrap()
+        };
+        open.tab("Crop").set_active(true);
+        button("Apply Crop").unwrap().emit_clicked();
+        assert!(button("Crop Again").is_some(), "the frame is closed");
+
+        button("Reset Crop").unwrap().emit_clicked();
+        open.pump(400);
+        assert_eq!(open.shown_size(), (600, 400));
+        assert_eq!(sliders(), [0.0; 3]);
+        assert!(button("Apply Crop").is_some(), "ready for the next crop");
+
+        // After Apply Crop, choosing a shape starts the next crop.
+        button("Apply Crop").unwrap().emit_clicked();
+        open.tab("1:1").set_active(true);
+        button("Apply Crop").unwrap().emit_clicked();
+        open.pump(400);
+        assert_eq!(open.shown_size(), (400, 400));
+
+        open.editor.undo_button().emit_clicked();
+        open.editor.undo_button().emit_clicked();
+        open.pump(400);
+        assert!(!open.editor.undo_button().is_sensitive(), "two steps in all");
+        assert_eq!(sliders().map(f64::round), [3.0, 30.0, 0.0]);
     }
 
     /// `PIC_PERSPECTIVE_SHOT=<file.png>` keeps a picture of the window.

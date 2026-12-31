@@ -61,7 +61,7 @@ PIC trims the edges so that no empty corners show, so the photo's shape changes 
 When the crop box looks right:
 
 - Click **Apply Crop** — the photo is cropped in your library view. Remember: the *original file* on disk is never touched; the crop is saved as part of PIC's non-destructive edit recipe.
-- **Reset Crop** brings back the full photo.
+- **Reset Crop** brings back the full photo, puts Straighten and Perspective back to 0 and shows the crop box again. One Undo brings it all back.
 - **Esc** cancels the pending crop and returns to the tools.
 
 Changed your mind a week later? Open Edit Mode and hit **Reset** — the full original comes right back, because it was never actually cut.

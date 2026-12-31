@@ -200,18 +200,26 @@ impl CropWorkspace {
         parts.overlay.queue_draw();
     }
 
-    /// Take the photo's crop off, as one Undo step, and clear the shape.
-    fn uncrop(&self) {
+    /// Put the tab back to its start, as one Undo step: no crop, Straighten
+    /// or Perspective, and a Free frame around the whole photo, ready for the
+    /// next crop. `source_size` is the photo's after its library rotation.
+    fn reset(&self, source_size: (u32, u32)) {
         let parts = &self.0;
-        let prior = parts.changes.session().borrow().recipe.crop;
+        let recipe = parts.changes.session().borrow().recipe.clone();
+        let (crop, size) = (recipe.crop, self.photo_size());
         self.clear_shape();
-        if !prior.is_full() {
-            let size = self.photo_size();
-            parts.changes.edit(EditChange::Value, |recipe| {
-                super::model::remap_drawings_for_uncrop(&mut recipe.drawings, prior, size);
+        if !crop.is_full() || recipe.straighten != 0.0 || !recipe.perspective.is_neutral() {
+            // Values: the sliders go back too.
+            parts.changes.edit(EditChange::Values, |recipe| {
+                super::model::remap_drawings_for_uncrop(&mut recipe.drawings, crop, size);
                 recipe.crop = CropRect::default();
+                super::render::change_upright(recipe, source_size, |recipe| {
+                    recipe.straighten = 0.0;
+                    recipe.perspective = Default::default();
+                });
             });
         }
+        self.start();
     }
 
     fn set_preset(&self, preset: CropAspectPreset) {
@@ -224,8 +232,12 @@ impl CropWorkspace {
         self.reshape();
     }
 
-    /// The largest centred frame of the chosen shape.
+    /// The largest centred frame of the chosen shape; after Apply Crop this
+    /// is how the next crop starts.
     fn reshape(&self) {
+        if !self.is_open() {
+            self.start();
+        }
         let (width, height) = self.0.dimensions.get();
         let frame = self
             .ratio()

@@ -94,10 +94,9 @@ fn draw_hex_mask(shape: HexMaskShape) -> Option<gtk::gsk::RenderNode> {
     Some(gtk::gsk::TextureNode::new(&texture, &bounds).upcast())
 }
 
-/// How far a raised photo reaches over its longer side's ends, in pixels, and
-/// at most so much larger than it was.
-const RAISE: f32 = 5.0;
-const MOST_RAISED: f32 = 1.06;
+/// A small photo is raised by at most this part of its size, at the standard
+/// rise (`photo_hover::raise_px`).
+const MOST_RAISED: f32 = 0.06;
 
 thread_local! {
     static TILE_UNDER_POINTER: glib::WeakRef<SquareTile> = glib::WeakRef::new();
@@ -525,11 +524,9 @@ mod square_tile {
 
         /// How much larger a photo of this size is drawn now.
         fn raise_scale(&self, width: f32, height: f32) -> f32 {
-            if !crate::photo_hover::raises() {
-                return 1.0;
-            }
-            let most = 1.0 + 2.0 * super::RAISE / width.max(height).max(1.0);
-            1.0 + (most.min(super::MOST_RAISED) - 1.0) * self.raised.get()
+            let by = 2.0 * crate::photo_hover::raise_px() / width.max(height).max(1.0);
+            let most = super::MOST_RAISED * crate::photo_hover::raise_part();
+            1.0 + by.min(most) * self.raised.get()
         }
 
         fn snapshot_hexagon(&self, snapshot: &gtk::Snapshot) {
@@ -1042,6 +1039,7 @@ impl SquareTile {
         }
         let pointed = under && still;
         self.raise(pointed);
+        self.zoom(pointed);
         if pointed != self.has_css_class("pointed") {
             if pointed {
                 self.add_css_class("pointed");
@@ -1102,6 +1100,34 @@ impl SquareTile {
         raising.set_easing(crate::photo_hover::EASING);
         raising.play();
         imp.raising.replace(Some(raising));
+    }
+
+    /// Zoom the photo under the pointer inside its tile, or let it go back.
+    /// The stored picture of a Honeycomb photo has its hexagon in it, so a
+    /// photo that zooms uses the live mask until it is back.
+    fn zoom(&self, pointed: bool) {
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        if pointed && crate::photo_hover::zoom() > 0.0 {
+            self.clear_honeycomb_mask_cached();
+        }
+        let tile = self.downgrade();
+        crate::photo_zoom::point(&picture, pointed, move || {
+            if let Some(tile) = tile.upgrade().filter(|tile| tile.imp().honeycomb.get()) {
+                tile.try_apply_cached_honeycomb_mask();
+            }
+        });
+    }
+
+    fn zoomed(&self) -> bool {
+        self.picture()
+            .is_some_and(|picture| crate::photo_zoom::is_zoomed(&picture))
+    }
+
+    fn picture(&self) -> Option<gtk::Picture> {
+        let frame = self.first_child().and_downcast::<gtk::Overlay>()?;
+        frame.child().and_downcast::<gtk::Picture>()
     }
 
     fn set_raised(&self, level: f32) {
@@ -1233,6 +1259,7 @@ impl SquareTile {
         let picture = frame.child().and_downcast::<gtk::Picture>()?;
         picture
             .paintable()
+            .and_then(crate::photo_zoom::photo_of)
             .filter(|paintable| !blank_picture::is_blank(paintable))
     }
 
@@ -1613,13 +1640,10 @@ impl SquareTile {
             return true;
         }
         self.clear_honeycomb_mask_cached();
-        let Some(frame) = self.first_child().and_downcast::<gtk::Overlay>() else {
+        let Some(picture) = self.picture() else {
             return false;
         };
-        let Some(picture) = frame.child().and_downcast::<gtk::Picture>() else {
-            return false;
-        };
-        picture.set_paintable(Some(paintable));
+        crate::photo_zoom::show(&picture, paintable);
         if picture.has_css_class("missing-thumbnail") {
             picture.remove_css_class("missing-thumbnail");
         }
@@ -2126,6 +2150,9 @@ impl SquareTile {
         let Some(picture) = frame.child().and_downcast::<gtk::Picture>() else {
             return false;
         };
+        if crate::photo_zoom::is_zoomed(&picture) {
+            return false;
+        }
         if !self.imp().honeycomb_mask_cached.get() {
             self.imp()
                 .honeycomb_mask_original
@@ -2215,6 +2242,7 @@ impl SquareTile {
             || !self.is_mapped()
             || !self.imp().visual_loaded.get()
             || self.imp().honeycomb_mask_cached.get()
+            || self.zoomed()
         {
             return false;
         }

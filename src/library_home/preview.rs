@@ -123,7 +123,10 @@ impl Previews {
         let slots = self.slots.borrow();
         let pixels = slots[3 + index].as_ref().map(|s| s.pixels.borrow());
         let texture = pixels.as_deref().map(gtk::gdk::Texture::for_pixbuf);
-        picture.set_paintable(texture.as_ref());
+        match texture {
+            Some(texture) => crate::photo_zoom::show(picture, texture.upcast_ref()),
+            None => picture.set_paintable(gtk::gdk::Paintable::NONE),
+        }
     }
 
     /// Called only on mapped Home frames. Coalesce resizes while each slot
@@ -192,9 +195,8 @@ impl Previews {
                 }
                 if accepted {
                     if let Some(pic) = picture.and_then(|p| p.upgrade()) {
-                        pic.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(
-                            &slot.pixels.borrow(),
-                        )));
+                        let texture = gtk::gdk::Texture::for_pixbuf(&slot.pixels.borrow());
+                        crate::photo_zoom::show(&pic, texture.upcast_ref());
                     } else if let Some(area) = area.upgrade() {
                         area.queue_draw();
                     }

@@ -982,6 +982,7 @@ fn album_tile(
     pin.set_valign(gtk::Align::Start);
     overlay.add_overlay(&pin);
     button.set_child(Some(&overlay));
+    crate::photo_zoom::follow_pointer(&button, &photo);
     button
 }
 
@@ -1035,5 +1036,6 @@ fn photo_tile(
     caption.set_xalign(0.0);
     body.append(&caption);
     button.set_child(Some(&body));
+    crate::photo_zoom::follow_pointer(&button, &photo);
     button
 }

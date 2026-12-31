@@ -466,20 +466,27 @@ mod imp {
                 let (texture, frame) = track.place(index);
                 // The one under the pointer rises, as in the galleries.
                 let pointed = self.motion.borrow().pointed.level(index);
-                let grown = match crate::photo_hover::raises() {
-                    true => RAISE * pointed,
-                    false => 0.0,
-                };
+                let grown = RAISE * crate::photo_hover::raise_part() * pointed;
                 let frame = frame.inset_r(-grown, -grown);
                 match texture {
                     Some(texture) => {
+                        // It zooms inside its frame, which cuts it off.
+                        let zoom = crate::photo_zoom::scale(pointed) - 1.0;
+                        let photo = frame
+                            .inset_r(-frame.width() * zoom / 2.0, -frame.height() * zoom / 2.0);
+                        if zoom > 0.0 {
+                            snapshot.push_clip(&frame);
+                        }
                         with_corners(snapshot, &frame, radius, || {
                             snapshot.append_scaled_texture(
                                 &texture,
                                 gsk::ScalingFilter::Trilinear,
-                                &frame,
+                                &photo,
                             );
                         });
+                        if zoom > 0.0 {
+                            snapshot.pop();
+                        }
                     }
                     None => {
                         with_corners(snapshot, &frame, radius, || {

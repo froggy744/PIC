@@ -783,6 +783,24 @@ fn home_upgrades_hero_and_all_four_card_stand_ins() {
     assert!(ready(), "Home still showing undersized images");
     let bytes = home.previews.hero()[0].read_pixel_bytes();
     assert!(bytes.as_ref().chunks_exact(4).any(|px| px[0] < 30));
+
+    // The mouse over a card zooms its photo, as in the galleries, and a
+    // refresh of the page meanwhile does not stop it (issue #329).
+    let zoomed = |card: &gtk::Picture| crate::photo_zoom::is_zoomed(card);
+    for card in &home.cards {
+        let button = card.ancestor(gtk::Button::static_type()).unwrap();
+        button.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+        assert!(zoomed(card), "the photo ignores the mouse");
+        home.populate(&snapshot);
+        assert!(zoomed(card), "a refresh stopped the zoom");
+        button.unset_state_flags(gtk::StateFlags::PRELIGHT);
+        let start = std::time::Instant::now();
+        while zoomed(card) && start.elapsed() < Duration::from_secs(3) {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!zoomed(card), "stays zoomed");
+    }
     window.close();
     drop(connection);
     std::fs::remove_file(original).unwrap();

@@ -735,6 +735,7 @@ fn album_card(
     content.append(&photo_count);
 
     card.set_child(Some(&content));
+    crate::photo_zoom::follow_pointer(&card, &picture);
     install_album_context_menu(
         &card,
         menu_connection,

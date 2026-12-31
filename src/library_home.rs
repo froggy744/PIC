@@ -803,6 +803,7 @@ impl CinematicHome {
             button.set_tooltip_text(Some(label));
             let navigate = navigate.clone();
             button.connect_clicked(move |_| navigate(destination));
+            crate::photo_zoom::follow_pointer(&button, &picture);
             row.append(&button);
             cards.push(picture);
         }

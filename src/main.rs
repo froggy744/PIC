@@ -33,6 +33,7 @@ mod network_shares;
 mod operation_outcome;
 mod photo_capabilities;
 mod photo_hover;
+mod photo_zoom;
 mod photo_loading;
 mod photo_metadata;
 mod photo_object;

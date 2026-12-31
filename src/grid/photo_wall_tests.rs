@@ -3618,6 +3618,87 @@ fn the_photo_under_the_pointer_rises_only_while_the_gallery_stands_still() {
     window.close();
 }
 
+/// Issue #329: the photo under the pointer zooms by 7 % while its tile, a
+/// rectangle or a hexagon, stays as it is; afterwards nothing is different.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn the_photo_under_the_pointer_zooms_inside_its_tile() {
+    libadwaita::init().unwrap();
+    crate::photo_hover::apply(crate::photo_hover::Effects {
+        motion: crate::photo_hover::Motion::Zoom,
+        size: crate::photo_hover::SIZES[1],
+        shadow: false,
+        outline: false,
+    });
+    // Black, white from x = 150: 50 right of the middle, 53.5 when zoomed.
+    let mut pixels = Vec::new();
+    for _ in 0..200 {
+        for x in 0..200 {
+            let shade = if x < 150 { 0 } else { 255 };
+            pixels.extend([shade, shade, shade, 255]);
+        }
+    }
+    let format = gtk::gdk::MemoryFormat::R8g8b8a8;
+    let pixels = glib::Bytes::from_owned(pixels);
+    let photo = gtk::gdk::MemoryTexture::new(200, 200, format, &pixels, 200 * 4);
+    for honeycomb in [false, true] {
+        let frame = gtk::Overlay::new();
+        let picture = gtk::Picture::for_paintable(&photo);
+        picture.set_content_fit(gtk::ContentFit::Cover);
+        picture.set_can_shrink(true);
+        frame.set_child(Some(&picture));
+        let tile = SquareTile::new(200, 200, &frame);
+        if honeycomb {
+            tile.set_honeycomb(true);
+            tile.set_hex_dimensions(200.0, 200.0, honeycomb::HexEdge::default());
+        }
+        let place = gtk::Fixed::new();
+        place.set_size_request(240, 240);
+        place.put(&tile, 20.0, 20.0);
+        let window = gtk::Window::new();
+        window.set_child(Some(&place));
+        window.present();
+        let wait = |ms| {
+            let end = Instant::now() + std::time::Duration::from_millis(ms);
+            while Instant::now() < end {
+                glib::MainContext::default().iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        let drawn = || {
+            let snapshot = gtk::Snapshot::new();
+            place.snapshot_child(&tile, &snapshot);
+            let area = gtk::graphene::Rect::new(0.0, 0.0, 240.0, 240.0);
+            let node = snapshot.to_node().unwrap();
+            let texture = window.renderer().unwrap().render_texture(&node, Some(&area));
+            let mut pixels = vec![0_u8; 240 * 240 * 4];
+            texture.download(&mut pixels, 240 * 4);
+            pixels
+        };
+        // What the tile covers, whatever the colours in it.
+        let shape = |pixels: &[u8]| -> Vec<bool> {
+            pixels.chunks(4).map(|pixel| pixel[3] > 127).collect()
+        };
+        // Halfway down, where the photo turns white.
+        let edge = |pixels: &[u8]| {
+            let row = &pixels[120 * 240 * 4..121 * 240 * 4];
+            row.chunks(4).position(|pixel| pixel[0] > 127).unwrap() as i32 - 20
+        };
+        wait(300);
+        let before = drawn();
+        assert_eq!(edge(&before), 150, "honeycomb {honeycomb}");
+        tile.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+        wait(900);
+        let zoomed = drawn();
+        assert!((153..=154).contains(&edge(&zoomed)), "honeycomb {honeycomb}: {}", edge(&zoomed));
+        assert!(shape(&zoomed) == shape(&before), "honeycomb {honeycomb}: the tile changed");
+        tile.unset_state_flags(gtk::StateFlags::PRELIGHT);
+        wait(900);
+        assert!(drawn() == before, "honeycomb {honeycomb}: not as it was");
+        window.close();
+    }
+}
+
 /// The first fade of a Grid photo began at GTK's own outline colour, the
 /// text: a dark flash before the grey mark (2026-12-30).
 #[test]
@@ -4877,6 +4958,28 @@ fn a_honeycomb_tile_takes_its_mask_from_the_pixels_in_memory() {
         "no mask was asked for"
     );
     assert_eq!(crate::thumbnail_display::pending_count(), loading, "loaded again");
+
+    // Issue #329: the stored picture has the hexagon in it, so a photo that
+    // zooms is drawn without it, and gets it back afterwards.
+    let mask = tile.current_honeycomb_mask_key().unwrap();
+    let (width, height) = mask.output_size().unwrap();
+    let stored = glib::Bytes::from_owned(vec![200_u8; (width * height * 4) as usize]);
+    honeycomb_raster::cache_insert(mask, stored);
+    tile.release_honeycomb_mask_lookup();
+    assert!(tile.try_apply_cached_honeycomb_mask());
+    crate::photo_hover::apply(crate::photo_hover::Effects {
+        motion: crate::photo_hover::Motion::Zoom,
+        size: crate::photo_hover::SIZES[1],
+        shadow: false,
+        outline: false,
+    });
+    let has_stored = || tile.imp().honeycomb_mask_cached.get();
+    tile.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+    assert!(wait_for_restore(|| !has_stored()), "the hexagon zooms too");
+    tile.queue_cached_honeycomb_mask_source();
+    assert!(!has_stored(), "taken back while it zooms");
+    tile.unset_state_flags(gtk::StateFlags::PRELIGHT);
+    assert!(wait_for_restore(has_stored), "stays on the slow live mask");
     window.destroy();
 }
 

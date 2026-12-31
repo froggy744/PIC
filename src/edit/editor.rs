@@ -1003,7 +1003,8 @@ pub fn build(
     status.set_valign(gtk::Align::End);
     status.set_margin_start(12);
     status.set_margin_bottom(10);
-    status.add_css_class("dim-label");
+    status.add_css_class("osd");
+    status.add_css_class("edit-canvas-message");
     preview_area.add_overlay(&status);
 
     // Names the canvas while it holds the original (`OriginalView`) or stands

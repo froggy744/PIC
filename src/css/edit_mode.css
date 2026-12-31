@@ -275,7 +275,8 @@
   padding: 0 11px;
 }
 
-.edit-original-label {
+.edit-original-label,
+.edit-canvas-message {
   padding: 4px 12px;
   border-radius: 6px;
   font-weight: 600;

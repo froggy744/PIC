@@ -1111,6 +1111,12 @@ impl Gallery {
         }
     }
 
+    /// Whether Escape has a selection to clear: two or more photos, but not
+    /// the ones ticked for a collage.
+    pub fn several_selected(&self) -> bool {
+        !self.collage_selection_mode.get() && self.selection.selection().size() > 1
+    }
+
     /// Folder containing the first photo in the real GTK selection model.
     /// In the continuous Folder view this is the authoritative Ctrl+A scope:
     /// it follows the thumbnail the user actually clicked, not the sidebar's

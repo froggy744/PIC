@@ -79,6 +79,9 @@
                 .borrow()
                 .as_ref()
                 .is_some_and(|entry| !entry.text().is_empty()),
+            several_selected: gallery_keys
+                .as_ref()
+                .is_some_and(|keys| (keys.several_selected)()),
             focus_in_gallery: gallery_keys
                 .as_ref()
                 .is_some_and(|keys| (keys.focus_in_gallery)()),

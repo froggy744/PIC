@@ -4617,8 +4617,13 @@ fn start_photo_export_single(
                 }
                 _ => false,
             });
+        let several_selected: Rc<dyn Fn() -> bool> = {
+            let gallery = gallery.clone();
+            Rc::new(move || gallery.several_selected())
+        };
         gallery_keys_slot.replace(Some(key_dispatch::GalleryKeys {
             focus_in_gallery,
+            several_selected,
             run,
             page_released: Rc::new(move || gallery_for_release.page_key_released()),
         }));

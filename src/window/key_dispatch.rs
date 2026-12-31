@@ -43,6 +43,9 @@ pub(super) struct KeyContext {
     pub(super) search_suggestions_shown: bool,
     /// The search field holds a query (the gallery shows its results).
     pub(super) search_active: bool,
+    /// Several gallery photos are selected (photos ticked for a collage do
+    /// not count: Escape must not drop them).
+    pub(super) several_selected: bool,
     /// Focus is inside the gallery's grid (it moves its own focus with
     /// plain arrows).
     pub(super) focus_in_gallery: bool,
@@ -149,6 +152,8 @@ pub(super) enum KeyCommand {
 pub(super) struct GalleryKeys {
     /// Whether focus is inside the gallery's grid.
     pub(super) focus_in_gallery: Rc<dyn Fn() -> bool>,
+    /// Whether several photos are selected, outside picking for a collage.
+    pub(super) several_selected: Rc<dyn Fn() -> bool>,
     /// Carry out a gallery command for `key`; false when nothing moved, so
     /// the key goes on to the focused widget.
     pub(super) run: Rc<dyn Fn(KeyCommand, Key) -> bool>,
@@ -171,7 +176,8 @@ pub(super) const MOUSE_FORWARD: u32 = 9;
 
 /// What a mouse button press means to the window (issue #275). Back is
 /// Escape everywhere: one press closes one layer (editor, context menu,
-/// viewer, search, Immersive Mode, then the date browser's levels), so the
+/// viewer, a selection of several photos, search, Immersive Mode, then the
+/// date browser's levels), so the
 /// two can never disagree. Only when none is left does Back go further: from
 /// an open album to the Albums page, where Escape stays. Forward retraces the date browser's Back over
 /// the gallery or the date overview; nothing else has a forward step.
@@ -250,6 +256,16 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
     }
     if back && compare {
         return CompareBack;
+    }
+    // A selection of several photos goes before the view it was made in
+    // (issue #330). A dialog or menu over the gallery closes first.
+    if key == Key::Escape
+        && context.several_selected
+        && context.front == Front::Gallery
+        && context.typing != Typing::Text
+        && !context.overlay_open
+    {
+        return ClearSelection;
     }
     // An active search is the next layer: after a click on a result tile
     // focus has left the search field, whose own Escape no longer applies.
@@ -426,6 +442,7 @@ mod tests {
             immersive: false,
             search_suggestions_shown: false,
             search_active: false,
+            several_selected: false,
             focus_in_gallery: false,
             focus_in_sidebar: false,
             help_open: false,
@@ -514,6 +531,57 @@ mod tests {
         );
         assert_ne!(back(&album(Front::Collage)), AlbumsHome);
         assert_ne!(back(&on(Front::Gallery)), AlbumsHome);
+    }
+
+    /// Issue #330: Escape and mouse Back drop a selection of several photos
+    /// before they leave the search, Immersive Mode or the album around it.
+    #[test]
+    fn escape_and_mouse_back_clear_a_selection_of_several_photos() {
+        let selected = KeyContext {
+            several_selected: true,
+            search_active: true,
+            immersive: true,
+            album_open: true,
+            ..on(Front::Gallery)
+        };
+        let dialog = KeyContext {
+            overlay_open: true,
+            ..selected
+        };
+        let menu = KeyContext {
+            context_menu_open: true,
+            ..dialog
+        };
+        let typing = KeyContext {
+            typing: Typing::Text,
+            ..selected
+        };
+        let empty_search = KeyContext {
+            typing: Typing::EmptySearch,
+            search_active: false,
+            ..selected
+        };
+        let viewer = KeyContext {
+            front: Front::Lightbox,
+            ..selected
+        };
+        for (case, context, clears) in [
+            ("the gallery", selected, true),
+            ("an empty search field with focus", empty_search, true),
+            ("a dialog", dialog, false),
+            ("a context menu", menu, false),
+            ("a text field", typing, false),
+            ("the viewer", viewer, false),
+        ] {
+            let escape = key_command(Key::Escape, NONE, &context);
+            assert_eq!(escape == ClearSelection, clears, "Escape: {case}");
+            assert_eq!(mouse_command(MOUSE_BACK, &context), escape, "Back: {case}");
+        }
+        assert_ne!(
+            key_command(Key::BackSpace, NONE, &selected),
+            ClearSelection,
+            "Backspace leaves the selection"
+        );
     }
 
     #[test]

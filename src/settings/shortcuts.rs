@@ -36,7 +36,7 @@ pub(crate) const SHORTCUTS: &[(&str, &[Row])] = &[
             ("Paste edits", "<Control>v"),
             ("Rate (0 clears the rating)", "0...5"),
             ("Select all", "<Control>a"),
-            ("Clear the selection", "<Control>d"),
+            ("Clear the selection", "Escape <Control>d"),
             ("Move between photos", "Left Right Up Down"),
             ("Move a page", "Page_Up Page_Down"),
             ("First or last photo of the folder", "Home End"),

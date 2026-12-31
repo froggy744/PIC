@@ -453,7 +453,7 @@ pub use browse_scope::{BrowseScope, BrowseSnapshot, Destination, HistoryKind, Ra
 mod database_snapshot;
 mod collages;
 pub use collages::{
-    collage, collage_count, collages, delete_collage, history_draft_count, history_drafts, save_collage, CollageKey, SavedCollage,
+    collage, collage_count, collages, delete_collage, draft_of_photo, draft_photo_id, history_draft_count, history_drafts, draft_name, photo_name, save_collage, CollageKey, SavedCollage,
 };
 pub mod files_choice;
 pub use files_choice::FilesChoice;

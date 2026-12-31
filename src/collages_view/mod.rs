@@ -4,6 +4,7 @@
 mod card;
 mod cards;
 mod history;
+mod menu;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,7 +17,7 @@ use rusqlite::Connection;
 use crate::db::{self, CollageKey};
 
 use cards::CollageCards;
-pub use history::HistoryCollages;
+pub use history::{history_photos, HistoryCollages};
 
 /// From a card's outside to its picture: its padding and the grid's own.
 const CARD_INSET: i32 = 11;

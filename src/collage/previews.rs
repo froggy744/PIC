@@ -53,22 +53,37 @@ impl CollagePreview {
         self.file_in(&directory()?)
     }
 
+    /// The preview in the cache as it is, without drawing: the collage's
+    /// own, or else its last one. The flag says whether it is up to date.
+    pub fn stored(&self) -> (Option<PathBuf>, bool) {
+        let Ok(directory) = directory() else {
+            return (None, false);
+        };
+        let file = directory.join(&self.name);
+        if file.is_file() {
+            return (Some(file), true);
+        }
+        (self.older_in(&directory).pop(), false)
+    }
+
+    /// The previews this collage had before it changed.
+    fn older_in(&self, directory: &Path) -> Vec<PathBuf> {
+        (std::fs::read_dir(directory).into_iter().flatten().flatten())
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(&self.prefix) && name.ends_with(".jpg")
+            })
+            .map(|entry| entry.path())
+            .collect()
+    }
+
     fn file_in(&self, directory: &Path) -> Result<PathBuf> {
         let file = directory.join(&self.name);
         if file.is_file() {
             return Ok(file);
         }
         std::fs::create_dir_all(directory)?;
-        let older = || -> Vec<PathBuf> {
-            (std::fs::read_dir(directory).into_iter().flatten().flatten())
-                .filter(|entry| {
-                    let name = entry.file_name();
-                    let name = name.to_string_lossy();
-                    name.starts_with(&self.prefix) && name.ends_with(".jpg")
-                })
-                .map(|entry| entry.path())
-                .collect()
-        };
         let partial = directory.join(format!("{}.{}", self.name, std::process::id()));
         let options = ExportOptions {
             max_edge: LONG_EDGE,
@@ -77,9 +92,9 @@ impl CollagePreview {
         };
         if let Err(error) = export(&self.project, &partial, &options, &Default::default()) {
             let _ = std::fs::remove_file(&partial);
-            return older().pop().ok_or(error);
+            return self.older_in(directory).pop().ok_or(error);
         }
-        for path in older() {
+        for path in self.older_in(directory) {
             let _ = std::fs::remove_file(path);
         }
         std::fs::rename(&partial, &file)?;

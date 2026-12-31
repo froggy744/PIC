@@ -1,28 +1,25 @@
-//! Collages as cards: a click opens one for editing, the menu duplicates,
-//! shows or deletes it. The Collages page and History list them with this.
+//! Collages as cards: a click opens one for editing, a right click its menu.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use adw::prelude::*;
 use gtk4 as gtk;
+use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use libadwaita as adw;
 use rusqlite::Connection;
 
+use super::menu::CollageMenu;
 use super::{card, CollageActions};
 use crate::collage::CollagePreview;
-use crate::db::{self, CollageKey, SavedCollage};
-use crate::right_click_menu::RightClickMenu;
+use crate::db::SavedCollage;
 
 const PICTURE_SIZE: (i32, i32) = (240, 180);
-const ROW_PICTURE_SIZE: (i32, i32) = (160, 120);
 const PER_LINE: u32 = 12;
 
 pub(super) struct CollageCards {
     pub(super) root: gtk::FlowBox,
     connection: Rc<RefCell<Connection>>,
     actions: CollageActions,
-    picture_size: Cell<(i32, i32)>,
+    menu: CollageMenu,
     /// Previews still loading for an older list stop when this moves on.
     listing: Cell<u64>,
 }
@@ -39,9 +36,9 @@ impl CollageCards {
         root.set_row_spacing(24);
         Rc::new(Self {
             root,
+            menu: CollageMenu::new(connection.clone(), actions.clone()),
             connection,
             actions,
-            picture_size: Cell::new(PICTURE_SIZE),
             listing: Cell::new(0),
         })
     }
@@ -57,29 +54,10 @@ impl CollageCards {
         })
     }
 
-    /// Smaller cards in one row, however many there are.
-    pub(super) fn fill_row(self: &Rc<Self>, collages: Vec<SavedCollage>) {
-        let count = collages.len().max(1) as u32;
-        self.root.set_max_children_per_line(count);
-        self.root.set_min_children_per_line(count);
-        self.list(collages, ROW_PICTURE_SIZE);
-    }
-
     pub(super) fn fill(self: &Rc<Self>, collages: Vec<SavedCollage>) {
-        self.root.set_min_children_per_line(0);
-        self.root.set_max_children_per_line(PER_LINE);
-        self.list(collages, PICTURE_SIZE);
-    }
-
-    pub(super) fn clear(&self) {
-        self.listing.set(self.listing.get() + 1);
         self.root.remove_all();
-    }
-
-    fn list(self: &Rc<Self>, collages: Vec<SavedCollage>, picture_size: (i32, i32)) {
-        self.clear();
-        self.picture_size.set(picture_size);
-        let listing = self.listing.get();
+        let listing = self.listing.get() + 1;
+        self.listing.set(listing);
         let connection = self.connection.borrow();
         let mut previews = Vec::new();
         for collage in collages {
@@ -123,7 +101,7 @@ impl CollageCards {
         let frame = gtk::Overlay::new();
         frame.add_css_class("collage-picture");
         frame.set_overflow(gtk::Overflow::Hidden);
-        let (width, height) = self.picture_size.get();
+        let (width, height) = PICTURE_SIZE;
         frame.set_size_request(width, height);
         frame.set_child(Some(&placeholder));
         frame.add_overlay(&picture);
@@ -179,15 +157,7 @@ impl CollageCards {
             let (Some(cards), Some(parent)) = (cards.upgrade(), parent.upgrade()) else {
                 return;
             };
-            let popover = gtk::Popover::new();
-            popover.set_has_arrow(false);
-            cards.fill_menu(&popover, &collage);
-            popover.set_parent(&parent);
-            if let Some((x, y)) = point {
-                popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            }
-            popover.connect_closed(crate::closed_popover::free);
-            popover.popup();
+            cards.menu.popup(parent.upcast_ref(), point, &collage);
         });
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_SECONDARY);
@@ -206,72 +176,5 @@ impl CollageCards {
             })),
         ));
         button.add_controller(keys);
-    }
-
-    fn fill_menu(self: &Rc<Self>, popover: &gtk::Popover, collage: &SavedCollage) {
-        let menu = RightClickMenu::fill(popover);
-        let key = collage.key;
-        let cards = Rc::downgrade(self);
-        let item = |label: &str, action: fn(&Rc<CollageCards>, &SavedCollage)| {
-            let (cards, collage) = (cards.clone(), collage.clone());
-            menu.item(label, move || {
-                if let Some(cards) = cards.upgrade() {
-                    action(&cards, &collage);
-                }
-            });
-        };
-        item("Edit Collage", |cards, collage| {
-            (cards.actions.open)(collage.key)
-        });
-        item("Duplicate", |cards, collage| {
-            let saved = db::save_collage(&cards.connection.borrow(), None, &collage.draft);
-            cards.show_change(saved.map(|_| ()), "Could not duplicate the collage");
-        });
-        if matches!(key, CollageKey::Exported(_)) {
-            item("Show in Folder", |_, collage| {
-                if let Some(path) = &collage.picture {
-                    crate::platform::reveal_file(&gio::File::for_path(path));
-                }
-            });
-        }
-        menu.separator();
-        item("Delete Collage…", Self::confirm_delete);
-    }
-
-    fn confirm_delete(self: &Rc<Self>, collage: &SavedCollage) {
-        let dialog = adw::AlertDialog::new(
-            Some("Delete Collage?"),
-            Some(match collage.key {
-                CollageKey::Exported(_) => "You can no longer edit this collage. The exported picture and the photos in it stay in your library.",
-                CollageKey::Draft(_) => "This collage was not exported. The photos in it stay in your library.",
-            }),
-        );
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("delete", "Delete Collage");
-        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
-        let (cards, key) = (Rc::downgrade(self), collage.key);
-        dialog.choose(
-            Some(&self.root),
-            None::<&gio::Cancellable>,
-            move |response| {
-                let Some(cards) = cards.upgrade().filter(|_| response == "delete") else {
-                    return;
-                };
-                let deleted = db::delete_collage(&cards.connection.borrow(), key);
-                cards.show_change(deleted, "Could not delete the collage");
-            },
-        );
-    }
-
-    fn show_change(self: &Rc<Self>, result: anyhow::Result<()>, failure: &str) {
-        if let Err(error) = result {
-            let dialog = adw::AlertDialog::new(Some(failure), Some(&error.to_string()));
-            dialog.add_response("close", "Close");
-            dialog.present(Some(&self.root));
-            return;
-        }
-        (self.actions.changed)();
     }
 }

@@ -601,6 +601,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         })
     };
 
+    let history_collages_slot: Rc<RefCell<Option<Rc<crate::collages_view::HistoryCollages>>>> =
+        Rc::default();
     let gallery_started = Instant::now();
     let gallery = Rc::new(grid::Gallery::new(
         &[],
@@ -611,6 +613,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             if front_for_grid_selection.gallery_covered() {
                 return;
             }
+            // A collage without a file has nothing to say or do there.
+            let photo = photo.filter(|photo| photo.collage_draft().is_none());
             info_for_grid.show_gallery_focus(photo.as_ref());
             properties_for_grid_selection.show_photo(PropertiesSurface::Gallery, photo.as_ref());
         },
@@ -622,7 +626,17 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             let connection = connection.clone();
             let open_edit = open_edit.clone();
             let open_collage = open_collage.clone();
+            let history_collages = history_collages_slot.clone();
             move |photos, selected_index, source| {
+                if let Some(draft) =
+                    photos.get(selected_index).and_then(|photo| photo.collage_draft())
+                {
+                    let collages = history_collages.borrow().clone();
+                    if let Some(collages) = collages {
+                        collages.open(draft);
+                    }
+                    return;
+                }
                 if filter.get() == sidebar::SidebarFilter::History
                     && search_text.borrow().is_empty()
                 {
@@ -651,7 +665,15 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         },
         {
             let action_context = action_context.clone();
+            let history_collages = history_collages_slot.clone();
             move |photo, anchor, x, y| {
+                if let Some(draft) = photo.collage_draft() {
+                    let collages = history_collages.borrow().clone();
+                    if let Some(collages) = collages {
+                        collages.show_menu(draft, &anchor, x, y);
+                    }
+                    return;
+                }
                 show_photo_context_menu(photo, anchor, action_context.clone(), x, y);
             }
         },
@@ -1706,21 +1728,32 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let open_saved_collage_slot: Rc<RefCell<Option<Rc<dyn Fn(db::CollageKey)>>>> = Rc::default();
     let collages_page_slot: Rc<RefCell<Option<Rc<crate::collages_view::CollagesPage>>>> =
         Rc::default();
+    let list_history: Rc<dyn Fn()> = {
+        // The gallery itself holds the collages that call this.
+        let (connection, gallery) = (connection.clone(), Rc::downgrade(&gallery));
+        let (filter, search_text, sort) = (filter.clone(), search_text.clone(), sort.clone());
+        Rc::new(move || {
+            let Some(gallery) = gallery.upgrade() else {
+                return;
+            };
+            if filter.get() == sidebar::SidebarFilter::History && search_text.borrow().is_empty() {
+                refresh_history_kind(&connection, sort.get(), &gallery, gallery.scroll_position());
+            }
+        })
+    };
     // A collage was made, changed or deleted: recount, and list them again
     // where they are on screen.
     let collages_changed: Rc<dyn Fn()> = {
         let sidebar_selection = sidebar_selection_slot.clone();
-        let (connection, gallery) = (connection.clone(), gallery.clone());
-        let (filter, search_text, sort) = (filter.clone(), search_text.clone(), sort.clone());
+        let connection = connection.clone();
         let page = collages_page_slot.clone();
+        let list_history = list_history.clone();
         Rc::new(move || {
             recount_library(&sidebar_selection, &connection);
             if let Some(page) = page.borrow().as_ref() {
                 page.refresh();
             }
-            if filter.get() == sidebar::SidebarFilter::History && search_text.borrow().is_empty() {
-                refresh_history_kind(&connection, sort.get(), &gallery, gallery.scroll_position());
-            }
+            list_history();
         })
     };
     let collage_actions = crate::collages_view::CollageActions {
@@ -1742,7 +1775,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let history_collages = crate::collages_view::HistoryCollages::new(
         connection.clone(),
         collage_actions.clone(),
+        list_history,
     );
+    history_collages_slot.replace(Some(history_collages.clone()));
     let photo_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     photo_page.set_hexpand(true);
     photo_page.set_vexpand(true);
@@ -1774,7 +1809,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 gallery.set_selected_photo_ids(&extras);
             }
         }));
-        let history_cards = history_collages.root.clone();
         photo_page.append(&history_switch::build(Rc::new(move |kind: db::HistoryKind| {
             let previous = db::HistoryKind::from_key(
                 &db::setting(&connection.borrow(), db::browse_scope::HISTORY_KIND_SETTING)
@@ -1796,19 +1830,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             // The switch is shown only in History without a search.
             let scroll_y = scrolled.borrow().get(&kind).copied().unwrap_or(0.0);
             refresh_history_kind(&connection, sort.get(), &gallery, scroll_y);
-        }), {
-            let grid = grid_overlay.clone();
-            Rc::new(move |state| {
-                let cards = state.map_or(photo_list::HistoryCards::Off, |state| state.cards());
-                match cards {
-                    photo_list::HistoryCards::Off => history_collages.hide(),
-                    photo_list::HistoryCards::Row => history_collages.show_row(),
-                    photo_list::HistoryCards::Page => history_collages.show_page(),
-                }
-                grid.set_visible(cards != photo_list::HistoryCards::Page);
-            })
-        }));
-        photo_page.append(&history_cards);
+        }), Rc::new(move || history_collages.draw_previews())));
     }
     photo_page.append(&grid_overlay);
 

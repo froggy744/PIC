@@ -90,6 +90,7 @@ fn install_photo_drag(
             let ids = selected_positions(&selection)
                 .into_iter()
                 .filter_map(|position| selection.item(position).and_downcast::<PhotoObject>())
+                .filter(|photo| photo.collage_draft().is_none())
                 .map(|photo| photo.id_direct())
                 .collect::<Vec<_>>();
             (!ids.is_empty())

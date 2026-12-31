@@ -23,6 +23,38 @@ pub struct SavedCollage {
     pub picture: Option<PathBuf>,
 }
 
+/// History lists a collage that was never exported among its photos. It has no
+/// `photos` row, so it goes by an id no other photo has: catalogued ones are
+/// positive, files opened from outside the library count down from -1.
+const DRAFT_PHOTOS: i64 = -(1 << 40);
+
+pub fn draft_photo_id(draft: i64) -> i64 {
+    DRAFT_PHOTOS - draft
+}
+
+/// The `collage_drafts` row behind a photo of History, if it is one.
+pub fn draft_of_photo(photo_id: i64) -> Option<i64> {
+    (photo_id < DRAFT_PHOTOS).then(|| DRAFT_PHOTOS - photo_id)
+}
+
+/// What a photo is called: its file's name, or a collage's date while it has
+/// no file.
+pub fn photo_name(id: i64, path: &str, edited_at: i64) -> String {
+    match draft_of_photo(id) {
+        Some(_) => draft_name(edited_at),
+        None => crate::source::filename(path),
+    }
+}
+
+/// A collage that was never exported goes by the day it last changed.
+pub fn draft_name(updated_at: i64) -> String {
+    let date = chrono::DateTime::from_timestamp_millis(updated_at)
+        .map(|date| date.with_timezone(&chrono::Local).format("%-d %b %Y"))
+        .map(|date| date.to_string())
+        .unwrap_or_default();
+    format!("Collage of {date}")
+}
+
 /// Add what an older library lacks. PIC used to remember only the last
 /// collage, without saying where it is stored: it becomes a draft.
 pub(super) fn migrate(connection: &Connection) -> Result<()> {
@@ -105,8 +137,8 @@ pub fn collage_count(connection: &Connection) -> Result<i64> {
     )?)
 }
 
-/// The collages History shows beside its photos, the last changed first: the
-/// ones that were never exported. An exported one is a photo there.
+/// The collages without a picture that History shows among its photos, the
+/// last changed first: the ones that were never exported.
 pub fn history_drafts(connection: &Connection) -> Result<Vec<SavedCollage>> {
     let mut statement = connection.prepare(
         "SELECT id, draft, updated_at FROM collage_drafts
@@ -221,6 +253,17 @@ mod tests {
             .collect();
         assert_eq!(collage_count(connection).unwrap(), keys.len() as i64);
         keys
+    }
+
+    #[test]
+    fn a_draft_in_history_is_told_apart_from_every_photo() {
+        assert_eq!(draft_of_photo(draft_photo_id(1)), Some(1));
+        assert_eq!(draft_of_photo(draft_photo_id(90)), Some(90));
+        // In the library, and opened from outside it.
+        assert_eq!(draft_of_photo(1), None);
+        assert_eq!(draft_of_photo(-1), None);
+        assert_eq!(photo_name(1, "/a/b.jpg", 0), "b.jpg");
+        assert!(photo_name(draft_photo_id(1), "/cache/x.jpg", 0).starts_with("Collage of "));
     }
 
     #[test]

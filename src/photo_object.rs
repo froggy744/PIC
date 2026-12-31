@@ -356,6 +356,11 @@ impl PhotoObject {
         self.id() < 0
     }
 
+    /// The collage History shows as this photo while it was never exported.
+    pub fn collage_draft(&self) -> Option<i64> {
+        crate::db::draft_of_photo(self.id_direct())
+    }
+
     pub fn from_photo(photo: &Photo) -> Self {
         let object: Self = glib::Object::new();
         object.set_from_photo(photo);
@@ -396,7 +401,8 @@ impl PhotoObject {
         let imp = self.imp();
         imp.id.set(photo.id);
         *imp.path.borrow_mut() = photo.path.clone();
-        *imp.filename.borrow_mut() = crate::source::filename(&photo.path);
+        *imp.filename.borrow_mut() =
+            crate::db::photo_name(photo.id, &photo.path, photo.edited_at);
         *imp.history_caption.borrow_mut() = photo.history_caption.clone();
         imp.section.set(photo.section);
         imp.edited_at.set(photo.edited_at);

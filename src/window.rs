@@ -48,7 +48,6 @@ use collection_navigation_widgets::{CollectionNavigation, CollectionNavigationPa
 mod activity;
 mod damaged_photos;
 mod missing_photos;
-pub(crate) use metadata_panel::wheel_scrolls_sideways;
 pub(crate) use activity::OperationKind;
 mod failure_actions;
 mod history_switch;

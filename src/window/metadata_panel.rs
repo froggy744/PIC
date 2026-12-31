@@ -1859,7 +1859,7 @@ fn filter_strip_scrolling(scroll: &gtk::ScrolledWindow) {
 
 /// Turn a vertical mouse wheel over `scroll` into sideways movement while it
 /// overflows.
-pub(crate) fn wheel_scrolls_sideways(scroll: &gtk::ScrolledWindow) {
+fn wheel_scrolls_sideways(scroll: &gtk::ScrolledWindow) {
     let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
     wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = scroll.downgrade();

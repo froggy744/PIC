@@ -1,7 +1,7 @@
 //! What a card on the Collages page says. Pure.
 use chrono::{DateTime, Local};
 
-use crate::db::SavedCollage;
+use crate::db::{draft_name, SavedCollage};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CardText {
@@ -30,7 +30,7 @@ pub(super) fn card_text(collage: &SavedCollage, photos: usize) -> CardText {
             details: format!("{photos}  ·  {date}"),
         },
         None => CardText {
-            title: format!("Collage of {date}"),
+            title: draft_name(collage.updated_at),
             details: format!("{photos}  ·  Not exported"),
         },
     }

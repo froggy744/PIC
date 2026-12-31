@@ -1130,6 +1130,8 @@ impl Gallery {
             .map(|photo| photo.folder_id())
     }
 
+    /// Without the collages History shows while they have no file: nothing
+    /// that is done to photos applies to them.
     pub fn selected_photo_ids(&self, fallback_id: Option<i64>) -> Vec<i64> {
         if self.collage_selection_mode.get() {
             return self.collage_selected_ids.borrow().iter().copied().collect();
@@ -1143,6 +1145,7 @@ impl Gallery {
                     .filter_map(|position| {
                         self.current_photos.borrow().get(position as usize).cloned()
                     })
+                    .filter(|photo| photo.collage_draft().is_none())
                     .map(|photo| photo.id_direct()),
             );
         }
@@ -1182,18 +1185,7 @@ impl Gallery {
 
     /// Lightweight sample for the selection strip; never decode thousands of photos.
     pub fn selected_photo_preview(&self, limit: usize) -> (usize, Vec<PhotoObject>) {
-        let selection = self.selection.selection();
-        let count = selection.size() as usize;
-        let mut preview = Vec::with_capacity(count.min(limit));
-        if let Some((iter, first)) = gtk::BitsetIter::init_first(&selection) {
-            let photos = self.current_photos.borrow();
-            for index in std::iter::once(first).chain(iter).take(limit) {
-                if let Some(photo) = photos.get(index as usize) {
-                    preview.push(photo.clone());
-                }
-            }
-        }
-        (count, preview)
+        selection_sample(&self.selection, &self.current_photos.borrow(), limit)
     }
 
     /// Update the selection-mode InfoBar once per main-loop turn. The snapshot
@@ -1216,17 +1208,8 @@ impl Gallery {
             let queued = queued.clone();
             glib::idle_add_local_once(move || {
                 queued.set(false);
-                let selected = selection.selection();
-                let count = selected.size() as usize;
-                let mut preview = Vec::with_capacity(count.min(limit));
-                if let Some((iter, first)) = gtk::BitsetIter::init_first(&selected) {
-                    let photos = current_photos.borrow();
-                    for index in std::iter::once(first).chain(iter).take(limit) {
-                        if let Some(photo) = photos.get(index as usize) {
-                            preview.push(photo.clone());
-                        }
-                    }
-                }
+                let (count, preview) =
+                    selection_sample(&selection, &current_photos.borrow(), limit);
                 changed(count, preview);
             });
         });
@@ -1420,9 +1403,39 @@ impl Gallery {
         self.scroll_to_folder(folder_id, folder_path)
     }
 
+    /// The photos shown, without the collages History has no file for.
     pub fn photo_objects(&self) -> Vec<PhotoObject> {
-        self.current_photos.borrow().clone()
+        let mut photos = self.current_photos.borrow().clone();
+        photos.retain(|photo| photo.collage_draft().is_none());
+        photos
     }
+}
+
+/// How many photos are selected, and the first `limit` of them.
+fn selection_sample(
+    selection: &gtk::MultiSelection,
+    photos: &[PhotoObject],
+    limit: usize,
+) -> (usize, Vec<PhotoObject>) {
+    let selected = selection.selection();
+    let drafts = (photos.iter().enumerate())
+        .filter(|(index, photo)| {
+            photo.collage_draft().is_some() && selected.contains(*index as u32)
+        })
+        .count();
+    let count = selected.size() as usize - drafts;
+    let mut sample = Vec::with_capacity(count.min(limit));
+    if let Some((iter, first)) = gtk::BitsetIter::init_first(&selected) {
+        sample.extend(
+            std::iter::once(first)
+                .chain(iter)
+                .filter_map(|index| photos.get(index as usize))
+                .filter(|photo| photo.collage_draft().is_none())
+                .take(limit)
+                .cloned(),
+        );
+    }
+    (count, sample)
 }
 
 #[cfg(test)]

@@ -261,9 +261,9 @@ impl SortKey {
             // Photos added together keep their import order.
             SortField::DateAdded => Primary::Number(Some((i128::from(photo.added_at), photo.id))),
             SortField::Rating => number(i64::from(photo.rating)),
-            SortField::Name => {
-                Primary::Text(Some(crate::source::filename(photo.path).to_lowercase()))
-            }
+            SortField::Name => Primary::Text(Some(
+                db::photo_name(photo.id, photo.path, photo.edited_at).to_lowercase(),
+            )),
             SortField::FileSize => {
                 Primary::Number(photo.size_bytes.map(|size| (i128::from(size), 0)))
             }

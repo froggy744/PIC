@@ -1,3 +1,5 @@
+use super::honeycomb::HexEdge;
+use gtk4::cairo;
 use image::RgbaImage;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,8 +24,7 @@ pub(super) struct MaskCacheKey {
     pub(super) tile_width: u32,
     pub(super) tile_height: u32,
     pub(super) scale_factor: u32,
-    /// Separator stroke in logical pixels, cut out of the hexagon's rim.
-    pub(super) separator: u32,
+    pub(super) edge: HexEdge,
     render_width: u32,
     render_height: u32,
     crop_x: i32,
@@ -39,7 +40,7 @@ impl MaskCacheKey {
         tile_width: u32,
         tile_height: u32,
         scale_factor: u32,
-        separator: u32,
+        edge: HexEdge,
     ) -> Option<Self> {
         let (render_width, render_height, crop_x, crop_y) =
             gtk_cover_geometry(source_width, source_height, tile_width, tile_height)?;
@@ -52,7 +53,7 @@ impl MaskCacheKey {
             tile_width,
             tile_height,
             scale_factor,
-            separator,
+            edge,
             render_width,
             render_height,
             crop_x,
@@ -176,7 +177,8 @@ type Queue = Arc<(Mutex<QueueState>, Condvar)>;
 static MASK_CACHE: OnceLock<Mutex<MaskCache>> = OnceLock::new();
 static MASK_QUEUE: OnceLock<Queue> = OnceLock::new();
 static MASK_CURRENT_GENERATION: AtomicU64 = AtomicU64::new(0);
-static MASK_VIEW_GEOMETRY: OnceLock<Mutex<Option<(bool, i32, i32, i32, u32)>>> = OnceLock::new();
+static MASK_VIEW_GEOMETRY: OnceLock<Mutex<Option<(bool, i32, i32, i32, HexEdge)>>> =
+    OnceLock::new();
 static MASK_WORKERS_STARTED: AtomicBool = AtomicBool::new(false);
 static MASK_HITS: AtomicU64 = AtomicU64::new(0);
 static MASK_MISSES: AtomicU64 = AtomicU64::new(0);
@@ -265,13 +267,13 @@ pub(super) fn update_view_geometry(
     width: i32,
     height: i32,
     scale: i32,
-    separator: u32,
+    edge: HexEdge,
 ) -> u64 {
     let geometry = MASK_VIEW_GEOMETRY.get_or_init(|| Mutex::new(None));
     let Ok(mut previous) = geometry.lock() else {
         return current_generation();
     };
-    let current = (enabled, width, height, scale, separator);
+    let current = (enabled, width, height, scale, edge);
     if previous.as_ref() != Some(&current) {
         *previous = Some(current);
         let generation = MASK_CURRENT_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
@@ -494,7 +496,7 @@ fn mask_worker(queue: Queue) {
             job.key.tile_width,
             job.key.tile_height,
             job.key.scale_factor,
-            job.key.separator,
+            job.key.edge,
         );
         let worker_us = started.elapsed().as_micros() as u64;
         MASK_WORKER_US.fetch_add(worker_us, Ordering::Relaxed);
@@ -688,9 +690,8 @@ fn gtk_cover_geometry(
 }
 
 /// Produce the `GtkPicture(ContentFit::Cover)` result clipped by the same
-/// pointy-top hexagon used by the live Honeycomb snapshot path. Sampling uses
-/// bilinear filtering in source texel coordinates; mask coverage is estimated
-/// with an 8x8 grid per output pixel for antialiased edges.
+/// hexagon as the live Honeycomb snapshot path (`honeycomb::trace`). Sampling
+/// uses bilinear filtering in source texel coordinates.
 pub(super) fn rasterize_hex_cover(
     source: &[u8],
     src_w: u32,
@@ -698,7 +699,7 @@ pub(super) fn rasterize_hex_cover(
     tile_w: u32,
     tile_h: u32,
     scale_factor: u32,
-    separator: u32,
+    edge: HexEdge,
 ) -> Option<RgbaImage> {
     let expected_len = (src_w as usize)
         .checked_mul(src_h as usize)?
@@ -717,11 +718,9 @@ pub(super) fn rasterize_hex_cover(
     let out_w = tile_w.checked_mul(scale_factor)?;
     let out_h = tile_h.checked_mul(scale_factor)?;
     let mut output = RgbaImage::new(out_w, out_h);
-    let sample_count = (COVERAGE_SAMPLE_GRID * COVERAGE_SAMPLE_GRID) as f64;
     // The hexagon coverage only depends on the tile geometry, never on the
-    // photo. Computing it once per geometry instead of once per photo removes
-    // 64 point-in-hex tests from every output pixel of every rasterisation.
-    let coverage = hex_coverage_map(tile_w, tile_h, scale_factor, separator)?;
+    // photo, so it is drawn once per geometry instead of once per photo.
+    let coverage = hex_coverage_map(tile_w, tile_h, scale_factor, edge)?;
 
     // Resampling the photo into the tile geometry is the expensive part of a
     // rasterisation. A direct area-average sampler over the source footprint
@@ -757,9 +756,9 @@ pub(super) fn rasterize_hex_cover(
             let mut px = 0usize;
             while px < out_width {
                 let covered = coverage_row[px];
-                if covered as u32 == COVERAGE_FULL {
+                if covered == u8::MAX {
                     let mut run_end = px + 1;
-                    while run_end < out_width && coverage_row[run_end] as u32 == COVERAGE_FULL {
+                    while run_end < out_width && coverage_row[run_end] == u8::MAX {
                         run_end += 1;
                     }
                     let destination = row_start + px;
@@ -774,7 +773,7 @@ pub(super) fn rasterize_hex_cover(
                 pixel.copy_from_slice(
                     &cover_buffer[source_row_start + px * 4..source_row_start + px * 4 + 4],
                 );
-                let alpha = ((pixel[3] as f64 * covered as f64 / sample_count).round()) as u8;
+                let alpha = ((pixel[3] as f64 * covered as f64 / 255.0).round()) as u8;
                 pixel[3] = alpha;
                 px += 1;
             }
@@ -853,18 +852,14 @@ fn resample_cover(
     output
 }
 
-const COVERAGE_SAMPLE_GRID: u32 = 8;
-const COVERAGE_FULL: u32 = COVERAGE_SAMPLE_GRID * COVERAGE_SAMPLE_GRID;
 const COVERAGE_CACHE_ENTRIES: usize = 8;
 
-type CoverageKey = (u32, u32, u32, u32);
+type CoverageKey = (u32, u32, u32, HexEdge);
 
 /// Per-pixel hexagon coverage for one tile geometry.
 ///
-/// `coverage` holds the 8x8 supersampled sample count per output pixel and
-/// `full_spans` the horizontal run of pixels that are completely inside the
-/// hexagon. The run lets a rasterisation copy whole rows instead of
-/// recomputing every pixel.
+/// `coverage` holds the alpha per output pixel. A run of 255 lets a
+/// rasterisation copy whole rows instead of recomputing every pixel.
 #[derive(Clone)]
 struct HexCoverage {
     coverage: Vec<u8>,
@@ -886,22 +881,18 @@ fn coverage_cache() -> &'static Mutex<CoverageCache> {
 /// Antialiased hexagon coverage per output pixel for one tile geometry.
 ///
 /// The map is shared by every photo rendered at that geometry, so a Honeycomb
-/// grid only pays the 8x8 supersampling cost once per zoom level instead of
-/// once per tile.
-///
-/// `separator` cuts a band of that width (in logical pixels) centred on the
-/// hexagon's edge, so half of it lies inside: the gap between photos shows
-/// the gallery background without a separate per-tile border pass.
+/// grid only draws it once per zoom level instead of once per tile. The
+/// separator is left out of it, so the gap between photos shows the gallery
+/// background without a separate per-tile border pass.
 fn hex_coverage_map(
     tile_w: u32,
     tile_h: u32,
     scale_factor: u32,
-    separator: u32,
+    edge: HexEdge,
 ) -> Option<Arc<HexCoverage>> {
     let out_w = tile_w.checked_mul(scale_factor)?;
     let out_h = tile_h.checked_mul(scale_factor)?;
-    let key = (tile_w, tile_h, scale_factor, separator);
-    let inset = separator as f64 / 2.0;
+    let key = (tile_w, tile_h, scale_factor, edge);
     if let Ok(mut cache) = coverage_cache().lock() {
         if let Some(index) = cache.entries.iter().position(|(entry, _)| *entry == key) {
             let entry = cache.entries.remove(index)?;
@@ -911,28 +902,28 @@ fn hex_coverage_map(
         }
     }
 
-    let sample_grid = COVERAGE_SAMPLE_GRID;
-    let vertices = super::honeycomb::vertices(tile_w as f64, tile_h as f64);
-    let mut map = vec![0u8; (out_w as usize) * (out_h as usize)];
-    for py in 0..out_h {
-        for px in 0..out_w {
-            let mut covered = 0u8;
-            for sy in 0..sample_grid {
-                for sx in 0..sample_grid {
-                    let x =
-                        (px as f64 + (sx as f64 + 0.5) / sample_grid as f64) / scale_factor as f64;
-                    let y =
-                        (py as f64 + (sy as f64 + 0.5) / sample_grid as f64) / scale_factor as f64;
-                    if point_in_hex(&vertices, x, y)
-                        && (inset <= 0.0 || edge_distance(&vertices, x, y) >= inset)
-                    {
-                        covered = covered.saturating_add(1);
-                    }
-                }
-            }
-            map[(py * out_w + px) as usize] = covered;
-        }
+    let (width, height) = (i32::try_from(out_w).ok()?, i32::try_from(out_h).ok()?);
+    let mut surface = cairo::ImageSurface::create(cairo::Format::A8, width, height).ok()?;
+    {
+        let cr = cairo::Context::new(&surface).ok()?;
+        cr.scale(f64::from(scale_factor), f64::from(scale_factor));
+        super::honeycomb::trace(
+            &cr,
+            f64::from(tile_w),
+            f64::from(tile_h),
+            edge,
+            f64::from(edge.separator) / 2.0,
+        );
+        cr.fill().ok()?;
     }
+    let stride = surface.stride() as usize;
+    let map = surface
+        .data()
+        .ok()?
+        .chunks_exact(stride)
+        .flat_map(|row| &row[..out_w as usize])
+        .copied()
+        .collect();
     let map = Arc::new(HexCoverage { coverage: map });
     if let Ok(mut cache) = coverage_cache().lock() {
         cache.entries.push_back((key, map.clone()));
@@ -943,42 +934,42 @@ fn hex_coverage_map(
     Some(map)
 }
 
-/// Distance from (x, y) to the nearest edge line of a convex hexagon.
-pub(super) fn edge_distance(vertices: &[(f64, f64); 6], x: f64, y: f64) -> f64 {
-    let mut nearest = f64::INFINITY;
-    let mut previous = vertices.len() - 1;
-    for current in 0..vertices.len() {
-        let (x1, y1) = vertices[previous];
-        let (x2, y2) = vertices[current];
-        let length = (x2 - x1).hypot(y2 - y1);
-        if length > 0.0 {
-            let distance = ((x2 - x1) * (y1 - y) - (x1 - x) * (y2 - y1)).abs() / length;
-            nearest = nearest.min(distance);
-        }
-        previous = current;
-    }
-    nearest
-}
-
-fn point_in_hex(vertices: &[(f64, f64); 6], x: f64, y: f64) -> bool {
-    let mut inside = false;
-    let mut previous = vertices.len() - 1;
-    for current in 0..vertices.len() {
-        let (xi, yi) = vertices[current];
-        let (xj, yj) = vertices[previous];
-        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-            inside = !inside;
-        }
-        previous = current;
-    }
-    inside
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gtk::prelude::*;
     use gtk4 as gtk;
+
+    /// Distance from (x, y) to the nearest edge line of a convex hexagon.
+    fn edge_distance(vertices: &[(f64, f64); 6], x: f64, y: f64) -> f64 {
+        let mut nearest = f64::INFINITY;
+        let mut previous = vertices.len() - 1;
+        for current in 0..vertices.len() {
+            let (x1, y1) = vertices[previous];
+            let (x2, y2) = vertices[current];
+            let length = (x2 - x1).hypot(y2 - y1);
+            if length > 0.0 {
+                let distance = ((x2 - x1) * (y1 - y) - (x1 - x) * (y2 - y1)).abs() / length;
+                nearest = nearest.min(distance);
+            }
+            previous = current;
+        }
+        nearest
+    }
+
+    fn point_in_hex(vertices: &[(f64, f64); 6], x: f64, y: f64) -> bool {
+        let mut inside = false;
+        let mut previous = vertices.len() - 1;
+        for current in 0..vertices.len() {
+            let (xi, yi) = vertices[current];
+            let (xj, yj) = vertices[previous];
+            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+                inside = !inside;
+            }
+            previous = current;
+        }
+        inside
+    }
 
     fn solid_rgba(width: u32, height: u32, pixel: [u8; 4]) -> Vec<u8> {
         pixel.repeat((width * height) as usize)
@@ -987,7 +978,7 @@ mod tests {
     #[test]
     fn cover_raster_has_expected_dimensions_and_center_colour() {
         let source = solid_rgba(7, 3, [30, 90, 180, 255]);
-        let output = rasterize_hex_cover(&source, 7, 3, 9, 7, 1, 0).unwrap();
+        let output = rasterize_hex_cover(&source, 7, 3, 9, 7, 1, HexEdge::default()).unwrap();
         assert_eq!((output.width(), output.height()), (9, 7));
         assert_eq!(output.get_pixel(4, 3).0, [30, 90, 180, 255]);
     }
@@ -1005,7 +996,8 @@ mod tests {
     fn cover_crop_centres_landscape_portrait_square_and_extreme_sources() {
         for (src_w, src_h) in [(31, 9), (9, 31), (15, 15), (101, 3), (3, 101)] {
             let pixels = solid_rgba(src_w, src_h, [100, 40, 20, 255]);
-            let output = rasterize_hex_cover(&pixels, src_w, src_h, 17, 19, 1, 0).unwrap();
+            let output =
+                rasterize_hex_cover(&pixels, src_w, src_h, 17, 19, 1, HexEdge::default()).unwrap();
             assert_eq!((output.width(), output.height()), (17, 19));
             assert_eq!(output.get_pixel(8, 9).0, [100, 40, 20, 255]);
         }
@@ -1014,7 +1006,7 @@ mod tests {
     #[test]
     fn fractional_device_scale_keeps_hex_edges_antialiased() {
         let pixels = solid_rgba(13, 11, [20, 80, 140, 255]);
-        let output = rasterize_hex_cover(&pixels, 13, 11, 17, 19, 2, 0).unwrap();
+        let output = rasterize_hex_cover(&pixels, 13, 11, 17, 19, 2, HexEdge::default()).unwrap();
         assert_eq!((output.width(), output.height()), (34, 38));
         assert_eq!(output.get_pixel(0, 0)[3], 0);
         assert_eq!(output.get_pixel(17, 19)[3], 255);
@@ -1025,8 +1017,8 @@ mod tests {
     fn separator_band_is_cut_from_the_hexagon_rim_only() {
         let source = vec![255u8; 4 * 4 * 4];
         let (w, h) = (40u32, 46u32);
-        let plain = rasterize_hex_cover(&source, 4, 4, w, h, 1, 0).unwrap();
-        let cut = rasterize_hex_cover(&source, 4, 4, w, h, 1, 3).unwrap();
+        let plain = rasterize_hex_cover(&source, 4, 4, w, h, 1, HexEdge::default()).unwrap();
+        let cut = rasterize_hex_cover(&source, 4, 4, w, h, 1, edge(3, 0)).unwrap();
         let vertices = super::super::honeycomb::vertices(w as f64, h as f64);
         for y in 0..h {
             for x in 0..w {
@@ -1045,39 +1037,72 @@ mod tests {
         }
     }
 
+    fn edge(separator: u32, roundness: u32) -> HexEdge {
+        HexEdge {
+            separator,
+            roundness,
+        }
+    }
+
+    /// The photo of a hexagon 200 px high: rounding empties the tips of its
+    /// corners, as far as measured by hand, and leaves its sides alone.
+    #[test]
+    fn rounding_empties_the_corners_of_the_photo_only() {
+        let source = solid_rgba(4, 4, [200, 100, 50, 255]);
+        let photo = |edge| rasterize_hex_cover(&source, 4, 4, 173, 200, 1, edge).unwrap();
+        let (sharp, soft, circle) = (photo(edge(0, 0)), photo(edge(0, 18)), photo(edge(0, 100)));
+        let alpha = |image: &RgbaImage, x, y| image.get_pixel(x, y)[3];
+        assert!(alpha(&sharp, 86, 1) > 0);
+        assert_eq!(alpha(&soft, 86, 1), 0);
+        assert_eq!(alpha(&soft, 86, 4), 255);
+        assert_eq!(alpha(&circle, 86, 11), 0);
+        assert_eq!(alpha(&circle, 86, 15), 255);
+        for image in [&sharp, &soft, &circle] {
+            assert_eq!(alpha(image, 1, 100), 255);
+        }
+        // With a separator the corners round off what is left of the photo.
+        let framed = photo(edge(4, 100));
+        assert_eq!(alpha(&framed, 86, 13), 0);
+        assert_eq!(alpha(&framed, 86, 17), 255);
+    }
+
     #[test]
     fn rejects_mismatched_source_buffers_and_zero_dimensions() {
-        assert!(rasterize_hex_cover(&[0; 8], 2, 2, 8, 8, 1, 0).is_none());
-        assert!(rasterize_hex_cover(&[], 0, 2, 8, 8, 1, 0).is_none());
-        assert!(rasterize_hex_cover(&[], 2, 2, 8, 8, 0, 0).is_none());
+        assert!(rasterize_hex_cover(&[0; 8], 2, 2, 8, 8, 1, HexEdge::default()).is_none());
+        assert!(rasterize_hex_cover(&[], 0, 2, 8, 8, 1, HexEdge::default()).is_none());
+        assert!(rasterize_hex_cover(&[], 2, 2, 8, 8, 0, HexEdge::default()).is_none());
     }
 
     #[test]
     fn mask_cache_key_tracks_presentation_revision_geometry_and_scale() {
-        let key = MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 1, 0).unwrap();
+        let key = MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 1, HexEdge::default()).unwrap();
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v5", 900, 600, 180, 208, 1, 0).unwrap()
+            MaskCacheKey::new("photo-v5", 900, 600, 180, 208, 1, HexEdge::default()).unwrap()
         );
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v4", 600, 900, 180, 208, 1, 0).unwrap()
+            MaskCacheKey::new("photo-v4", 600, 900, 180, 208, 1, HexEdge::default()).unwrap()
         );
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v4", 900, 600, 219, 253, 1, 0).unwrap()
+            MaskCacheKey::new("photo-v4", 900, 600, 219, 253, 1, HexEdge::default()).unwrap()
         );
         assert_ne!(
             key,
-            MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 2, 0).unwrap()
+            MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 2, HexEdge::default()).unwrap()
+        );
+        assert_ne!(
+            key,
+            MaskCacheKey::new("photo-v4", 900, 600, 180, 208, 1, edge(0, 18)).unwrap()
         );
     }
 
     #[test]
     fn mask_cache_lru_never_exceeds_its_byte_budget() {
         let mut cache = MaskCache::new(8);
-        let first = MaskCacheKey::new("first", 2, 2, 1, 1, 1, 0).unwrap();
-        let second = MaskCacheKey::new("second", 2, 2, 1, 1, 1, 0).unwrap();
+        let first = MaskCacheKey::new("first", 2, 2, 1, 1, 1, HexEdge::default()).unwrap();
+        let second = MaskCacheKey::new("second", 2, 2, 1, 1, 1, HexEdge::default()).unwrap();
         assert!(cache.insert(first.clone(), glib::Bytes::from_owned(vec![1; 6])));
         assert!(cache.insert(second.clone(), glib::Bytes::from_owned(vec![2; 6])));
         assert_eq!(cache.bytes(), 6);
@@ -1170,7 +1195,7 @@ mod tests {
                     tile_w as u32,
                     tile_h as u32,
                     1,
-                    0,
+                    HexEdge::default(),
                 )
                 .unwrap();
                 let cached_bytes = glib::Bytes::from_owned(cached.into_raw());

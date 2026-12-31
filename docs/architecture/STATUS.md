@@ -157,6 +157,7 @@ Display tests that fail on `main`:
 
 | Test | Where | Last checked | Failure |
 |---|---|---|---|
+| `honeycomb_lightbox_return_preserves_position_and_focus` | `photo_wall_tests.rs` | 2026-12-31, `d13be9c2` | not every time (1 of 3 runs, the same before and after Honeycomb roundness): "returned photo 1501 was not centered and focused" within 3 s |
 | `metadata_panel_navigation_auto_closes_and_allows_manual_reopen` | `metadata_panel.rs` | 2026-12-22, `25f0d949` | expects the filter panel on the Library home, which hides it since `05d8a16d` |
 | `compact_toolbar_keeps_actions_usable_and_restores_wide_layout` | `infobar_responsive_tests.rs` | 2026-12-22, `25f0d949` + photostrip button (not in the bar this test builds) | which buttons sit in the bar at one width differs from the expected count |
 | `leaving_immersive_shows_the_metadata_panel_only_when_toggled` | `immersive_tests.rs` | 2026-12-22, `25f0d949` | the Filters toggle does not open the panel in the test window |

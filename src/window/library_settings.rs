@@ -29,6 +29,7 @@ pub(super) struct ThumbnailPreferences {
     pub(super) quality: ThumbnailQuality,
     pub(super) zoom_animations: bool,
     pub(super) honeycomb_border_width: u32,
+    pub(super) honeycomb_roundness: u32,
     /// The thumbnail size the user picked. `None`: no size of their own, so
     /// the gallery adopts the ~4-per-row default for the session only.
     pub(super) grid_size: Option<i32>,
@@ -101,6 +102,7 @@ impl LibrarySettings {
                 quality: db::thumbnail_quality(connection),
                 zoom_animations: db::zoom_animations_enabled(connection),
                 honeycomb_border_width: crate::settings::honeycomb_border_width(connection),
+                honeycomb_roundness: crate::settings::honeycomb_roundness(connection),
                 grid_size: grid_thumbnail_size_from_setting(connection),
             },
         }
@@ -141,6 +143,7 @@ pub(super) fn apply_to_gallery(gallery: &Rc<grid::Gallery>, settings: &LibrarySe
     gallery.set_show_file_names(preferences.show_file_names);
     gallery.set_zoom_animations_enabled(preferences.zoom_animations);
     gallery.set_honeycomb_border_width(preferences.honeycomb_border_width);
+    gallery.set_honeycomb_roundness(preferences.honeycomb_roundness);
 }
 
 #[cfg(test)]
@@ -187,6 +190,7 @@ mod tests {
                 quality: ThumbnailQuality::Standard,
                 zoom_animations: true,
                 honeycomb_border_width: crate::settings::honeycomb_border_width(&library(&[])),
+                honeycomb_roundness: 18,
                 grid_size: None,
             }
         );
@@ -209,6 +213,7 @@ mod tests {
             ("photo-hover-outline", "false"),
             ("photostrip-size", "112"),
             ("honeycomb.gap", "borderless"),
+            ("honeycomb.roundness", "60"),
             (super::super::GRID_THUMBNAIL_SIZE_SETTING_KEY, "256"),
         ]);
         let settings = LibrarySettings::read(&connection);
@@ -230,6 +235,7 @@ mod tests {
                 quality: ThumbnailQuality::High,
                 zoom_animations: false,
                 honeycomb_border_width: 0,
+                honeycomb_roundness: 60,
                 grid_size: Some(256),
             }
         );
@@ -623,6 +629,7 @@ mod switch_tests {
             db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
             db::ZOOM_ANIMATIONS_ENABLED_SETTING_KEY,
             "honeycomb.border-width",
+            "honeycomb.roundness",
             SORT_DIRECTION_SETTING_KEY,
         ] {
             assert_eq!(

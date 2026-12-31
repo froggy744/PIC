@@ -8,7 +8,7 @@ See also: decoding in [thumbnails and RAW](thumbnails-raw.md); which photos are 
 
 | I want to change... | Read first | Then edit / rules / tests |
 |---|---|---|
-| **Honeycomb** (hex layout, border/gap, performance, scrolling) | `src/grid/honeycomb.rs` (hex math), `src/grid/honeycomb_surface.rs` (clip widget), `src/grid/honeycomb_raster.rs` (mask workers), `src/grid/photo_wall.rs` (`PhotoLayout::Honeycomb`), `src/grid/tile.rs` | `src/grid/photo_wall_layout.rs` (geometry), `src/settings/honeycomb.rs` (border-width pref), `src/grid/view.rs` / `src/window/layout.rs` as applicable; test Grid/Wall/Masonry regression alongside Honeycomb (`grid/photo_wall_tests.rs`) |
+| **Honeycomb** (hex layout, border/gap, performance, scrolling) | `src/grid/honeycomb.rs` (hex math), `src/grid/honeycomb_surface.rs` (clip widget), `src/grid/honeycomb_raster.rs` (mask workers), `src/grid/photo_wall.rs` (`PhotoLayout::Honeycomb`), `src/grid/tile.rs` | `src/grid/photo_wall_layout.rs` (geometry), `src/settings/honeycomb.rs` (border and roundness prefs), `src/grid/view.rs` / `src/window/layout.rs` as applicable; test Grid/Wall/Masonry regression alongside Honeycomb (`grid/photo_wall_tests.rs`) |
 | **Gallery scroll anchoring / restoration** | `src/grid/viewport_restore.rs`, `src/grid/surface_layout.rs`, `src/grid/view.rs`, `src/grid/navigation.rs`, `src/grid/virtualization.rs` | `src/window/library.rs`, `src/window/layout.rs`; validate scroll position after sidebar toggles and layout changes |
 | **Gallery thumbnail loading, pop-in, blank tiles, scroll performance** | [Gallery thumbnail & scroll pipeline](gallery.md#gallery-thumbnail--scroll-pipeline) first; then `src/grid/virtualization.rs`, `src/grid/tile.rs`, `src/thumbnail_display.rs` | scrub, settle and pump rules in `src/window/scroll_motion.rs` (table tests); their GTK side and the settle prefetch in `src/window/scroll_motion_widgets.rs`; measure on the live app with `PIC_SCROLL_FRAME_TRACE` ([checks](checks.md)) |
 | **Wheel scroll feel / easing** | `src/window/navigation.rs` (`WheelGlide`, `WheelGlider`) | both galleries share one glide; run `wheel_glide_tests` |
@@ -43,7 +43,7 @@ See also: decoding in [thumbnails and RAW](thumbnails-raw.md); which photos are 
 | `src/grid/photo_wall_tests.rs` | `PhotoLayout` tests (incl. Honeycomb). |
 | `src/grid/photo_wall_layout.rs` | Masonry/photo-wall/Honeycomb geometry (integer column widths, anchors). |
 | `src/grid/honeycomb_raster.rs` | Honeycomb hex-mask rasterization workers + budgeted cache (4 workers, 64 MB cache / 96 MB pending). |
-| `src/grid/honeycomb.rs` | Pointy-top hexagon math: fitted bounds, vertices, point-in-hex. |
+| `src/grid/honeycomb.rs` | Pointy-top hexagon math: fitted bounds, vertices, `HexEdge` (separator, roundness), `trace` (the one outline drawing: live mask, stored masks, hover and selection lines), point-in-hex. |
 | `src/grid/honeycomb_surface.rs` | `PicHoneycombClip` widget: width-constrained clip around the native `GtkFixed` photo surface. |
 | `src/grid/grouping.rs` | `GroupMode`/`GroupDate` - date grouping ranges + group headers. "Date added" is when PIC added the photo (`added_seconds`), never the file's date. |
 | `src/grid/navigation.rs` | Scroll restore, row heights, realized-row tracking. |

@@ -351,6 +351,16 @@ impl Gallery {
         }
     }
 
+    /// How round the hexagons' corners are, in percent (100: circles).
+    pub fn set_honeycomb_roundness(self: &Rc<Self>, percent: u32) {
+        let surface = &self.sectioned_folder;
+        if surface.honeycomb_roundness.replace(percent) != percent
+            && self.layout() == PhotoLayout::Honeycomb
+        {
+            surface.refresh();
+        }
+    }
+
     pub fn set_honeycomb_borderless(self: &Rc<Self>, borderless: bool) {
         if self
             .sectioned_folder

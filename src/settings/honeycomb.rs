@@ -1,4 +1,5 @@
-//! Honeycomb-only separator preference; independent of photo layout choices.
+//! Honeycomb-only border and roundness preferences; independent of photo
+//! layout choices.
 use rusqlite::Connection;
 pub(super) const WIDTHS: [u32; 12] = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16];
 pub(crate) fn saved_width(connection: &Connection) -> u32 {
@@ -29,6 +30,28 @@ pub(super) fn save_width(connection: &Connection, width: u32) -> anyhow::Result<
         if width == 0 { "borderless" } else { "standard" },
     )
 }
+/// Percent (`Gallery::set_honeycomb_roundness`) and its name in Settings.
+pub(super) const ROUNDNESS: [(u32, &str); 6] = [
+    (0, "None"),
+    (9, "Slight"),
+    (18, "Standard (default)"),
+    (36, "Round"),
+    (60, "Very round"),
+    (100, "Circle"),
+];
+const DEFAULT_ROUNDNESS: u32 = 18;
+const ROUNDNESS_KEY: &str = "honeycomb.roundness";
+pub(crate) fn saved_roundness(connection: &Connection) -> u32 {
+    crate::db::setting(connection, ROUNDNESS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse().ok())
+        .filter(|percent| ROUNDNESS.iter().any(|(known, _)| known == percent))
+        .unwrap_or(DEFAULT_ROUNDNESS)
+}
+pub(super) fn save_roundness(connection: &Connection, percent: u32) -> anyhow::Result<()> {
+    crate::db::set_setting(connection, ROUNDNESS_KEY, &percent.to_string())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,6 +75,19 @@ mod tests {
         assert_eq!(saved_width(&db), 16);
         assert!(save_width(&db, 1).is_err());
     }
+    #[test]
+    fn roundness_defaults_persists_and_handles_invalid_values() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+            .unwrap();
+        assert_eq!(saved_roundness(&db), 18);
+        for percent in [0, 100] {
+            save_roundness(&db, percent).unwrap();
+            assert_eq!(saved_roundness(&db), percent);
+        }
+        crate::db::set_setting(&db, "honeycomb.roundness", "square").unwrap();
+        assert_eq!(saved_roundness(&db), 18);
+    }
 }
 
 #[cfg(test)]
@@ -62,14 +98,17 @@ mod gtk_tests {
         cell::{Cell, RefCell},
         rc::Rc,
     };
-    fn border_dropdown(widget: &gtk::Widget) -> Option<gtk::DropDown> {
+    fn chosen(dropdown: &gtk::DropDown) -> String {
+        let item = dropdown.selected_item().and_downcast::<gtk::StringObject>();
+        item.unwrap().string().into()
+    }
+    fn dropdown_of(widget: &gtk::Widget, options: usize) -> Option<gtk::DropDown> {
         if let Some(dropdown) = widget.downcast_ref::<gtk::DropDown>() {
             if dropdown
                 .model()
                 .and_downcast::<gtk::StringList>()
                 .is_some_and(|list| {
-                    list.n_items() == WIDTHS.len() as u32
-                        && list.string(0).as_deref() == Some("None")
+                    list.n_items() == options as u32 && list.string(0).as_deref() == Some("None")
                 })
             {
                 return Some(dropdown.clone());
@@ -77,7 +116,7 @@ mod gtk_tests {
         }
         let mut child = widget.first_child();
         while let Some(current) = child {
-            if let Some(found) = border_dropdown(&current) {
+            if let Some(found) = dropdown_of(&current, options) {
                 return Some(found);
             }
             child = current.next_sibling();
@@ -103,8 +142,9 @@ mod gtk_tests {
             Rc::new(|| {}),
         );
         let dropdown =
-            border_dropdown(page.upcast_ref()).expect("Honeycomb border setting missing");
+            dropdown_of(page.upcast_ref(), WIDTHS.len()).expect("Honeycomb border setting missing");
         assert_eq!(WIDTHS[dropdown.selected() as usize], 5);
+        assert_eq!(chosen(&dropdown), "5 px (default)");
         assert_eq!(changes.get(), 0);
         dropdown.set_selected(7);
         assert_eq!(saved_width(&connection.borrow()), 8);
@@ -112,6 +152,12 @@ mod gtk_tests {
         dropdown.set_selected(0);
         assert_eq!(saved_width(&connection.borrow()), 0);
         assert_eq!(changes.get(), 2);
+        let roundness = dropdown_of(page.upcast_ref(), ROUNDNESS.len())
+            .expect("Honeycomb roundness setting missing");
+        assert_eq!(chosen(&roundness), "Standard (default)");
+        roundness.set_selected(5);
+        assert_eq!(saved_roundness(&connection.borrow()), 100);
+        assert_eq!(changes.get(), 3);
         assert!(crate::db::setting(&connection.borrow(), "photo_layout.all")
             .unwrap()
             .is_none());

@@ -22,7 +22,9 @@ mod theme_designer;
 mod theme_preview;
 pub(crate) mod tooltips;
 mod updates;
-pub(crate) use honeycomb::saved_width as honeycomb_border_width;
+pub(crate) use honeycomb::{
+    saved_roundness as honeycomb_roundness, saved_width as honeycomb_border_width,
+};
 #[cfg(test)]
 pub(crate) use shortcuts::SHORTCUTS;
 pub(crate) use updates::update_rows;
@@ -2508,7 +2510,17 @@ fn interface_page_with_corner_style(
         Some(quality.upcast_ref()),
     );
     let honeycomb_border = gtk::DropDown::from_strings(&[
-        "None", "2 px", "3 px", "4 px", "5 px", "6 px", "7 px", "8 px", "9 px", "10 px", "12 px",
+        "None",
+        "2 px",
+        "3 px",
+        "4 px",
+        "5 px (default)",
+        "6 px",
+        "7 px",
+        "8 px",
+        "9 px",
+        "10 px",
+        "12 px",
         "16 px",
     ]);
     honeycomb_border.set_valign(gtk::Align::Center);
@@ -2538,6 +2550,35 @@ fn interface_page_with_corner_style(
         "Honeycomb border",
         Some("Theme-colored separation between hexagonal photos. None makes photos touch."),
         Some(honeycomb_border.upcast_ref()),
+    );
+    let roundness = gtk::DropDown::from_strings(&honeycomb::ROUNDNESS.map(|(_, name)| name));
+    roundness.set_valign(gtk::Align::Center);
+    let saved = honeycomb::saved_roundness(&connection.borrow());
+    roundness.set_selected(
+        honeycomb::ROUNDNESS
+            .iter()
+            .position(|(percent, _)| *percent == saved)
+            .unwrap_or(0) as u32,
+    );
+    {
+        let connection = connection.clone();
+        let changed = thumbnail_changed.clone();
+        roundness.connect_selected_notify(move |dropdown| {
+            let Some((percent, _)) = honeycomb::ROUNDNESS.get(dropdown.selected() as usize) else {
+                return;
+            };
+            if let Err(error) = honeycomb::save_roundness(&connection.borrow(), *percent) {
+                eprintln!("Could not save Honeycomb roundness: {error}");
+                return;
+            }
+            changed();
+        });
+    }
+    append_row(
+        &thumbnail_list,
+        "Honeycomb roundness",
+        Some("How round the corners of hexagonal photos are. Circle makes photos round."),
+        Some(roundness.upcast_ref()),
     );
     content.append(&thumbnail_list);
 

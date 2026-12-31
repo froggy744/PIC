@@ -40,7 +40,7 @@ struct HexMaskShape {
     /// The tile, in logical pixels.
     size: (i32, i32),
     hexagon: (f64, f64),
-    separator: f64,
+    edge: honeycomb::HexEdge,
     scale: i32,
 }
 
@@ -72,22 +72,13 @@ fn draw_hex_mask(shape: HexMaskShape) -> Option<gtk::gsk::RenderNode> {
     {
         let cr = cairo::Context::new(&surface).ok()?;
         cr.scale(f64::from(shape.scale), f64::from(shape.scale));
-        let points = honeycomb::vertices(shape.hexagon.0, shape.hexagon.1);
-        cr.move_to(points[0].0, points[0].1);
-        for &(x, y) in &points[1..] {
-            cr.line_to(x, y);
-        }
-        cr.close_path();
+        // Leaving the separator's inner half out of the mask lets the gallery
+        // background show through, with no second masked pass per tile.
+        let (w, h) = shape.hexagon;
+        let inset = f64::from(shape.edge.separator) / 2.0;
+        honeycomb::trace(&cr, w, h, shape.edge, inset);
         cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-        cr.fill_preserve().ok()?;
-        // The separator is a band centred on the hexagon's edge. Cutting its
-        // inner half out of the mask lets the gallery background show
-        // through, with no second masked pass per tile.
-        if shape.separator > 0.0 {
-            cr.set_operator(cairo::Operator::Clear);
-            cr.set_line_width(shape.separator);
-            cr.stroke().ok()?;
-        }
+        cr.fill().ok()?;
     }
     let stride = surface.stride() as usize;
     let pixels = glib::Bytes::from(&*surface.data().ok()?);
@@ -259,7 +250,7 @@ struct HoneycombMaskKeyCache {
     tile_width: u32,
     tile_height: u32,
     scale_factor: u32,
-    separator: u32,
+    edge: honeycomb::HexEdge,
     mtime: i64,
     size_bytes: i64,
     key: crate::grid::honeycomb_raster::MaskCacheKey,
@@ -366,7 +357,7 @@ mod square_tile {
     #[derive(Default)]
     pub struct SquareTile {
         pub honeycomb: Cell<bool>,
-        pub hex_separator: Cell<f64>,
+        pub(in crate::grid) hex_edge: Cell<super::honeycomb::HexEdge>,
         pub hex_width: Cell<f64>,
         pub hex_height: Cell<f64>,
         pub hex_selected: Cell<bool>,
@@ -491,7 +482,7 @@ mod square_tile {
             let shape = super::HexMaskShape {
                 size: (w, h),
                 hexagon: (self.hex_width.get().max(1.0), self.hex_height.get().max(1.0)),
-                separator: self.hex_separator.get(),
+                edge: self.hex_edge.get(),
                 scale,
             };
             self.hex_mask
@@ -515,18 +506,13 @@ mod square_tile {
                 .lookup_color(colour)
                 .unwrap_or_else(|| obj.color());
             let cr = snapshot.append_cairo(&gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
-            let factor = ((w - 2.0 * inset) / w).max(0.0);
-            let points = super::honeycomb::vertices(
+            super::honeycomb::trace(
+                &cr,
                 self.hex_width.get().max(1.0),
                 self.hex_height.get().max(1.0),
+                self.hex_edge.get(),
+                inset,
             );
-            for &(x, y) in &points {
-                cr.line_to(
-                    w / 2.0 + (x - w / 2.0) * factor,
-                    h / 2.0 + (y - h / 2.0) * factor,
-                );
-            }
-            cr.close_path();
             cr.set_source_rgba(
                 colour.red() as f64,
                 colour.green() as f64,
@@ -617,7 +603,13 @@ mod square_tile {
     impl WidgetImpl for SquareTile {
         fn contains(&self, x: f64, y: f64) -> bool {
             if self.honeycomb.get() {
-                super::honeycomb::contains(self.hex_width.get(), self.hex_height.get(), x, y)
+                super::honeycomb::contains(
+                    self.hex_width.get(),
+                    self.hex_height.get(),
+                    self.hex_edge.get().roundness,
+                    x,
+                    y,
+                )
             } else {
                 self.parent_contains(x, y)
             }
@@ -1956,10 +1948,9 @@ impl SquareTile {
         self.imp().visual_loaded.set(memory_hit.is_some());
     }
 
-    fn set_hex_dimensions(&self, width: f64, height: f64, border_width: f64) {
-        let stroke = (border_width - 2.0).max(0.0);
-        if self.imp().hex_separator.replace(stroke) != stroke {
-            // The separator is part of the mask and the pre-masked texture.
+    fn set_hex_dimensions(&self, width: f64, height: f64, edge: honeycomb::HexEdge) {
+        if self.imp().hex_edge.replace(edge) != edge {
+            // The edge is part of the mask and the pre-masked texture.
             self.clear_honeycomb_mask_cached();
             self.imp().hex_mask.take();
             self.queue_draw();
@@ -1984,7 +1975,7 @@ impl SquareTile {
         let tile_width: u32 = self.width().try_into().ok()?;
         let tile_height: u32 = self.height().try_into().ok()?;
         let scale_factor: u32 = self.scale_factor().try_into().ok()?;
-        let separator = self.imp().hex_separator.get().round() as u32;
+        let edge = self.imp().hex_edge.get();
         let photo = self.imp().photo.borrow();
         let photo = photo.as_ref()?;
         let mtime = photo.mtime();
@@ -2000,7 +1991,7 @@ impl SquareTile {
                 && cached.tile_width == tile_width
                 && cached.tile_height == tile_height
                 && cached.scale_factor == scale_factor
-                && cached.separator == separator
+                && cached.edge == edge
                 && cached.mtime == mtime
                 && cached.size_bytes == size_bytes
             {
@@ -2019,7 +2010,7 @@ impl SquareTile {
             tile_width,
             tile_height,
             scale_factor,
-            separator,
+            edge,
         )?;
         self.imp().honeycomb_mask_key_cache.replace(Some(HoneycombMaskKeyCache {
             presentation_key: presentation_key.to_owned(),
@@ -2028,7 +2019,7 @@ impl SquareTile {
             tile_width,
             tile_height,
             scale_factor,
-            separator,
+            edge,
             mtime,
             size_bytes,
             key: key.clone(),
@@ -2333,6 +2324,7 @@ impl SquareTile {
             || honeycomb::contains(
                 self.imp().hex_width.get(),
                 self.imp().hex_height.get(),
+                self.imp().hex_edge.get().roundness,
                 x,
                 y,
             )

@@ -65,7 +65,14 @@ fn honeycomb_geometry_updates_preserve_normal_gsk_paintable() {
     };
     tile.set_honeycomb(true);
     assert_preserved();
-    tile.set_hex_dimensions(180.0, 208.0, 5.0);
+    tile.set_hex_dimensions(
+        180.0,
+        208.0,
+        honeycomb::HexEdge {
+            separator: 3,
+            roundness: 0,
+        },
+    );
     assert_preserved();
     tile.set_tile_size(181, 209);
     assert_preserved();
@@ -1497,8 +1504,9 @@ fn actual_library_honeycomb_cached_scroll_benchmark() {
         );
         if layout == PhotoLayout::Honeycomb {
             for tile in honeycomb_bench_visible_tiles(&gallery, layout, &scroll) {
-                assert!(
-                    (tile.imp().hex_separator.get() - 3.0).abs() < 0.001,
+                assert_eq!(
+                    tile.imp().hex_edge.get().separator,
+                    3,
                     "Honeycomb border width changed during scroll"
                 );
             }
@@ -4320,6 +4328,26 @@ fn honeycomb_gui_interactions_virtualization_and_screenshots() {
     adj.set_value(0.0);
     settle();
     gallery.set_honeycomb_border_width(5);
+    // Circles keep every photo's place; a click past their edge is not theirs.
+    let places = || {
+        let state = surface.wall_state.borrow();
+        let items = state.layout.items.iter();
+        items
+            .map(|item| (item.photo_index, item.x.to_bits(), item.y.to_bits()))
+            .collect::<Vec<_>>()
+    };
+    let sharp = places();
+    gallery.set_honeycomb_roundness(100);
+    settle();
+    assert_eq!(sharp, places(), "roundness moved photos");
+    for entry in surface.live_tiles.borrow().values() {
+        let (w, h) = (entry.tile.width() as f64, entry.tile.height() as f64);
+        assert!(!entry.tile.accepts_point(w / 2.0, h * 0.05));
+        assert!(entry.tile.accepts_point(w / 2.0, h * 0.09));
+        assert!(entry.tile.accepts_point(2.0, h / 2.0));
+    }
+    save("circle");
+    gallery.set_honeycomb_roundness(0);
     settle();
     assert_eq!(scroll.hscrollbar_policy(), gtk::PolicyType::Never);
     scroll.hadjustment().set_value(200.0);
@@ -4830,7 +4858,14 @@ fn a_honeycomb_tile_takes_its_mask_from_the_pixels_in_memory() {
     overlay.set_child(Some(&gtk::Picture::new()));
     let tile = SquareTile::new(180, 180, &overlay);
     tile.set_honeycomb(true);
-    tile.set_hex_dimensions(180.0, 180.0, 5.0);
+    tile.set_hex_dimensions(
+        180.0,
+        180.0,
+        honeycomb::HexEdge {
+            separator: 3,
+            roundness: 0,
+        },
+    );
     let window = gtk::Window::builder().child(&tile).build();
     window.present();
     assert!(wait_for_restore(|| tile.is_mapped() && tile.width() > 0));

@@ -1127,6 +1127,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             Rc::new(move || {
                 crate::window::debug_log("THUMB SETTINGS: apply callback entered");
                 thumbs_gallery.set_honeycomb_border_width(crate::settings::honeycomb_border_width(&thumbs_connection.borrow()));
+                thumbs_gallery.set_honeycomb_roundness(crate::settings::honeycomb_roundness(&thumbs_connection.borrow()));
                 let corner_style = thumbs_theme_engine.effective_corner_style();
                 let fit = crate::settings::saved_bool(
                     &thumbs_connection.borrow(),

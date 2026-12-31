@@ -1561,6 +1561,7 @@ mod honeycomb_tests {
                                     l.items.iter().any(|item| super::super::honeycomb::contains(
                                         item.width,
                                         item.height,
+                                        0,
                                         x - item.x,
                                         y - item.y
                                     )),

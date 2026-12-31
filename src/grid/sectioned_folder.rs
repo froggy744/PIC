@@ -57,6 +57,7 @@ struct SectionedFolderView {
     layout_mode: Cell<PhotoLayout>,
     honeycomb_borderless: Cell<bool>,
     honeycomb_border_width: Cell<f64>,
+    honeycomb_roundness: Cell<u32>,
     honeycomb_clip: RefCell<Option<honeycomb_surface::Clip>>,
     honeycomb_reparenting: Cell<bool>,
     honeycomb_old_hpolicy: Cell<Option<gtk::PolicyType>>,
@@ -185,6 +186,7 @@ impl SectionedFolderView {
             layout_mode: Cell::new(PhotoLayout::Grid),
             honeycomb_borderless: Cell::new(false),
             honeycomb_border_width: Cell::new(5.0),
+            honeycomb_roundness: Cell::new(0),
             honeycomb_clip: RefCell::new(None),
             honeycomb_reparenting: Cell::new(false),
             honeycomb_old_hpolicy: Cell::new(None),
@@ -924,6 +926,19 @@ impl SectionedFolderView {
         self.honeycomb_reparenting.set(false);
     }
 
+    /// The border as drawn: the photos already lie `honeycomb::GAP` apart.
+    fn honeycomb_edge(&self) -> honeycomb::HexEdge {
+        let border = if self.honeycomb_borderless.get() {
+            0.0
+        } else {
+            self.honeycomb_border_width.get()
+        };
+        honeycomb::HexEdge {
+            separator: (border - honeycomb::GAP).max(0.0).round() as u32,
+            roundness: self.honeycomb_roundness.get(),
+        }
+    }
+
     fn refresh(self: &Rc<Self>) {
         let Some(scrolled) = self.scroll.borrow().as_ref().cloned() else {
             return;
@@ -939,11 +954,7 @@ impl SectionedFolderView {
                 self.tile_width.get(),
                 self.tile_height.get(),
                 self.root.scale_factor(),
-                if self.honeycomb_borderless.get() {
-                    0
-                } else {
-                    (self.honeycomb_border_width.get() - 2.0).max(0.0).round() as u32
-                },
+                self.honeycomb_edge(),
             );
             if generation != self.mask_generation.get() {
                 self.mask_generation.set(generation);
@@ -1090,11 +1101,7 @@ impl SectionedFolderView {
                             tile.tile.set_hex_dimensions(
                                 item.width,
                                 item.height,
-                                if self.honeycomb_borderless.get() {
-                                    0.0
-                                } else {
-                                    self.honeycomb_border_width.get()
-                                },
+                                self.honeycomb_edge(),
                             );
                             tile.tile
                                 .set_tile_size(item.width.ceil() as i32, item.height.ceil() as i32);

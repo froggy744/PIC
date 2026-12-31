@@ -58,6 +58,8 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
   - Create it if missing: `toolbox create --distro ubuntu --release 24.04 pic-ubuntu`
   - Install: `toolbox run -c pic-ubuntu sudo apt-get update`, then `toolbox run -c pic-ubuntu sudo apt-get install -y ./dist/vX.Y.Z-packages/pic-rs_X.Y.Z-1_amd64.deb`
   - Only for v1.0.9 and older packages, which do not ask for these themselves, once per new toolbox: `toolbox run -c pic-ubuntu sudo apt-get install -y gsettings-desktop-schemas libegl1 libgles2`. Without `libegl1`, GTK prints `libEGL not available` and OpenGL cannot be used; with `libegl1` but no `libgles2`, PIC does not start (`Couldn't open libGLESv2.so.2`). Without the schemas, restoring the sidebar on Wayland prints `attempt to allocate AdwBin ... with width -2147482283`; that is the missing package, not a PIC bug (see "Open follow-ups" in `docs/architecture/STATUS.md`).
+  - Update: close PIC, then run the two Install commands with the new `.deb`; it replaces the installed version, so do not uninstall first. The new version number must be higher. Check what is installed: `toolbox run -c pic-ubuntu dpkg-query -W pic-rs`
+  - The `.deb` must be made from an AppImage built on Ubuntu 24.04 (glibc 2.39 or older). One made from a Fedora-built AppImage (packaged with `--allow-new-glibc`) does not install here. Check first: `toolbox run -c pic-ubuntu dpkg-deb -f ./path/to/file.deb Depends` must not ask for a `libc6` newer than 2.39.
   - Start: `toolbox run -c pic-ubuntu pic-rs`
   - Uninstall: `toolbox run -c pic-ubuntu sudo apt-get remove -y pic-rs`
 

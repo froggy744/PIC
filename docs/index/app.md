@@ -49,7 +49,7 @@ Startup, from `src/main.rs`:
 | `src/window/theme.rs` | Appearance theme engine: loads `themes/<id>/` CSS, corner style, applies to widgets. **With:** `css/theme_discovery.rs`, `settings` |
 | `src/library_recovery.rs` | The recovery window when no library can be opened at startup. |
 | `src/collage/actual_size.rs` | **Collage at 1:1** (InfoBar 1:1, Space): the editor's own canvas at the export window's size, so every control acts at once; at rest each photo gets the export's pixels (`render::tile_photo`). Drag or scroll to move. **With:** `collage/editor`, `collage/render`, `window/build.rs` (the 1:1 button) |
-| `src/collage/photo_clip.rs` | The collage preview's photo clip, so tile edges match the export. |
+| `src/collage/photo_clip.rs` | The collage preview's photo clip, so tile edges match the export. The shapes and the smoothing of corners are in `tile_plan.rs` (`TileFrame`, `Rounded`, `OutlineInk`), used by the canvas and the export. |
 | `src/window/theme_baseline_tests.rs` | Renders the real window in one theme to compare two revisions; run by `scripts/test-theme-baseline.sh`. |
 
 ## Whole directories

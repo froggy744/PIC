@@ -10,8 +10,7 @@ use super::commands::{CollageCommand, CollageHistory, Effect};
 use super::model::{
     AspectRatio, Background, CollageOrientation, CollageProject, LayoutKind, PhotoBorder,
 };
-
-const PREVIEW_CORNER_STEPS: i32 = 100;
+use super::tile_plan::{OutlineInk, Rounded, TileFrame};
 
 thread_local! {
     // Bumped on every preview rebuild so late decode results from an older
@@ -144,8 +143,7 @@ fn schedule_preview_sharpen(
     });
 }
 
-fn collage_css() -> String {
-    let mut css = String::from(
+const COLLAGE_CSS: &str =
         ".collage-canvas { border: 1px solid alpha(@theme_fg_color, 0.28); }\
          .collage-white { background: #ffffff; }\
          .collage-black { background: #000000; }\
@@ -155,7 +153,6 @@ fn collage_css() -> String {
          .collage-canvas.collage-actual-size { border: none; }\
          .collage-actual-size-note { padding: 6px 14px; border-radius: 999px; }\
          .collage-drop-target { border: 3px solid @pic_drop_target; box-shadow: 0 0 0 3px alpha(@pic_drop_target, 0.45); }\
-         .collage-photo-rounded { }\
          button.collage-layout-tile { min-height: 74px; padding: 5px 3px; border: 1px solid alpha(@theme_fg_color, 0.17); border-radius: 8px; background-color: transparent; color: @theme_fg_color; box-shadow: none; }\
          button.collage-layout-tile:checked { border: 2px solid @pic_choice; background-color: alpha(@pic_choice, 0.08); color: @theme_fg_color; box-shadow: none; }\
          button.collage-layout-tile label { font-size: 11px; font-weight: normal; }\
@@ -173,16 +170,7 @@ fn collage_css() -> String {
          button.collage-color-swatch.collage-swatch-light-grey { background: #eeeeee; }\
          button.collage-color-swatch.collage-swatch-grey { background: #888888; }\
          button.collage-color-swatch:checked { border: 1px solid @pic_choice; box-shadow: 0 0 0 1px alpha(@pic_choice, 0.6); }\
-         button.collage-color-swatch:focus-visible { outline: 2px solid @pic_choice; outline-offset: 2px; }",
-    );
-    for radius in 0..=PREVIEW_CORNER_STEPS {
-        css.push_str(&format!(
-            ".collage-photo-radius-{radius} {{ border-radius: {}%; }}",
-            radius as f32 / 2.0
-        ));
-    }
-    css
-}
+         button.collage-color-swatch:focus-visible { outline: 2px solid @pic_choice; outline-offset: 2px; }";
 
 pub(super) struct PreviewFrame {
     /// The photo this tile shows; tiles are reused while the photos and
@@ -194,14 +182,10 @@ pub(super) struct PreviewFrame {
     clip: super::photo_clip::PhotoClip,
     photo: gtk::Frame,
     picture: gtk::Picture,
-    outer_radius: Cell<i32>,
-    photo_radius: Cell<i32>,
     border: gtk::DrawingArea,
-    /// The plan's outline width, read by the border's draw func.
-    border_px: Rc<Cell<i32>>,
-    /// What the outline frames in the tile (x, y, w, h): the whole tile when
-    /// filling, the fitted photo with its gap in Fit.
-    photo_rect: Rc<Cell<(i32, i32, i32, i32)>>,
+    /// Where the framed photo sits in the tile (x, y), and its frame: the
+    /// whole tile when filling, the fitted photo with its gap in Fit.
+    framed: Rc<Cell<(i32, i32, TileFrame)>>,
     /// The photo in its Fit quality, and what it holds at 1:1 instead.
     key: PhotoKey,
     actual: ActualPhoto,
@@ -351,8 +335,7 @@ pub fn build(
     let display = gtk::prelude::WidgetExt::display(parent);
     if !COLLAGE_CSS_INSTALLED.with(Cell::get) {
         let css = gtk::CssProvider::new();
-        let css_data = collage_css();
-        css.load_from_string(&css_data);
+        css.load_from_string(COLLAGE_CSS);
         gtk::style_context_add_provider_for_display(
             &display,
             &css,
@@ -736,7 +719,7 @@ pub fn build(
     corner_radius.set_digits(3);
     corner_radius.set_draw_value(false);
     corner_radius.set_tooltip_text(Some(
-        "0% square, 50% circular",
+        "Left: square corners. Right: fully round.",
     ));
     corner_radius.set_hexpand(true);
     controls.append(&corner_radius);
@@ -1115,151 +1098,120 @@ pub fn build(
 
 /// The border is painted as an overlay *above* the photo, never as a GTK
 /// CSS border. A CSS border consumes space in GtkFrame and shifts the child.
-/// It fills the tile plan's border band, exactly the band the export paints:
-/// from the tile's rounded edge to an inner rounded rectangle one stroke in.
-/// `under` is what a see-through outline shows: the collage background.
+/// It fills the band between the frame's outer and inner edge with the
+/// export's own pixels. `under` is what a see-through outline shows: the
+/// collage background. On a `dense` (scaled) display Cairo draws the curves
+/// at the display's own resolution instead.
 fn draw_collage_border(
     context: &gtk::cairo::Context,
-    width: i32,
-    height: i32,
+    frame: &TileFrame,
     color: PhotoBorder,
-    stroke: i32,
-    radius: f32,
     opacity: f32,
     under: Background,
-    fitted: bool,
+    dense: bool,
 ) {
-    let Some(rgb) = color.rgb() else {
+    let Some(rgb) = color.rgb().filter(|_| frame.stroke > 0) else {
         return;
     };
-    if width < 2 || height < 2 || stroke <= 0 {
-        return;
-    }
-    let Some(band) =
-        super::tile_plan::border_band(width as u32, height as u32, radius, stroke as u32)
-    else {
-        return;
-    };
-    let w = width as f64;
-    let h = height as f64;
-    let inset = band.inset as f64;
+    let ink = OutlineInk::new(rgb, opacity, under.rgb());
+    let [r, g, b] = ink.color.map(|channel| channel as f64 / 255.0);
+    context.set_source_rgb(r, g, b);
     context.new_path();
-    if fitted {
-        // A fitted photo is smaller than its tile: the outline's outer edge
-        // is the photo's own rounded edge, smoothed here once.
-        rounded_rect_path(
-            context,
-            0.0,
-            0.0,
-            w,
-            h,
-            band.outer_rx as f64,
-            band.outer_ry as f64,
-        );
-    } else {
-        // The tile's rounded clip is already this edge: run the outline past
-        // it so only the clip smooths the edge, as the export's single mask.
-        // Smoothing it twice lets the photo show through the rim.
-        context.rectangle(-1.0, -1.0, w + 2.0, h + 2.0);
+    if dense || frame.radius <= 0.0 {
+        rounded_rect_path(context, frame.outer());
+        rounded_rect_path(context, frame.inner());
+        context.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+        let _ = context.fill();
+        return;
     }
-    rounded_rect_path(
-        context,
-        inset,
-        inset,
-        w - 2.0 * inset,
-        h - 2.0 * inset,
-        band.inner_rx as f64,
-        band.inner_ry as f64,
-    );
-    context.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
-    if opacity < 1.0 {
-        let [r, g, b] = under.rgb();
-        context.set_source_rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
-        let _ = context.fill_preserve();
+    // The four corners pixel by pixel, the straight sides between them whole.
+    let (w, h) = (frame.w, frame.h);
+    let corner = frame.radius.ceil().max(frame.stroke as f32) as u32 + 1;
+    let (left, right) = (corner.min(w - w / 2), w - corner.min(w / 2));
+    let (top, bottom) = (corner.min(h - h / 2), h - corner.min(h / 2));
+    for (x, width) in [(0, left), (right, w - right)] {
+        for (y, height) in [(0, top), (bottom, h - bottom)] {
+            if let Some(mask) = outline_mask(frame, &ink, x, y, width, height) {
+                let _ = context.mask_surface(&mask, x as f64, y as f64);
+            }
+        }
     }
-    context.set_source_rgba(
-        rgb[0] as f64 / 255.0,
-        rgb[1] as f64 / 255.0,
-        rgb[2] as f64 / 255.0,
-        opacity.clamp(0.0, 1.0) as f64,
-    );
+    let stroke = frame.stroke;
+    for (x, y, width, height) in [
+        (left, 0, right - left, stroke),
+        (left, h - stroke, right - left, stroke),
+        (0, top, stroke, bottom - top),
+        (w - stroke, top, stroke, bottom - top),
+    ] {
+        context.rectangle(x as f64, y as f64, width as f64, height as f64);
+    }
     let _ = context.fill();
 }
 
-/// Where the preview's photo stops inside its rectangle `(x, y, w, h)`: at
-/// the gap's inner edge, where the export's photo stops, so the canvas shows
-/// in the gap; without a gap, halfway under the outline, so its rounded
-/// corners meet the photo without a light seam. None without an outline.
-fn photo_clip_shape(
-    (x, y, w, h): (u32, u32, u32, u32),
-    radius: f32,
-    stroke: u32,
-    gap: u32,
-) -> Option<super::photo_clip::ClipShape> {
-    let (inset, rx, ry) = if gap > 0 {
-        let band = super::tile_plan::gap_band(w, h, radius, stroke, gap)?;
-        (band.inner_inset, band.inner_rx, band.inner_ry)
+/// How strongly each pixel of one part of the frame takes the outline.
+fn outline_mask(
+    frame: &TileFrame,
+    ink: &OutlineInk,
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+) -> Option<gtk::cairo::ImageSurface> {
+    use gtk::cairo::{Format, ImageSurface};
+    let mut mask = ImageSurface::create(Format::A8, width as i32, height as i32).ok()?;
+    let stride = mask.stride() as usize;
+    {
+        let mut data = mask.data().ok()?;
+        for y in 0..height {
+            let row = &mut data[y as usize * stride..][..width as usize];
+            let (first, past) = frame.outline_span(top + y);
+            // From the left edge, or mirrored from the right one.
+            let columns = if left == 0 {
+                first..past.min(width)
+            } else {
+                (frame.w - past).max(left) - left..(frame.w - first).max(left) - left
+            };
+            for x in columns {
+                let coverage = frame.outline(left + x, top + y);
+                row[x as usize] = (ink.strength(coverage) * 255.0).round() as u8;
+            }
+        }
+    }
+    Some(mask)
+}
+
+/// Where the preview's photo stops: at the photo's edge, as in the export;
+/// without a gap, halfway under the outline, so its round corners meet the
+/// photo without a light seam. None shows the whole photo.
+fn photo_clip_shape(frame: &TileFrame) -> Option<Rounded> {
+    if frame.stroke == 0 && frame.radius == 0.0 {
+        return None;
+    }
+    Some(if frame.gap > 0 {
+        frame.photo()
     } else {
-        let band = super::tile_plan::border_band(w, h, radius, stroke)?;
-        let inset = band.inset / 2.0;
-        (
-            inset,
-            (band.outer_rx - inset).max(0.0),
-            (band.outer_ry - inset).max(0.0),
-        )
-    };
-    Some(super::photo_clip::ClipShape {
-        x: x as f32 + inset,
-        y: y as f32 + inset,
-        w: w as f32 - 2.0 * inset,
-        h: h as f32 - 2.0 * inset,
-        rx,
-        ry,
+        frame.outer().inset(frame.stroke as f32 / 2.0)
     })
 }
 
-/// A rectangle with elliptical corners, as one closed sub-path.
-fn rounded_rect_path(
-    context: &gtk::cairo::Context,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    rx: f64,
-    ry: f64,
-) {
-    if rx <= 0.0 || ry <= 0.0 {
+/// A rectangle with quarter-circle corners, as one closed sub-path.
+fn rounded_rect_path(context: &gtk::cairo::Context, shape: Rounded) {
+    let [x, y, w, h, r] = [shape.x, shape.y, shape.w, shape.h, shape.r].map(f64::from);
+    if r <= 0.0 {
         context.rectangle(x, y, w, h);
         return;
     }
     use std::f64::consts::{FRAC_PI_2, PI};
     context.new_sub_path();
     for (cx, cy, start) in [
-        (x + w - rx, y + ry, -FRAC_PI_2),
-        (x + w - rx, y + h - ry, 0.0),
-        (x + rx, y + h - ry, FRAC_PI_2),
-        (x + rx, y + ry, PI),
+        (x + w - r, y + r, -FRAC_PI_2),
+        (x + w - r, y + h - r, 0.0),
+        (x + r, y + h - r, FRAC_PI_2),
+        (x + r, y + r, PI),
     ] {
-        context.save().ok();
-        context.translate(cx, cy);
-        context.scale(rx, ry);
-        context.arc(0.0, 0.0, 1.0, start, start + FRAC_PI_2);
-        context.restore().ok();
+        context.arc(cx, cy, r, start, start + FRAC_PI_2);
     }
     context.close_path();
-}
-
-fn set_preview_corner_class(widget: &impl IsA<gtk::Widget>, previous: &Cell<i32>, step: i32) {
-    let old = previous.replace(step);
-    if old == step {
-        return;
-    }
-    if old > 0 {
-        widget.remove_css_class(&format!("collage-photo-radius-{old}"));
-    }
-    if step > 0 {
-        widget.add_css_class(&format!("collage-photo-radius-{step}"));
-    }
 }
 
 /// Vector-only pictograms based on the screensaver style previews.
@@ -1559,22 +1511,6 @@ fn rebuild_preview(
     for (index, item) in project_data.items.iter().enumerate() {
         let frame = gtk::Frame::new(None);
         frame.add_css_class("collage-photo");
-        // In Contain mode GtkPicture leaves the letterbox transparent. Put
-        // that background on the rounded, clipping tile rather than on the
-        // picture so its corners are part of the tile too.
-        frame.add_css_class(match project_data.background {
-            Background::White => "collage-white",
-            Background::Black => "collage-black",
-            Background::LightGray => "collage-light-gray",
-        });
-        frame.set_overflow(if project_data.round_corners {
-            gtk::Overflow::Hidden
-        } else {
-            gtk::Overflow::Visible
-        });
-        if project_data.round_corners {
-            frame.add_css_class("collage-photo-rounded");
-        }
         let tile = gtk::Overlay::new();
         let inner = gtk::Fixed::new();
         inner.set_hexpand(true);
@@ -1590,32 +1526,19 @@ fn rebuild_preview(
         border.set_valign(gtk::Align::Fill);
         border.set_can_target(false);
         let border_project = project.clone();
-        let border_px = Rc::new(Cell::new(0));
-        let border_stroke = border_px.clone();
-        let photo_rect = Rc::new(Cell::new((0, 0, 0, 0)));
-        let border_rect = photo_rect.clone();
-        border.set_draw_func(move |_, cr, width, height| {
+        let framed = Rc::new(Cell::new((0, 0, TileFrame::default())));
+        let drawn = framed.clone();
+        border.set_draw_func(move |area, cr, _, _| {
             let data = border_project.borrow();
-            let radius = super::tile_plan::radius(&data);
-            // Frame the photo itself: in Fit it is smaller than the tile.
-            let (x, y, w, h) = border_rect.get();
-            let fitted = w > 0 && h > 0 && (x, y, w, h) != (0, 0, width, height);
-            let (width, height) = if w > 0 && h > 0 {
-                cr.translate(x as f64, y as f64);
-                (w, h)
-            } else {
-                (width, height)
-            };
+            let (x, y, frame) = drawn.get();
+            cr.translate(x as f64, y as f64);
             draw_collage_border(
                 cr,
-                width,
-                height,
+                &frame,
                 data.border,
-                border_stroke.get(),
-                radius,
                 data.border_opacity,
                 data.background,
-                fitted,
+                area.scale_factor() > 1,
             );
         });
         tile.add_overlay(&border);
@@ -1868,11 +1791,8 @@ fn rebuild_preview(
             clip,
             photo: photo_frame,
             picture,
-            outer_radius: Cell::new(0),
-            photo_radius: Cell::new(0),
             border,
-            border_px,
-            photo_rect,
+            framed,
             key,
             actual,
         });
@@ -1946,19 +1866,10 @@ fn update_geometry(
         let y = g.y as f64;
         let w = g.w as i32;
         let h = g.h as i32;
-        let radius_step = ((plan.radius * 200.0).round() as i32).clamp(0, PREVIEW_CORNER_STEPS);
-        preview.outer.set_overflow(if radius_step > 0 {
-            gtk::Overflow::Hidden
-        } else {
-            gtk::Overflow::Visible
-        });
-        set_preview_corner_class(&preview.outer, &preview.outer_radius, radius_step);
         preview.outer.set_size_request(w, h);
-        preview.border_px.set(plan.stroke as i32);
-        preview.border.queue_draw();
         if should_log {
             eprintln!(
-                "PIC_COLLAGE_TRACE preview_tile id={} slot=({},{},{}x{}) visible=({},{},{}x{}) center=({:.2},{:.2}) rounded={:.3} stroke={} turns={}",
+                "PIC_COLLAGE_TRACE preview_tile id={} slot=({},{},{}x{}) visible=({},{},{}x{}) center=({:.2},{:.2}) radius={:.1} stroke={} turns={}",
                 item.photo.id, g.slot_x, g.slot_y, g.slot_w, g.slot_h,
                 g.x, g.y, g.w, g.h,
                 g.x as f64 + g.w as f64 / 2.0,
@@ -1985,15 +1896,13 @@ fn update_geometry(
                 item.photo.id, plan.contain, cx, cy, cw, ch,
             );
         }
-        preview
-            .photo_rect
-            .set((cx as i32, cy as i32, cw as i32, ch as i32));
-        preview.clip.set_shape(photo_clip_shape(
-            (cx, cy, cw, ch),
-            plan.radius,
-            plan.stroke,
-            plan.gap,
-        ));
+        let frame = plan.frame(cw, ch);
+        preview.framed.set((cx as i32, cy as i32, frame));
+        preview.clip.set_shape(photo_clip_shape(&frame).map(|shape| Rounded {
+            x: shape.x + cx as f32,
+            y: shape.y + cy as f32,
+            ..shape
+        }));
         preview.border.queue_draw();
         preview.photo.set_size_request(pw as i32, ph as i32);
         preview.picture.set_content_fit(if plan.contain {
@@ -2003,19 +1912,6 @@ fn update_geometry(
         });
         let left = cx as f32 + cw as f32 / 2.0 - pw as f32 / 2.0;
         let top = cy as f32 + ch as f32 / 2.0 - ph as f32 / 2.0;
-        // A fitted photo gets its own rounded corners, as in the export;
-        // with a gap the photo clip rounds them.
-        let photo_step = if plan.contain && inset == 0 {
-            radius_step
-        } else {
-            0
-        };
-        preview.photo.set_overflow(if photo_step > 0 {
-            gtk::Overflow::Hidden
-        } else {
-            gtk::Overflow::Visible
-        });
-        set_preview_corner_class(&preview.photo, &preview.photo_radius, photo_step);
         canvas.move_(&preview.outer, x, y);
         if plan.quarter_turns > 0 {
             let transform = gtk::gsk::Transform::new()
@@ -2242,12 +2138,12 @@ mod sizing_tests {
             // Every tile, large or small, gets exactly the same pixel stroke
             // at this canvas allocation. It may scale when the canvas resizes.
             let frame_borders = editor.frames.borrow();
-            let expected = frame_borders[0].border_px.get();
+            let expected = frame_borders[0].framed.get().2.stroke;
             assert!(expected > 0, "black outline must be applied");
             assert!(
                 frame_borders
                     .iter()
-                    .all(|frame| frame.border_px.get() == expected),
+                    .all(|frame| frame.framed.get().2.stroke == expected),
                 "different-sized collage photos must have identical border widths"
             );
             drop(frame_borders);
@@ -2678,151 +2574,24 @@ mod border_parity_tests {
     use super::*;
     use gtk::cairo;
 
-    /// Elliptical-cornered rectangle, as GTK's percentage border-radius and
-    /// the export's alpha mask both draw it.
-    fn rounded_rect(cr: &cairo::Context, w: f64, h: f64, fraction: f64) {
-        let (rx, ry) = (w * fraction, h * fraction);
-        cr.new_path();
-        if rx <= 0.0 || ry <= 0.0 {
-            cr.rectangle(0.0, 0.0, w, h);
-            return;
-        }
-        for (cx, cy, start) in [
-            (w - rx, ry, -std::f64::consts::FRAC_PI_2),
-            (w - rx, h - ry, 0.0),
-            (rx, h - ry, std::f64::consts::FRAC_PI_2),
-            (rx, ry, std::f64::consts::PI),
-        ] {
-            cr.save().unwrap();
-            cr.translate(cx, cy);
-            cr.scale(rx, ry);
-            cr.arc(0.0, 0.0, 1.0, start, start + std::f64::consts::FRAC_PI_2);
-            cr.restore().unwrap();
-        }
-        cr.close_path();
-    }
-
-    /// How much of each pixel the preview paints in the border colour (0..1).
-    fn preview_border(w: i32, h: i32, fraction: f32, stroke: i32) -> Vec<f32> {
-        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
-        {
-            let cr = cairo::Context::new(&surface).unwrap();
-            // The tile frame clips everything to its rounded shape.
-            rounded_rect(&cr, w as f64, h as f64, fraction as f64);
-            cr.clip();
-            cr.set_source_rgb(1.0, 0.0, 0.0);
-            cr.paint().unwrap();
-            draw_collage_border(
-                &cr,
-                w,
-                h,
-                PhotoBorder::Black,
-                stroke,
-                fraction,
-                1.0,
-                Background::White,
-                false,
-            );
-        }
-        let stride = surface.stride() as usize;
-        let data = surface.data().unwrap();
-        (0..h as usize)
-            .flat_map(|y| (0..w as usize).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                let p = &data[y * stride + x * 4..y * stride + x * 4 + 4];
-                // BGRA premultiplied over a red photo: the missing red is
-                // the black outline's coverage.
-                (p[3] as f32 - p[2] as f32) / 255.0
-            })
-            .collect()
-    }
-
-    fn export_border(w: u32, h: u32, fraction: f32, stroke: u32) -> Vec<f32> {
-        let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
-        super::super::render::round_corners(&mut tile, fraction);
-        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, [255, 255, 255]);
-        tile.pixels()
-            .map(|p| (255.0 - p.0[0] as f32) / 255.0 * p.0[3] as f32 / 255.0)
-            .collect()
-    }
-
-    #[test]
-    fn the_preview_border_is_the_exported_border() {
-        for (w, h, fraction, stroke) in [
-            (120, 80, 0.0, 4),
-            (120, 80, 0.2, 6),
-            (90, 90, 0.5, 5),
-            (200, 70, 0.1, 3),
-        ] {
-            let preview = preview_border(w, h, fraction, stroke);
-            let export = export_border(w as u32, h as u32, fraction, stroke as u32);
-            let border = export.iter().sum::<f32>();
-            let differ = preview
-                .iter()
-                .zip(&export)
-                .map(|(a, b)| (a - b).abs())
-                .sum::<f32>();
-            assert!(
-                differ <= border * 0.04,
-                "{w}x{h} radius={fraction} stroke={stroke}: {differ:.1} of {border:.1} border pixels differ"
-            );
-        }
-    }
-    /// The preview of one framed red photo on a white canvas, as RGB. A
-    /// filled photo sits under the tile's rounded clip; a fitted photo has
-    /// its own clip and the outline is drawn unclipped around it. The photo
-    /// clip stops the photo inside the outline, as `PhotoClip` does.
-    fn preview_frame(
-        w: i32,
-        h: i32,
-        fraction: f32,
-        stroke: i32,
-        gap: i32,
-        fitted: bool,
-    ) -> Vec<f32> {
+    /// The preview of one framed red photo on a white canvas, as RGB: the
+    /// clipped photo with the outline over it.
+    fn preview_frame(frame: &TileFrame) -> Vec<f32> {
+        let (w, h) = (frame.w as i32, frame.h as i32);
         let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, w, h).unwrap();
         {
             let cr = cairo::Context::new(&surface).unwrap();
             cr.set_source_rgb(1.0, 1.0, 1.0);
             cr.paint().unwrap();
-            rounded_rect(&cr, w as f64, h as f64, fraction as f64);
-            cr.clip();
             cr.save().unwrap();
-            let shape = photo_clip_shape(
-                (0, 0, w as u32, h as u32),
-                fraction,
-                stroke as u32,
-                gap as u32,
-            )
-            .unwrap();
-            cr.new_path();
-            rounded_rect_path(
-                &cr,
-                shape.x as f64,
-                shape.y as f64,
-                shape.w as f64,
-                shape.h as f64,
-                shape.rx as f64,
-                shape.ry as f64,
-            );
-            cr.clip();
+            if let Some(shape) = photo_clip_shape(frame) {
+                rounded_rect_path(&cr, shape);
+                cr.clip();
+            }
             cr.set_source_rgb(1.0, 0.0, 0.0);
             cr.paint().unwrap();
             cr.restore().unwrap();
-            if fitted {
-                cr.reset_clip();
-            }
-            draw_collage_border(
-                &cr,
-                w,
-                h,
-                PhotoBorder::Black,
-                stroke,
-                fraction,
-                1.0,
-                Background::White,
-                fitted,
-            );
+            draw_collage_border(&cr, frame, PhotoBorder::Black, 1.0, Background::White, false);
         }
         let stride = surface.stride() as usize;
         let data = surface.data().unwrap();
@@ -2836,11 +2605,10 @@ mod border_parity_tests {
     }
 
     /// The export of the same framed photo, composited on the white canvas.
-    fn export_frame(w: u32, h: u32, fraction: f32, stroke: u32, gap: u32) -> Vec<f32> {
-        let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
-        super::super::render::round_corners(&mut tile, fraction);
-        super::super::render::clear_photo_gap(&mut tile, fraction, stroke, gap);
-        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, [255, 255, 255]);
+    fn export_frame(frame: &TileFrame) -> Vec<f32> {
+        let photo = image::Rgba([255, 0, 0, 255]);
+        let mut tile = image::RgbaImage::from_pixel(frame.w, frame.h, photo);
+        super::super::render::draw_frame(&mut tile, frame, [0, 0, 0], 1.0, [255, 255, 255]);
         tile.pixels()
             .flat_map(|p| {
                 let a = p.0[3] as f32 / 255.0;
@@ -2849,49 +2617,33 @@ mod border_parity_tests {
             .collect()
     }
 
-    /// The preview's rounded edges are smoothed once, as in the export: no
-    /// photo colour shows through the outline's rim or the gap's edges.
+    /// Corners, outline and gap of the preview are the export's: no pixel
+    /// differs by more than the two ways of smoothing an edge.
     #[test]
     fn the_preview_frame_is_the_exported_frame() {
-        for fitted in [false, true] {
-            for (w, h, fraction, stroke, gap) in [
-                (120, 80, 0.0, 4, 5),
-                (120, 80, 0.2, 3, 6),
-                (90, 90, 0.5, 5, 4),
-                (200, 70, 0.1, 2, 8),
-                (90, 90, 0.5, 5, 0),
-                (120, 80, 0.2, 3, 0),
-            ] {
-                let preview = preview_frame(w, h, fraction, stroke, gap, fitted);
-                let export = export_frame(w as u32, h as u32, fraction, stroke as u32, gap as u32);
-                // Red minus green is how much photo a pixel shows. Where the
-                // export shows none (the outline, the gap, the canvas), the
-                // preview must show none either: a doubly smoothed edge leaks
-                // the photo into the outline's rim.
-                // Pixels next to the photo's own edge are left out: the
-                // export samples that edge 2x2, Cairo more finely.
-                let photo = |rgb: &[f32], x: i32, y: i32| {
-                    let i = (y * w + x) as usize * 3;
-                    rgb[i] - rgb[i + 1]
-                };
-                let clear = |x: i32, y: i32| {
-                    (-1..=1).all(|dy| {
-                        (-1..=1).all(|dx| {
-                            let (nx, ny) = (x + dx, y + dy);
-                            nx < 0 || ny < 0 || nx >= w || ny >= h || photo(&export, nx, ny) <= 0.0
-                        })
-                    })
-                };
-                let leak = (0..h)
-                    .flat_map(|y| (0..w).map(move |x| (x, y)))
-                    .filter(|&(x, y)| clear(x, y))
-                    .map(|(x, y)| photo(&preview, x, y))
-                    .fold(0.0f32, f32::max);
-                assert!(
-                    leak <= 0.05,
-                    "{w}x{h} radius={fraction} stroke={stroke} gap={gap} fitted={fitted}: the photo shows {leak:.2} where the export shows none"
-                );
-            }
+        for (w, h, radius, stroke, gap) in [
+            (120, 80, 0.0, 4, 0),
+            (120, 80, 0.0, 4, 5),
+            (120, 80, 16.0, 0, 0),
+            (120, 80, 16.0, 1, 0),
+            (120, 80, 16.0, 1, 6),
+            (120, 80, 16.0, 3, 0),
+            (120, 80, 16.0, 3, 6),
+            (90, 90, 45.0, 5, 0),
+            (90, 90, 45.0, 5, 4),
+            (200, 70, 7.0, 2, 8),
+            (200, 70, 35.0, 12, 0),
+        ] {
+            let frame = TileFrame::new(w, h, radius, stroke, gap);
+            let (preview, export) = (preview_frame(&frame), export_frame(&frame));
+            let (at, most) = preview
+                .iter()
+                .zip(&export)
+                .map(|(a, b)| (a - b).abs())
+                .enumerate()
+                .fold((0, 0.0f32), |most, next| if next.1 > most.1 { next } else { most });
+            let (x, y) = (at as u32 / 3 % w, at as u32 / 3 / w);
+            assert!(most <= 0.2, "{frame:?}: {most:.2} at {x},{y}");
         }
     }
 }
@@ -3113,6 +2865,7 @@ mod command_display_tests {
                 .sum();
             sum as f64 / pixels.len() as f64
         };
+        send(&commands, CollageCommand::SetCornerRadius(0.1));
         for gap in [0.02, 0.0] {
             send(&commands, CollageCommand::SetBorderGap(gap));
             let project = editor.project.borrow().clone();

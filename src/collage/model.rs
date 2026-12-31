@@ -359,20 +359,19 @@ mod photo_border_tests {
     }
 }
 
-/// Position and dimensions of the visible shape within its original collage
-/// layout tile. Roundness progressively reduces only the longer dimension,
-/// keeping the composition centre fixed. At 50% every visible tile is square:
-/// a 50% corner radius then clips it into a mathematically true circle.
-/// Coordinates use pixels and work identically in preview and final export.
+/// The visible shape within a layout tile: `circle` 0 is the tile itself, 1
+/// the centred square that full rounding turns into a true circle. Only the
+/// longer side shrinks. Coordinates are pixels, the same for the preview and
+/// the export.
 pub(super) fn rounded_tile_bounds(
     width: u32,
     height: u32,
-    corner_radius: f32,
+    circle: f32,
 ) -> (u32, u32, u32, u32) {
     let width = width.max(1);
     let height = height.max(1);
     let side = width.min(height);
-    let progress = (corner_radius.clamp(0.0, 0.5) * 2.0) as f64;
+    let progress = circle.clamp(0.0, 1.0) as f64;
     let visible_width = (width as f64 - (width - side) as f64 * progress).round() as u32;
     let visible_height = (height as f64 - (height - side) as f64 * progress).round() as u32;
     let visible_width = visible_width.clamp(1, width);
@@ -415,7 +414,7 @@ mod tile_geometry_tests {
         };
         for (cw, ch) in [(1000, 750), (1920, 1440)] {
             let square = tile_geometry(&item, cw, ch, 0.0);
-            let circle = tile_geometry(&item, cw, ch, 0.5);
+            let circle = tile_geometry(&item, cw, ch, 1.0);
             assert_eq!(
                 square.x * 2 + square.w as i64,
                 circle.x * 2 + circle.w as i64
@@ -477,14 +476,14 @@ mod round_tile_tests {
 
     #[test]
     fn full_rounding_creates_true_circles_from_rectangular_tiles() {
-        assert_eq!(rounded_tile_bounds(300, 110, 0.5), (95, 0, 110, 110));
-        assert_eq!(rounded_tile_bounds(80, 200, 0.5), (0, 60, 80, 80));
-        assert_eq!(rounded_tile_bounds(140, 140, 0.5), (0, 0, 140, 140));
+        assert_eq!(rounded_tile_bounds(300, 110, 1.0), (95, 0, 110, 110));
+        assert_eq!(rounded_tile_bounds(80, 200, 1.0), (0, 60, 80, 80));
+        assert_eq!(rounded_tile_bounds(140, 140, 1.0), (0, 0, 140, 140));
     }
 
     #[test]
     fn intermediate_rounding_shrinks_only_longer_axis() {
-        assert_eq!(rounded_tile_bounds(300, 100, 0.25), (50, 0, 200, 100));
+        assert_eq!(rounded_tile_bounds(300, 100, 0.5), (50, 0, 200, 100));
     }
 }
 
@@ -531,7 +530,7 @@ pub(super) fn tile_geometry(
     item: &CollageItem,
     canvas_w: u32,
     canvas_h: u32,
-    radius: f32,
+    circle: f32,
 ) -> TileGeometry {
     let canvas_w = canvas_w.max(1);
     let canvas_h = canvas_h.max(1);
@@ -543,7 +542,7 @@ pub(super) fn tile_geometry(
     let slot_h = (item.height * canvas_h as f32)
         .round()
         .clamp(1.0, canvas_h as f32) as u32;
-    let (inset_x, inset_y, w, h) = rounded_tile_bounds(slot_w, slot_h, radius);
+    let (inset_x, inset_y, w, h) = rounded_tile_bounds(slot_w, slot_h, circle);
     TileGeometry {
         slot_x,
         slot_y,

@@ -1,31 +1,18 @@
-//! The preview's photo clip. GTK smooths a rounded clip once per layer, so
-//! where the tile's rounded edge cuts through the photo and the outline
-//! together, part of the photo shows through the outline's rim. The export
-//! masks the finished tile once and shows no photo there. This clip stops the
-//! photo where the export's photo stops, inside the outline, so the tile's
-//! edge only ever smooths the outline and the canvas.
+//! The preview's photo clip: it stops the photo where the export's photo
+//! stops. The outline is drawn over it with its own edge, so every edge is
+//! smoothed once and no photo shows through the outline's rim.
 use glib::subclass::prelude::*;
 use gtk4::{self as gtk, graphene, gsk, prelude::*, subclass::prelude::*};
 use std::cell::{Cell, RefCell};
 
-/// The photo's visible shape in tile pixels: a rectangle with elliptical
-/// corners `rx`×`ry`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ClipShape {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-    pub rx: f32,
-    pub ry: f32,
-}
+use super::tile_plan::Rounded;
 
 mod imp {
     use super::*;
     #[derive(Default)]
     pub struct PhotoClip {
         pub child: RefCell<Option<gtk::Fixed>>,
-        pub shape: Cell<Option<ClipShape>>,
+        pub(in crate::collage) shape: Cell<Option<Rounded>>,
     }
     #[glib::object_subclass]
     impl ObjectSubclass for PhotoClip {
@@ -61,9 +48,9 @@ mod imp {
                 self.obj().snapshot_child(&child, snapshot);
                 return;
             };
-            let corner = graphene::Size::new(shape.rx.max(0.0), shape.ry.max(0.0));
+            let corner = graphene::Size::new(shape.r, shape.r);
             snapshot.push_rounded_clip(&gsk::RoundedRect::new(
-                graphene::Rect::new(shape.x, shape.y, shape.w.max(0.0), shape.h.max(0.0)),
+                graphene::Rect::new(shape.x, shape.y, shape.w, shape.h),
                 corner,
                 corner,
                 corner,
@@ -90,8 +77,8 @@ impl PhotoClip {
         clip
     }
 
-    /// None shows the whole photo, as without an outline.
-    pub(super) fn set_shape(&self, shape: Option<ClipShape>) {
+    /// None shows the whole photo, as without an outline or round corners.
+    pub(super) fn set_shape(&self, shape: Option<Rounded>) {
         if self.imp().shape.replace(shape) != shape {
             self.queue_draw();
         }

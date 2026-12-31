@@ -12,12 +12,13 @@ use super::model::{
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TilePlan {
-    /// Slot and visible (rounding-shrunk) rectangle on the canvas, in pixels.
+    /// Slot and visible rectangle on the canvas, in pixels.
     pub geometry: TileGeometry,
     /// Fit: the whole photo inside the tile on the background. Otherwise the
     /// photo fills (and is cropped to) the tile.
     pub contain: bool,
-    /// Corner radius as a fraction of each side (0 = square, 0.5 = ellipse).
+    /// Corner radius in canvas pixels, the same for every photo; a photo too
+    /// small for it gets round ends ([`TileFrame::new`]).
     pub radius: f32,
     /// Outline width in pixels; 0 when there is no outline.
     pub stroke: u32,
@@ -34,12 +35,32 @@ pub(super) fn contains(project: &CollageProject) -> bool {
         && project.keep_photo_aspect
 }
 
-pub(super) fn radius(project: &CollageProject) -> f32 {
+/// The Round corners slider: 0 square, 0.5 fully round.
+fn roundness(project: &CollageProject) -> f32 {
     if project.round_corners {
         project.corner_radius.clamp(0.0, 0.5)
     } else {
         0.0
     }
+}
+
+/// From here to the slider's end a filled tile turns into a circle; before,
+/// rounding never changes a tile's size.
+const CIRCLE_FROM: f32 = 0.4;
+
+/// One radius for every photo, from the largest tile's short side, so all of
+/// them are fully round at the slider's end.
+fn radius(project: &CollageProject, canvas_w: u32, canvas_h: u32) -> f32 {
+    let largest = project
+        .items
+        .iter()
+        .map(|item| {
+            let tile = tile_geometry(item, canvas_w, canvas_h, 0.0);
+            tile.w.min(tile.h)
+        })
+        .max()
+        .unwrap_or(0);
+    largest as f32 * roundness(project)
 }
 
 /// One outline width for every tile, from the canvas's short side.
@@ -71,11 +92,16 @@ impl TilePlan {
         canvas_w: u32,
         canvas_h: u32,
     ) -> Self {
-        let radius = radius(project);
+        let contain = contains(project);
+        let circle = if contain {
+            0.0
+        } else {
+            (roundness(project) - CIRCLE_FROM) / (0.5 - CIRCLE_FROM)
+        };
         TilePlan {
-            geometry: tile_geometry(item, canvas_w, canvas_h, radius),
-            contain: contains(project),
-            radius,
+            geometry: tile_geometry(item, canvas_w, canvas_h, circle),
+            contain,
+            radius: radius(project, canvas_w, canvas_h),
             stroke: stroke(project, canvas_w, canvas_h),
             gap: gap(project, canvas_w, canvas_h),
             quarter_turns: quarter_turns(item.rotation),
@@ -95,6 +121,12 @@ impl TilePlan {
         }
         let short = self.geometry.w.min(self.geometry.h);
         (self.stroke + self.gap).min(short.saturating_sub(1) / 2)
+    }
+
+    /// The corners, outline and gap round a framed rectangle of `w`×`h`, as
+    /// [`content_rect`](Self::content_rect) gives it.
+    pub(super) fn frame(&self, w: u32, h: u32) -> TileFrame {
+        TileFrame::new(w, h, self.radius, self.stroke, self.gap)
     }
 
     /// What the outline frames inside the visible tile, for a source of
@@ -142,68 +174,164 @@ impl TilePlan {
     }
 }
 
-/// The outline drawn just inside a shape of `w`×`h` whose corners use
-/// `radius`: the band between the shape's own edge and an inner rounded
-/// rectangle inset by the stroke.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct BorderBand {
-    pub inset: f32,
-    pub outer_rx: f32,
-    pub outer_ry: f32,
-    pub inner_rx: f32,
-    pub inner_ry: f32,
+/// A rectangle whose corners are true quarter circles, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Rounded {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub r: f32,
 }
 
-pub(super) fn border_band(w: u32, h: u32, radius: f32, stroke: u32) -> Option<BorderBand> {
-    if w == 0 || h == 0 || stroke == 0 {
-        return None;
+impl Rounded {
+    /// The same shape `by` pixels further in on every side; its corners keep
+    /// their centres.
+    pub(super) fn inset(self, by: f32) -> Self {
+        Rounded {
+            x: self.x + by,
+            y: self.y + by,
+            w: (self.w - 2.0 * by).max(0.0),
+            h: (self.h - 2.0 * by).max(0.0),
+            r: (self.r - by).max(0.0),
+        }
     }
-    let inset = stroke.max(1).min(w.min(h) / 2);
-    if inset == 0 {
-        return None;
+
+    /// How much of pixel (`x`, `y`) lies inside, 0 to 1, from the distance of
+    /// its centre to the edge, which changes over one pixel. With `soft` a
+    /// curve changes over a little more: a thin outline otherwise alternates
+    /// between one full and two half pixels and looks like a string of beads.
+    pub(super) fn coverage(&self, x: u32, y: u32, soft: bool) -> f32 {
+        let beyond_x = (x as f32 + 0.5 - self.x - self.w / 2.0).abs() - self.w / 2.0 + self.r;
+        let beyond_y = (y as f32 + 0.5 - self.y - self.h / 2.0).abs() - self.h / 2.0 + self.r;
+        let (corner_x, corner_y) = (beyond_x.max(0.0), beyond_y.max(0.0));
+        let outside = corner_x.hypot(corner_y);
+        let distance = outside + beyond_x.max(beyond_y).min(0.0) - self.r;
+        let over = if soft {
+            let slant = corner_x.min(corner_y) / outside.max(f32::EPSILON);
+            1.0 + 0.4 * (slant / 0.15).min(1.0)
+        } else {
+            1.0
+        };
+        (0.5 - distance / over).clamp(0.0, 1.0)
     }
-    let fraction = radius.clamp(0.0, 0.5);
-    let inset = inset as f32;
-    Some(BorderBand {
-        inset,
-        outer_rx: w as f32 * fraction,
-        outer_ry: h as f32 * fraction,
-        inner_rx: (w as f32 * fraction - inset).max(0.0),
-        inner_ry: (h as f32 * fraction - inset).max(0.0),
-    })
 }
 
-/// The clear ring between the outline and the photo: from the outline's
-/// inner edge (`outer_*`, inset by the stroke) to the photo's edge (`inner_*`,
-/// inset by stroke + gap). Its corners follow the tile's own rounding, so a
-/// circle stays a circle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct GapBand {
-    pub outer_inset: f32,
-    pub outer_rx: f32,
-    pub outer_ry: f32,
-    pub inner_inset: f32,
-    pub inner_rx: f32,
-    pub inner_ry: f32,
+/// The three edges of one framed photo of `w`×`h`: the outline's outer edge,
+/// its inner edge, and the photo's edge inside the gap. The preview and the
+/// export draw these same shapes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct TileFrame {
+    pub w: u32,
+    pub h: u32,
+    pub radius: f32,
+    pub stroke: u32,
+    pub gap: u32,
 }
 
-pub(super) fn gap_band(w: u32, h: u32, radius: f32, stroke: u32, gap: u32) -> Option<GapBand> {
-    let border = border_band(w, h, radius, stroke)?;
-    if gap == 0 {
-        return None;
+impl TileFrame {
+    pub(super) fn new(w: u32, h: u32, radius: f32, stroke: u32, gap: u32) -> Self {
+        let short = w.min(h);
+        let room = short.saturating_sub(1) / 2;
+        let stroke = stroke.min(room);
+        TileFrame {
+            w,
+            h,
+            radius: radius.clamp(0.0, short as f32 / 2.0),
+            stroke,
+            gap: if stroke == 0 {
+                0
+            } else {
+                gap.min(room - stroke)
+            },
+        }
     }
-    let inner_inset = (stroke.max(1) + gap).min(w.min(h) / 2) as f32;
-    if inner_inset <= border.inset {
-        return None;
+
+    pub(super) fn outer(&self) -> Rounded {
+        Rounded {
+            x: 0.0,
+            y: 0.0,
+            w: self.w as f32,
+            h: self.h as f32,
+            r: self.radius,
+        }
     }
-    Some(GapBand {
-        outer_inset: border.inset,
-        outer_rx: border.inner_rx,
-        outer_ry: border.inner_ry,
-        inner_inset,
-        inner_rx: (border.outer_rx - inner_inset).max(0.0),
-        inner_ry: (border.outer_ry - inner_inset).max(0.0),
-    })
+
+    /// The outline's inner edge.
+    pub(super) fn inner(&self) -> Rounded {
+        self.outer().inset(self.stroke as f32)
+    }
+
+    /// How much of pixel (`x`, `y`) the outline covers, 0 to 1.
+    pub(super) fn outline(&self, x: u32, y: u32) -> f32 {
+        (self.outer().coverage(x, y, true) - self.inner().coverage(x, y, true)).max(0.0)
+    }
+
+    /// The part of row `y` where the outline of the left side can be, from its
+    /// first to past its last pixel; the right side mirrors it. A corner is
+    /// large and its line thin, so drawing looks at this part only.
+    pub(super) fn outline_span(&self, y: u32) -> (u32, u32) {
+        let depth = (y as f32 + 0.5).min(self.h as f32 - y as f32 - 0.5);
+        // Where a shape begins in a row `depth` below its frame's edge.
+        let begin = |shape: Rounded, depth: f32| {
+            let below = depth - shape.y;
+            if below <= 0.0 {
+                return self.w as f32;
+            }
+            let up = (shape.r - below).max(0.0);
+            shape.x + shape.r - (shape.r * shape.r - up * up).max(0.0).sqrt()
+        };
+        // A row further in and out, for the smoothing where the arc is flat.
+        let first = (begin(self.outer(), depth + 1.0) - 2.0).max(0.0) as u32;
+        let past = begin(self.inner(), depth - 1.0).ceil() as u32 + 2;
+        (first, past.min(self.w))
+    }
+
+    /// The photo's edge inside the gap.
+    pub(super) fn photo(&self) -> Rounded {
+        self.outer().inset((self.stroke + self.gap) as f32)
+    }
+}
+
+/// The outline's colour on a collage background, and how strongly a partly
+/// covered pixel takes it.
+pub(super) struct OutlineInk {
+    /// Below full opacity the background shows through.
+    pub color: [f32; 3],
+    /// The strength for a coverage of 0 to 1, in 256 steps.
+    strength: [f32; 257],
+}
+
+impl OutlineInk {
+    /// Mixing the stored colour values makes a half covered pixel far darker
+    /// than half the light: a thin light outline on a dark background then
+    /// breaks up in its corners. These strengths mix nearly as light does.
+    pub(super) fn new(color: [u8; 3], opacity: f32, under: [u8; 3]) -> Self {
+        /// The usual display curve.
+        const DISPLAY: f32 = 2.2;
+        let opacity = opacity.clamp(0.0, 1.0);
+        let color: [f32; 3] =
+            std::array::from_fn(|i| under[i] as f32 * (1.0 - opacity) + color[i] as f32 * opacity);
+        let grey = |[r, g, b]: [f32; 3]| (0.21 * r + 0.72 * g + 0.07 * b) / 255.0;
+        let (line, behind) = (grey(color), grey(under.map(f32::from)));
+        // 1 would mix as light does, the display's 2.2 the stored values. A dark
+        // line needs less help, and would look greyer in its corners.
+        let mix = if line < behind { 1.8 } else { 1.3 };
+        let strength = std::array::from_fn(|step| {
+            let coverage = step as f32 / 256.0;
+            if (line - behind).abs() < 0.02 {
+                return coverage;
+            }
+            let space = |value: f32| value.powf(DISPLAY / mix);
+            let mixed = space(behind) * (1.0 - coverage) + space(line) * coverage;
+            ((mixed.powf(mix / DISPLAY) - behind) / (line - behind)).clamp(0.0, 1.0)
+        });
+        OutlineInk { color, strength }
+    }
+
+    pub(super) fn strength(&self, coverage: f32) -> f32 {
+        self.strength[(coverage.clamp(0.0, 1.0) * 256.0).round() as usize]
+    }
 }
 
 /// `PIC_COLLAGE_TRACE`, read once.
@@ -283,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn no_outline_means_no_stroke_and_the_band_follows_the_corners() {
+    fn no_outline_means_no_stroke_and_the_edges_share_their_corner_centres() {
         let mut project = project(LayoutKind::SmartMosaic, true);
         assert_eq!(stroke(&project, 1000, 500), 0);
         project.border = PhotoBorder::Black;
@@ -291,10 +419,15 @@ mod tests {
             stroke(&project, 1000, 500),
             border_pixels(500, project.border_width)
         );
-        let band = border_band(100, 50, 0.2, 4).unwrap();
-        assert_eq!((band.outer_rx, band.outer_ry), (20.0, 10.0));
-        assert_eq!((band.inner_rx, band.inner_ry), (16.0, 6.0));
-        assert_eq!(border_band(100, 50, 0.2, 0), None);
+        let frame = TileFrame::new(100, 50, 20.0, 4, 3);
+        assert_eq!(
+            (frame.outer().r, frame.inner().r, frame.photo().r),
+            (20.0, 16.0, 13.0)
+        );
+        assert_eq!((frame.inner().x, frame.photo().x), (4.0, 7.0));
+        // Without an outline there is no gap; the photo has the whole frame.
+        let bare = TileFrame::new(100, 50, 20.0, 0, 3);
+        assert_eq!(bare.photo(), bare.outer());
     }
 
     #[test]
@@ -341,11 +474,72 @@ mod tests {
         assert_eq!(gap(&project, 1000, 500), 0);
         project.border = PhotoBorder::Black;
         assert_eq!(gap(&project, 1000, 500), 10);
-        let band = gap_band(100, 50, 0.2, 4, 3).unwrap();
-        assert_eq!((band.outer_inset, band.inner_inset), (4.0, 7.0));
-        assert_eq!((band.outer_rx, band.outer_ry), (16.0, 6.0));
-        assert_eq!((band.inner_rx, band.inner_ry), (13.0, 3.0));
-        assert_eq!(gap_band(100, 50, 0.2, 4, 0), None);
-        assert_eq!(gap_band(100, 50, 0.2, 0, 3), None);
+    }
+
+    #[test]
+    fn every_photo_gets_the_same_quarter_circles_and_keeps_its_size() {
+        for keep in [true, false] {
+            let mut project = project(LayoutKind::SmartMosaic, keep);
+            let mut small = item(0.0);
+            (small.width, small.height) = (0.2, 0.2);
+            project.items = vec![item(0.0), small];
+            let square = project
+                .items
+                .iter()
+                .map(|item| TilePlan::of(&project, item, 1000, 500).content_rect(300, 200));
+            let square = square.collect::<Vec<_>>();
+            project.round_corners = true;
+            // The larger tile is 500x200 pixels: a tenth of its short side.
+            project.corner_radius = 0.1;
+            for (item, square) in project.items.iter().zip(&square) {
+                let plan = TilePlan::of(&project, item, 1000, 500);
+                let framed = plan.content_rect(300, 200);
+                assert_eq!(&framed, square, "rounding never resizes a photo");
+                assert!((plan.frame(framed.2, framed.3).radius - 20.0).abs() < 0.01);
+            }
+        }
+        // As far in from the side as from the top, also on a wide photo.
+        let wide = TileFrame::new(120, 40, 15.0, 0, 0).outer();
+        for i in 0..20 {
+            assert_eq!(wide.coverage(i, 0, false), wide.coverage(0, i, false));
+        }
+        assert_eq!(
+            (wide.coverage(0, 0, false), wide.coverage(15, 0, false)),
+            (0.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn the_sliders_end_makes_circles_when_filling_and_round_ends_when_fitting() {
+        let mut fill = project(LayoutKind::Grid, false);
+        fill.items = vec![item(0.0)];
+        fill.round_corners = true;
+        fill.corner_radius = 0.5;
+        let plan = TilePlan::of(&fill, &fill.items[0], 1000, 500);
+        assert_eq!((plan.geometry.w, plan.geometry.h), (200, 200));
+        assert_eq!(plan.frame(200, 200).radius, 100.0);
+        let mut fit = fill.clone();
+        fit.layout = LayoutKind::SmartMosaic;
+        fit.keep_photo_aspect = true;
+        let plan = TilePlan::of(&fit, &fit.items[0], 1000, 500);
+        assert_eq!(plan.content_rect(300, 200), (100, 0, 300, 200));
+        assert_eq!(plan.frame(300, 200).radius, 100.0);
+    }
+
+    #[test]
+    fn the_outline_lies_within_its_span_in_every_row() {
+        for (w, h) in [(1, 1), (5, 5), (31, 30), (120, 81), (301, 77)] {
+            for radius in [0.0, 0.4, 3.3, 17.6, 60.0] {
+                for stroke in [1, 2, 9, 40] {
+                    let frame = TileFrame::new(w, h, radius, stroke, 0);
+                    for y in 0..h {
+                        let (first, past) = frame.outline_span(y);
+                        for x in (0..w.div_ceil(2)).filter(|x| !(first..past).contains(x)) {
+                            assert_eq!(frame.outline(x, y), 0.0, "{frame:?} at {x},{y}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

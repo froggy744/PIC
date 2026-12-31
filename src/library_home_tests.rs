@@ -321,6 +321,8 @@ fn empty_home_setup_actions_and_transition() {
         .unwrap()
         .emit_clicked();
     assert!(visible_label("Bring your photos together"));
+    let mut buttons = Vec::<gtk::Button>::new();
+    collect(home.root.upcast_ref(), &mut buttons);
     buttons
         .iter()
         .find(|b| b.is_mapped() && b.label().as_deref() == Some("Add Folder"))
@@ -360,6 +362,101 @@ fn empty_home_setup_actions_and_transition() {
     assert!(visible_label("Welcome to PIC"));
     home.index_action()();
     assert!(visible_label("Explore your library"));
+    window.destroy();
+    drop(home);
+    drop(connection);
+    let _ = std::fs::remove_file(path);
+}
+
+/// Issue #328: Help opens at what is new, its choices are saved and reported,
+/// and nothing but the page's own words moves from page to page.
+#[test]
+#[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+fn news_pages_keep_their_layout_and_save_the_choices() {
+    libadwaita::init().unwrap();
+    let (path, connection) = fixture();
+    let changes = Rc::new(Cell::new(0));
+    let actions = HomeSetupActions {
+        choice_changed: {
+            let changes = changes.clone();
+            Rc::new(move || changes.set(changes.get() + 1))
+        },
+        ..HomeSetupActions::default()
+    };
+    let choices = actions.connection.clone();
+    let home = LibraryHome::new(
+        path.clone(),
+        Rc::new(|_| {}),
+        Rc::new(|_, _, _| {}),
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
+        actions,
+    );
+    let window = gtk::Window::new();
+    window.set_default_size(1100, 700);
+    window.set_child(Some(&home.root));
+    window.present();
+    let context = glib::MainContext::default();
+    let settle = || {
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(400) {
+            context.iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    settle();
+    home.news_action()();
+    settle();
+
+    fn mapped<T: IsA<gtk::Widget>>(home: &LibraryHome) -> Vec<T> {
+        let mut found = Vec::new();
+        collect(home.root.upcast_ref(), &mut found);
+        found.retain(|widget: &T| widget.is_mapped());
+        found
+    }
+    let label = |text: &str| {
+        mapped::<gtk::Label>(&home)
+            .into_iter()
+            .find(|label| label.text() == text)
+            .unwrap_or_else(|| panic!("no {text}"))
+    };
+    let arrow = |tooltip: &str| {
+        mapped::<gtk::Button>(&home)
+            .into_iter()
+            .find(|button| button.tooltip_text().as_deref() == Some(tooltip))
+            .unwrap()
+    };
+    label("New in PIC 1.10");
+    let pages = mapped::<gtk::DropDown>(&home);
+    assert_eq!(pages.len(), 1);
+    pages[0].set_selected(1);
+    assert_eq!(look::saved(&choices.borrow()), look::IndexPage::Blocks);
+    pages[0].set_selected(0);
+    assert_eq!(look::saved(&choices.borrow()), look::IndexPage::Honeycomb);
+    assert_eq!(changes.get(), 2);
+
+    for _ in 0..4 {
+        arrow("Previous introduction").emit_clicked();
+    }
+    let top = |widget: &gtk::Widget| widget.compute_bounds(&home.root).unwrap().y();
+    let mut tops = Vec::new();
+    for title in [
+        "Welcome to PIC",
+        "Bring your photos together",
+        "Organise your collection",
+        "Make every photograph yours",
+        "A new index page",
+        "Photos that come closer",
+        "Thumbnails your way",
+        "More that is new",
+        "See PIC in action",
+    ] {
+        settle();
+        let next = arrow("Next introduction");
+        tops.push((top(label(title).upcast_ref()), top(next.upcast_ref())));
+        next.emit_clicked();
+    }
+    assert!(tops.iter().all(|page| *page == tops[0]), "{tops:?}");
     window.destroy();
     drop(home);
     drop(connection);

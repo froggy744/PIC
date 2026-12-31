@@ -17,6 +17,10 @@ pub(crate) mod notice;
 pub(crate) const RELEASE_PAGE: &str = "https://github.com/froggy744/PIC/releases/latest";
 const LATEST_RELEASE: &str = "https://api.github.com/repos/froggy744/PIC/releases/latest";
 const DAY: u64 = 24 * 60 * 60;
+/// The release Help's "what is new" pages are about
+/// (`library_home/setup.rs`); change it when they get new content. Not PIC's
+/// own version: a small fix release has no news.
+const NEWS: &str = "1.10";
 
 /// This copy's version as released: Cargo stores 1.0.7.1 as 1.0.7+1.
 pub(crate) fn current_version() -> String {
@@ -114,6 +118,8 @@ struct Saved {
     release: Option<Release>,
     /// The release whose notice the user has seen.
     seen: Option<String>,
+    /// The [`NEWS`] this user has been shown, or did not need.
+    news: Option<String>,
 }
 
 impl Default for Saved {
@@ -123,6 +129,7 @@ impl Default for Saved {
             checked_at: 0,
             release: None,
             seen: None,
+            news: None,
         }
     }
 }
@@ -216,6 +223,19 @@ impl UpdateCheck {
                 .map(|release| release.tag.clone());
             self.save();
         }
+    }
+
+    /// At a start of PIC: whether to show what is new, once after an update.
+    /// PIC 1.0.9 and older left no version behind, so a library with photos
+    /// tells that somebody used PIC before; a new user meets the same pages in
+    /// the introduction.
+    fn take_news(&mut self, library_has_photos: bool) -> bool {
+        if self.saved.news.as_deref() == Some(NEWS) {
+            return false;
+        }
+        self.saved.news = Some(NEWS.into());
+        self.save();
+        library_has_photos
     }
 
     fn save(&self) {
@@ -409,6 +429,26 @@ mod tests {
 
         std::fs::write(&file, "not json").unwrap();
         assert!(open("1.0.8").automatic(), "a damaged file is a fresh start");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn news_is_shown_once_after_an_update_and_never_to_a_new_user() {
+        let folder = std::env::temp_dir().join(format!("pic-news-{}", std::process::id()));
+        let file = folder.join("updates.json");
+        let open = || UpdateCheck::open(Some(file.clone()), Package::AppImage, "1.10.0");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        // As PIC 1.0.9 left it.
+        let old = r#"{"automatic":false,"checked_at":5,"release":null,"seen":"v1.0.9"}"#;
+        std::fs::write(&file, old).unwrap();
+        assert!(open().take_news(true));
+        assert!(!open().take_news(true), "once");
+        assert!(!open().automatic(), "the other choices stay");
+
+        std::fs::remove_file(&file).unwrap();
+        assert!(!open().take_news(false), "a new user");
+        assert!(!open().take_news(true), "who has photos by now");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

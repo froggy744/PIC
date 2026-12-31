@@ -118,6 +118,7 @@ def seed_isolated_database() -> None:
             # The photostrip repeats the photo's colours, which this script
             # measures, and moves the photo area.
             ("show-photostrip", "false"),
+            ("start-on-home", "false"),
             ("screensaver-source", "all"),
             ("screensaver-style", "fade"),
             ("screensaver-duration", "3"),

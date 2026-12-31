@@ -348,8 +348,9 @@ impl PhotoTile {
 }
 
 impl Mosaic {
-    /// `open` gets the place in the row of photos of the one clicked.
-    pub fn new(most: usize, open: Rc<dyn Fn(usize)>) -> Self {
+    /// `open` gets the place in the row of photos of the one clicked; without
+    /// it a click does nothing.
+    pub fn new(most: usize, open: Option<Rc<dyn Fn(usize)>>) -> Self {
         let mosaic: Self = glib::Object::new();
         mosaic.add_css_class("home-mosaic");
         mosaic.set_overflow(gtk::Overflow::Hidden);
@@ -364,19 +365,21 @@ impl Mosaic {
                 let tile = PhotoTile::new(&picture);
                 tile.set_parent(&mosaic);
                 tile.set_can_target(false);
-                tile.set_cursor_from_name(Some("pointer"));
                 crate::photo_zoom::follow_pointer(&tile, &picture);
-                let click = gtk::GestureClick::new();
-                let (weak, open) = (mosaic.downgrade(), open.clone());
-                click.connect_released(move |click, _, x, y| {
-                    let (Some(mosaic), Some(tile)) = (weak.upgrade(), click.widget()) else {
-                        return;
-                    };
-                    if tile.contains(x, y) {
-                        open(if mosaic.imp().spread.get() { 0 } else { index });
-                    }
-                });
-                tile.add_controller(click);
+                if let Some(open) = open.clone() {
+                    tile.set_cursor_from_name(Some("pointer"));
+                    let click = gtk::GestureClick::new();
+                    let weak = mosaic.downgrade();
+                    click.connect_released(move |click, _, x, y| {
+                        let (Some(mosaic), Some(tile)) = (weak.upgrade(), click.widget()) else {
+                            return;
+                        };
+                        if tile.contains(x, y) {
+                            open(if mosaic.imp().spread.get() { 0 } else { index });
+                        }
+                    });
+                    tile.add_controller(click);
+                }
                 imp::Slot {
                     tile,
                     picture,

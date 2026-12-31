@@ -18,6 +18,41 @@ const MOTIONS: [(Motion, &str); 3] = [
     (Motion::Zoom, "Zoom *"),
 ];
 
+/// The photo effect and its size, each saved when it is changed. Help has these
+/// choices too.
+pub(crate) fn choices(connection: &Rc<RefCell<Connection>>) -> (gtk::DropDown, gtk::DropDown) {
+    let now = photo_hover::saved(&connection.borrow());
+    let motion = dropdown(
+        &MOTIONS.map(|(_, name)| name),
+        MOTIONS.iter().position(|(motion, _)| *motion == now.motion),
+    );
+    let size = dropdown(
+        &SIZES.map(|size| size.name),
+        SIZES.iter().position(|size| *size == now.size),
+    );
+    size.set_sensitive(now.motion != Motion::Still);
+    motion.connect_selected_notify({
+        let (connection, size) = (connection.clone(), size.clone());
+        move |dropdown| {
+            let motion = chosen(dropdown);
+            size.set_sensitive(motion != Motion::Still);
+            report(photo_hover::save_motion(&connection.borrow(), motion));
+        }
+    });
+    size.connect_selected_notify({
+        let connection = connection.clone();
+        move |dropdown| {
+            let size = SIZES[dropdown.selected() as usize];
+            report(photo_hover::save_size(&connection.borrow(), size));
+        }
+    });
+    (motion, size)
+}
+
+fn chosen(motion: &gtk::DropDown) -> Motion {
+    MOTIONS[motion.selected() as usize].0
+}
+
 pub(super) fn append(content: &gtk::Box, connection: &Rc<RefCell<Connection>>) {
     let heading = gtk::Label::new(Some("Mouse over photos"));
     heading.set_halign(gtk::Align::Start);
@@ -29,10 +64,7 @@ pub(super) fn append(content: &gtk::Box, connection: &Rc<RefCell<Connection>>) {
     let list = settings_list();
     let now = photo_hover::saved(&connection.borrow());
 
-    let motion = dropdown(
-        &MOTIONS.map(|(_, name)| name),
-        MOTIONS.iter().position(|(motion, _)| *motion == now.motion),
-    );
+    let (motion, size) = choices(connection);
     append_row(
         &list,
         "Photo effect",
@@ -42,41 +74,18 @@ pub(super) fn append(content: &gtk::Box, connection: &Rc<RefCell<Connection>>) {
         ),
         Some(motion.upcast_ref()),
     );
-    let size = dropdown(
-        &SIZES.map(|size| size.name),
-        SIZES.iter().position(|size| *size == now.size),
-    );
     let shadow = switch(connection, Effect::Shadow, now.shadow);
-    let allow = {
-        let (size, shadow) = (size.clone(), shadow.clone());
-        move |motion| {
-            size.set_sensitive(motion != Motion::Still);
-            shadow.set_sensitive(motion != Motion::Zoom);
-        }
-    };
-    allow(now.motion);
+    shadow.set_sensitive(now.motion != Motion::Zoom);
+    motion.connect_selected_notify({
+        let shadow = shadow.clone();
+        move |dropdown| shadow.set_sensitive(chosen(dropdown) != Motion::Zoom)
+    });
     append_row(
         &list,
         "Effect size",
         Some("How far the photo rises or zooms."),
         Some(size.upcast_ref()),
     );
-    motion.connect_selected_notify({
-        let connection = connection.clone();
-        move |dropdown| {
-            let (motion, _) = MOTIONS[dropdown.selected() as usize];
-            allow(motion);
-            report(photo_hover::save_motion(&connection.borrow(), motion));
-        }
-    });
-    size.connect_selected_notify({
-        let connection = connection.clone();
-        move |dropdown| {
-            let size = SIZES[dropdown.selected() as usize];
-            report(photo_hover::save_size(&connection.borrow(), size));
-        }
-    });
-
     append_row(
         &list,
         "Drop shadow",

@@ -403,6 +403,15 @@ impl LibraryHome {
 
     /// Reopen the same inline onboarding from the Getting Started action.
     pub fn setup_action(&self) -> Rc<dyn Fn()> {
+        self.show_setup(SetupHome::restart)
+    }
+
+    /// The same, at the pages that tell what is new.
+    pub fn news_action(&self) -> Rc<dyn Fn()> {
+        self.show_setup(SetupHome::show_news)
+    }
+
+    fn show_setup(&self, show: fn(&SetupHome)) -> Rc<dyn Fn()> {
         let setup = self.setup.clone();
         let stack = self.presentations.downgrade();
         let manual = self.manual_setup.clone();
@@ -413,7 +422,7 @@ impl LibraryHome {
             };
             manual.set(populated.get() != Some(false));
             setup.close.set_visible(populated.get() == Some(true));
-            setup.restart();
+            show(&setup);
             stack.set_visible_child_name("setup");
         })
     }
@@ -629,12 +638,12 @@ impl CinematicHome {
         let shown = Rc::new(arrange::Shown::default());
         let mosaic = mosaic::Mosaic::new(comb::MOST_PHOTOS, {
             let (open, shown) = (open.clone(), shown.clone());
-            Rc::new(move |index| {
+            Some(Rc::new(move |index| {
                 let photos = shown.photos.borrow().clone();
                 if index < photos.len() {
                     open(photos, index, false);
                 }
-            })
+            }))
         });
 
         // Draw the soft bottom shade across the actual hero allocation. A CSS

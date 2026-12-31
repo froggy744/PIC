@@ -168,7 +168,7 @@ impl SessionState {
                 maximized: store.get(WINDOW_MAXIMIZED_SETTING_KEY).as_deref() == Some("true"),
             },
             saved_view: store.get(LAST_VIEW_SETTING_KEY),
-            start_on_home: store.get(db::START_ON_HOME_SETTING_KEY).as_deref() == Some("true"),
+            start_on_home: db::starts_on_home(store.get(db::START_ON_HOME_SETTING_KEY).as_deref()),
             view_anchor: parsed(store, LAST_VIEW_PHOTO_ID_SETTING_KEY),
             activated_photo: parsed(store, LAST_ACTIVATED_PHOTO_ID_SETTING_KEY),
             gallery_scroll: length(store, LAST_VIEW_SCROLL_SETTING_KEY)
@@ -304,9 +304,7 @@ pub(super) fn record(store: &impl SessionStore, change: SessionChange) -> Result
             });
             // None is a choice here: a double click shows all rows again.
             let library = match heights.library {
-                Some(height) => {
-                    store.set(SIDEBAR_LIBRARY_HEIGHT_SETTING_KEY, &height.to_string())
-                }
+                Some(height) => store.set(SIDEBAR_LIBRARY_HEIGHT_SETTING_KEY, &height.to_string()),
                 None => store.delete(SIDEBAR_LIBRARY_HEIGHT_SETTING_KEY),
             };
             albums.and(shared).and(library)
@@ -702,6 +700,11 @@ mod tests {
         assert!(!state.window.maximized);
     }
 
+    /// A library with Start on Home turned off, so it opens on its last view.
+    fn last_view_store() -> MemoryStore {
+        MemoryStore::with(&[(db::START_ON_HOME_SETTING_KEY, "false")])
+    }
+
     #[test]
     fn every_destination_round_trips() {
         let folders = [folder(42)];
@@ -718,7 +721,7 @@ mod tests {
             SidebarFilter::Folder(42),
             SidebarFilter::Album(17),
         ] {
-            let store = MemoryStore::default();
+            let store = last_view_store();
             record(&store, SessionChange::View(filter)).unwrap();
             for entry in [Entry::Startup, Entry::LibrarySwitch] {
                 assert_eq!(
@@ -777,10 +780,10 @@ mod tests {
             ),
         ];
         for (stored, startup, switch) in cases {
-            let store = match stored {
-                Some(value) => MemoryStore::with(&[(LAST_VIEW_SETTING_KEY, value)]),
-                None => MemoryStore::default(),
-            };
+            let store = last_view_store();
+            if let Some(value) = stored {
+                store.set(LAST_VIEW_SETTING_KEY, value).unwrap();
+            }
             let state = SessionState::load(&store);
             assert_eq!(state.view(Entry::Startup, &[], &[]), startup, "{stored:?}");
             assert_eq!(
@@ -792,18 +795,19 @@ mod tests {
     }
 
     #[test]
-    fn pinned_home_overrides_the_saved_view_on_every_entry() {
+    fn home_overrides_the_saved_view_on_every_entry_until_turned_off() {
         for (pin, expected) in [
-            ("true", SidebarFilter::Library),
-            ("false", SidebarFilter::Favorites),
+            (None, SidebarFilter::Library),
+            (Some("true"), SidebarFilter::Library),
+            (Some("false"), SidebarFilter::Favorites),
         ] {
-            let store = MemoryStore::with(&[
-                (LAST_VIEW_SETTING_KEY, "favorites"),
-                (db::START_ON_HOME_SETTING_KEY, pin),
-            ]);
+            let store = MemoryStore::with(&[(LAST_VIEW_SETTING_KEY, "favorites")]);
+            if let Some(pin) = pin {
+                store.set(db::START_ON_HOME_SETTING_KEY, pin).unwrap();
+            }
             let state = SessionState::load(&store);
             for entry in [Entry::Startup, Entry::LibrarySwitch] {
-                assert_eq!(state.view(entry, &[], &[]), expected, "{pin} {entry:?}");
+                assert_eq!(state.view(entry, &[], &[]), expected, "{pin:?} {entry:?}");
             }
         }
     }
@@ -872,7 +876,7 @@ mod tests {
 
     #[test]
     fn leaving_the_gallery_saves_view_viewport_window_and_sidebar() {
-        let store = MemoryStore::default();
+        let store = last_view_store();
         let leave = snapshot(
             Viewport::Gallery {
                 scroll: 640.5,

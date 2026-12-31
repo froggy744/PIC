@@ -1112,9 +1112,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let settings_window = crate::settings::SettingsWindow::default();
     let menu_controls = settings_window.menu_controls.clone();
     let settings_window_for_switch = settings_window.clone();
+    let settings_window_for_help = settings_window.clone();
     let settings_parent = window.clone();
-    let settings_surface = window.clone();
-    let settings_gallery_for_thumbs = gallery.clone();
     let settings_connection = connection.clone();
     let settings_context = action_context.clone();
     let settings_zoom_gallery = gallery.clone();
@@ -1125,6 +1124,47 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let settings_theme_engine = theme_engine.clone();
     let settings_switch_library_slot = switch_library_slot.clone();
     let settings_clear_saved_views = clear_saved_views.clone();
+    // Shows the saved thumbnail choices, made in Settings or in Help.
+    let thumbs_window = window.clone();
+    let thumbs_gallery = gallery.clone();
+    let thumbs_connection = connection.clone();
+    let thumbs_theme_engine = theme_engine.clone();
+    let thumbnails_changed: Rc<dyn Fn()> = Rc::new(move || {
+        crate::window::debug_log("THUMB SETTINGS: apply callback entered");
+        thumbs_gallery.set_honeycomb_border_width(crate::settings::honeycomb_border_width(&thumbs_connection.borrow()));
+        thumbs_gallery.set_honeycomb_roundness(crate::settings::honeycomb_roundness(&thumbs_connection.borrow()));
+        let corner_style = thumbs_theme_engine.effective_corner_style();
+        let fit = crate::settings::saved_bool(
+            &thumbs_connection.borrow(),
+            crate::db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY,
+        )
+        .unwrap_or(false);
+        let show_file_names = crate::settings::saved_bool(
+            &thumbs_connection.borrow(),
+            crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
+        )
+        .unwrap_or(false);
+        let quality = crate::db::thumbnail_quality(&thumbs_connection.borrow());
+        library_settings::change_quality(&thumbs_gallery, quality);
+        corner_style.apply(&thumbs_window);
+        crate::window::debug_log(&format!(
+            "THUMB SETTINGS: corner style applied ({corner_style:?}), deferring fit={fit} to idle, quality={quality:?}"
+        ));
+        // Defer the tile walk out of the switch notification so the
+        // settings UI settles before the gallery relayouts.
+        let gallery_for_fit = thumbs_gallery.clone();
+        glib::idle_add_local_once(move || {
+            crate::window::debug_log("THUMB SETTINGS: set_fit_whole_photo begin");
+            gallery_for_fit.set_fit_whole_photo(fit);
+            crate::window::debug_log("THUMB SETTINGS: set_fit_whole_photo end");
+        });
+        let gallery_for_names = thumbs_gallery.clone();
+        glib::idle_add_local_once(move || {
+            gallery_for_names.set_show_file_names(show_file_names);
+        });
+        crate::window::debug_log("THUMB SETTINGS: apply callback exit");
+    });
+    let thumbnails_changed_for_help = thumbnails_changed.clone();
     let present_settings: Rc<dyn Fn(Option<&'static str>)> = Rc::new(move |initial_page| {
         let formats_context = settings_context.clone();
         let theme_album_list = settings_album_list.clone();
@@ -1132,10 +1172,6 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let watch_sidebar = settings_sidebar.clone();
         let watch_on_unavailable = settings_on_unavailable.clone();
         let maintenance = settings_maintenance.clone();
-        let thumbs_window = settings_surface.clone();
-        let thumbs_gallery = settings_gallery_for_thumbs.clone();
-        let thumbs_connection = settings_connection.clone();
-        let thumbs_theme_engine = settings_theme_engine.clone();
         let visibility_connection = settings_connection.clone();
         let visibility_sidebar = settings_sidebar.clone();
         let switch_library_slot = settings_switch_library_slot.clone();
@@ -1146,41 +1182,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             settings_connection.clone(),
             Rc::new(move || library_changed(&formats_context, LibraryChange::FormatsChanged)),
             Rc::new(move || theme_album_list.changed(AlbumChange::Appearance)),
-            Rc::new(move || {
-                crate::window::debug_log("THUMB SETTINGS: apply callback entered");
-                thumbs_gallery.set_honeycomb_border_width(crate::settings::honeycomb_border_width(&thumbs_connection.borrow()));
-                thumbs_gallery.set_honeycomb_roundness(crate::settings::honeycomb_roundness(&thumbs_connection.borrow()));
-                let corner_style = thumbs_theme_engine.effective_corner_style();
-                let fit = crate::settings::saved_bool(
-                    &thumbs_connection.borrow(),
-                    crate::db::THUMBNAIL_FIT_WHOLE_PHOTO_SETTING_KEY,
-                )
-                .unwrap_or(false);
-                let show_file_names = crate::settings::saved_bool(
-                    &thumbs_connection.borrow(),
-                    crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
-                )
-                .unwrap_or(false);
-                let quality = crate::db::thumbnail_quality(&thumbs_connection.borrow());
-                library_settings::change_quality(&thumbs_gallery, quality);
-                corner_style.apply(&thumbs_window);
-                crate::window::debug_log(&format!(
-                    "THUMB SETTINGS: corner style applied ({corner_style:?}), deferring fit={fit} to idle, quality={quality:?}"
-                ));
-                // Defer the tile walk out of the switch notification so the
-                // settings UI settles before the gallery relayouts.
-                let gallery_for_fit = thumbs_gallery.clone();
-                glib::idle_add_local_once(move || {
-                    crate::window::debug_log("THUMB SETTINGS: set_fit_whole_photo begin");
-                    gallery_for_fit.set_fit_whole_photo(fit);
-                    crate::window::debug_log("THUMB SETTINGS: set_fit_whole_photo end");
-                });
-                let gallery_for_names = thumbs_gallery.clone();
-                glib::idle_add_local_once(move || {
-                    gallery_for_names.set_show_file_names(show_file_names);
-                });
-                crate::window::debug_log("THUMB SETTINGS: apply callback exit");
-            }),
+            thumbnails_changed.clone(),
             {
                 let gallery = settings_zoom_gallery.clone();
                 let connection = settings_connection.clone();
@@ -2016,6 +2018,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                 let settings = present_settings.clone();
                 Rc::new(move || settings(Some("themes")))
             },
+            connection: connection.clone(),
+            // Settings keeps its pages; it builds them again with the new choice.
+            choice_changed: Rc::new(move || settings_window_for_help.reset()),
+            thumbnails_changed: thumbnails_changed_for_help,
         },
     );
     crate::startup_trace::mark("library_home_widgets_done", Some(build_started));
@@ -5286,14 +5292,17 @@ fn start_photo_export_single(
         })
     };
     resume_network_imports(std::mem::take(&mut startup.unfinished_imports));
-    let getting_started = gio::SimpleAction::new("getting-started", None);
-    {
-        let show_setup = library_home.setup_action();
+    help_keys_slot.replace(Some((library_home.help_open(), library_home.close_help_action())));
+    // Help from its first page, or from what is new.
+    for (name, show_setup) in [
+        ("getting-started", library_home.setup_action()),
+        ("whats-new", library_home.news_action()),
+    ] {
+        let help = gio::SimpleAction::new(name, None);
         let slot = library_navigation_slot.clone();
         let filter = filter.clone();
         let set_help_return = library_home.help_return_setter();
-        help_keys_slot.replace(Some((library_home.help_open(), library_home.close_help_action())));
-        getting_started.connect_activate(move |_, _| {
+        help.connect_activate(move |_, _| {
             // Closing Help (Back, Escape, mouse Back) returns to this view.
             let previous = filter.get();
             let back = (previous != sidebar::SidebarFilter::Library).then(|| {
@@ -5312,8 +5321,33 @@ fn start_photo_export_single(
                 show_setup();
             }
         });
+        window.add_action(&help);
     }
-    window.add_action(&getting_started);
+    // Once after an update, not over a photo that PIC was started with.
+    {
+        let (connection, front) = (connection.clone(), front.clone());
+        let looked = Cell::new(false);
+        window.connect_map(move |window| {
+            if looked.replace(true) {
+                return;
+            }
+            let (connection, front) = (connection.clone(), front.clone());
+            let window = window.downgrade();
+            // After the first layout, when such a photo is open.
+            glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                if front.current() == Front::Lightbox {
+                    return;
+                }
+                let photos = db::any_photo(&connection.borrow()).unwrap_or(false);
+                if !crate::update_check::notice::shared().take_news(photos) {
+                    return;
+                }
+                if let Some(window) = window.upgrade() {
+                    let _ = gtk::prelude::WidgetExt::activate_action(&window, "win.whats-new", None);
+                }
+            });
+        });
+    }
     open_files::install(&window, &lightbox, &connection, &front);
 
     #[cfg(target_os="linux")]

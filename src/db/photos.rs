@@ -1041,6 +1041,15 @@ pub fn set_edit_recipe(connection: &Connection, id: i64, recipe: &str) -> Result
     Ok(())
 }
 
+/// Whether the library has any photo at all.
+pub fn any_photo(connection: &Connection) -> Result<bool> {
+    Ok(
+        connection.query_row("SELECT EXISTS(SELECT 1 FROM photos)", [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
 pub fn any_edited(connection: &Connection, ids: &[i64]) -> Result<bool> {
     if ids.is_empty() {
         return Ok(false);

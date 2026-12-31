@@ -18,9 +18,9 @@ Native development and optional AppImage builds are also covered there. Windows 
 
 ## Welcome and tutorial
 
-When the library is empty, PIC opens on Home with a short introduction and setup shortcuts: **Add Folder**, **Import Photos**, **Open Library** and **Appearance**. Step through the introduction with the arrows, or choose **Add Folder** to start. The **Help** button reopens the same introduction on Home at any time; **Back to Library** then returns to the normal Home.
+When the library is empty, PIC opens on Home with a short introduction and setup shortcuts: **Add Folder**, **Import Photos**, **Open Library** and **Appearance**. Step through the introduction with the arrows, or choose **Add Folder** to start. The **Help** button reopens the same introduction on Home at any time; **Back to Library** then returns to the normal Home. Pages 5 to 9 show what is new, with the choices for the index page, the mouse-over effect and the thumbnails, and links to the videos. After an update to PIC 1.10, PIC opens them once by itself.
 
-Otherwise PIC reopens the view you last used. To always start on Home instead, turn on **Start on Home** in **Settings ▸ Interface**. Each library keeps its own choice.
+Otherwise PIC opens on Home too. To reopen the view you last used instead, turn off **Start on Home** in **Settings ▸ Interface**. Each library keeps its own choice.
 
 ## Add your first folder
 

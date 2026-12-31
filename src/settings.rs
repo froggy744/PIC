@@ -15,7 +15,7 @@ mod database;
 mod honeycomb;
 pub(crate) mod library_manager;
 mod library_manager_widgets;
-mod mouse_over;
+pub(crate) mod mouse_over;
 mod one_line;
 mod shell;
 mod shortcuts;
@@ -2321,8 +2321,8 @@ fn interface_page(
     )
 }
 
-/// How Library Home shows its photos (issue #327).
-fn append_index_page(list: &gtk::ListBox, connection: &Rc<RefCell<Connection>>) {
+/// How Library Home shows its photos (issue #327). Help has this choice too.
+pub(crate) fn index_page_choice(connection: &Rc<RefCell<Connection>>) -> gtk::DropDown {
     use crate::library_home::look::{self, IndexPage};
     const PAGES: [(IndexPage, &str); 2] = [
         (IndexPage::Honeycomb, "Honeycomb *"),
@@ -2341,6 +2341,75 @@ fn append_index_page(list: &gtk::ListBox, connection: &Rc<RefCell<Connection>>) 
             eprintln!("Could not save the index page: {error}");
         }
     });
+    choice
+}
+
+/// Filenames below the thumbnails. Help has this choice too.
+pub(crate) fn file_names_switch(
+    connection: &Rc<RefCell<Connection>>,
+    thumbnail_changed: &Rc<dyn Fn()>,
+) -> gtk::Switch {
+    let show_file_names = gtk::Switch::new();
+    show_file_names.set_valign(gtk::Align::Center);
+    show_file_names.set_active(
+        saved_bool(
+            &connection.borrow(),
+            crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
+        )
+        .unwrap_or(false),
+    );
+    {
+        let connection = connection.clone();
+        let thumbnail_changed = thumbnail_changed.clone();
+        show_file_names.connect_active_notify(move |toggle| {
+            let state = toggle.is_active();
+            crate::window::debug_log(&format!("SETTINGS: thumbnail filenames switch -> {state}"));
+            if let Err(error) = crate::db::set_setting(
+                &connection.borrow(),
+                crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
+                &state.to_string(),
+            ) {
+                eprintln!("Could not save thumbnail filename setting: {error}");
+                return;
+            }
+            thumbnail_changed();
+        });
+    }
+    show_file_names
+}
+
+/// How large thumbnails are made. Help has this choice too.
+pub(crate) fn quality_choice(
+    connection: &Rc<RefCell<Connection>>,
+    thumbnail_changed: &Rc<dyn Fn()>,
+) -> gtk::DropDown {
+    let qualities = crate::thumbnail::ThumbnailQuality::ALL;
+    let quality =
+        gtk::DropDown::from_strings(&["Standard (320 px) *", "High (640 px)", "Extra (1024 px)"]);
+    quality.set_valign(gtk::Align::Center);
+    quality.set_tooltip_text(Some(DEFAULT_MARK_HINT));
+    let saved = crate::db::thumbnail_quality(&connection.borrow());
+    quality.set_selected(qualities.iter().position(|quality| *quality == saved).unwrap_or(0) as u32);
+    {
+        let connection = connection.clone();
+        let thumbnail_changed = thumbnail_changed.clone();
+        quality.connect_selected_notify(move |dropdown| {
+            let Some(quality) = qualities.get(dropdown.selected() as usize) else {
+                return;
+            };
+            crate::window::debug_log(&format!("SETTINGS: thumbnail quality -> {quality:?}"));
+            if let Err(error) = crate::db::set_thumbnail_quality(&connection.borrow(), *quality) {
+                eprintln!("Could not save thumbnail quality setting: {error}");
+                return;
+            }
+            thumbnail_changed();
+        });
+    }
+    quality
+}
+
+fn append_index_page(list: &gtk::ListBox, connection: &Rc<RefCell<Connection>>) {
+    let choice = index_page_choice(connection);
     append_row(
         list,
         "Index page",
@@ -2491,32 +2560,7 @@ fn interface_page_with_corner_style(
         Some(fit_whole_photo.upcast_ref()),
     );
 
-    let show_file_names = gtk::Switch::new();
-    show_file_names.set_valign(gtk::Align::Center);
-    show_file_names.set_active(
-        saved_bool(
-            &connection.borrow(),
-            crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
-        )
-        .unwrap_or(false),
-    );
-    {
-        let connection = connection.clone();
-        let thumbnail_changed = thumbnail_changed.clone();
-        show_file_names.connect_active_notify(move |toggle| {
-            let state = toggle.is_active();
-            crate::window::debug_log(&format!("SETTINGS: thumbnail filenames switch -> {state}"));
-            if let Err(error) = crate::db::set_setting(
-                &connection.borrow(),
-                crate::db::THUMBNAIL_FILE_NAMES_SETTING_KEY,
-                &state.to_string(),
-            ) {
-                eprintln!("Could not save thumbnail filename setting: {error}");
-                return;
-            }
-            thumbnail_changed();
-        });
-    }
+    let show_file_names = file_names_switch(&connection, &thumbnail_changed);
     append_row(
         &thumbnail_list,
         "Show filenames below thumbnails",
@@ -2524,28 +2568,7 @@ fn interface_page_with_corner_style(
         Some(show_file_names.upcast_ref()),
     );
 
-    let qualities = crate::thumbnail::ThumbnailQuality::ALL;
-    let quality =
-        gtk::DropDown::from_strings(&["Standard (320 px) *", "High (640 px)", "Extra (1024 px)"]);
-    quality.set_valign(gtk::Align::Center);
-    quality.set_tooltip_text(Some(DEFAULT_MARK_HINT));
-    let saved = crate::db::thumbnail_quality(&connection.borrow());
-    quality.set_selected(qualities.iter().position(|quality| *quality == saved).unwrap_or(0) as u32);
-    {
-        let connection = connection.clone();
-        let thumbnail_changed = thumbnail_changed.clone();
-        quality.connect_selected_notify(move |dropdown| {
-            let Some(quality) = qualities.get(dropdown.selected() as usize) else {
-                return;
-            };
-            crate::window::debug_log(&format!("SETTINGS: thumbnail quality -> {quality:?}"));
-            if let Err(error) = crate::db::set_thumbnail_quality(&connection.borrow(), *quality) {
-                eprintln!("Could not save thumbnail quality setting: {error}");
-                return;
-            }
-            thumbnail_changed();
-        });
-    }
+    let quality = quality_choice(&connection, &thumbnail_changed);
     append_row(
         &thumbnail_list,
         "Thumbnail quality",
@@ -2740,8 +2763,8 @@ fn interface_page_with_corner_style(
 
 /// The project's public pages (verified 2026-12-07: repository, releases,
 /// issue tracker with issues enabled, MIT licence file, contributors).
-const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
-const WEBSITE_URL: &str = "https://froggy744.github.io/PIC/";
+pub(crate) const PROJECT_URL: &str = "https://github.com/froggy744/PIC";
+pub(crate) const WEBSITE_URL: &str = "https://froggy744.github.io/PIC/";
 
 pub(crate) fn open_link(widget: &impl IsA<gtk::Widget>, url: &str) {
     let parent = widget.root().and_downcast::<gtk::Window>();

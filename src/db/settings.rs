@@ -12,8 +12,8 @@ pub const LIBRARY_AVAILABLE_SETTING_KEY: &str = "library-stats-available";
 pub const LIBRARY_UNAVAILABLE_SETTING_KEY: &str = "library-stats-unavailable";
 pub const LIBRARY_STATS_UPDATED_SETTING_KEY: &str = "library-stats-updated";
 pub const FOLDER_WATCHING_ENABLED_SETTING_KEY: &str = "folder-watching-enabled";
-/// Open this library on Home instead of the last view (pinned from Home or
-/// Settings > Interface).
+/// Open this library on Home instead of the last view: on until it is turned
+/// off in Settings > Interface or in Help (#328).
 pub const START_ON_HOME_SETTING_KEY: &str = "start-on-home";
 
 /// The library's thumbnail quality. "true" and "false" are what the earlier
@@ -40,11 +40,17 @@ pub fn set_thumbnail_quality(connection: &Connection, quality: ThumbnailQuality)
 }
 
 pub fn start_on_home_enabled(connection: &Connection) -> bool {
-    setting(connection, START_ON_HOME_SETTING_KEY)
-        .ok()
-        .flatten()
-        .as_deref()
-        == Some("true")
+    starts_on_home(
+        setting(connection, START_ON_HOME_SETTING_KEY)
+            .ok()
+            .flatten()
+            .as_deref(),
+    )
+}
+
+/// What the saved value of [`START_ON_HOME_SETTING_KEY`] means.
+pub fn starts_on_home(saved: Option<&str>) -> bool {
+    saved != Some("false")
 }
 
 pub fn set_start_on_home(connection: &Connection, enabled: bool) -> Result<()> {
@@ -123,11 +129,10 @@ pub fn library_counts(connection: &Connection) -> Result<LibraryCounts> {
 /// `RecentlyAdded` currently uses the same photo set as All Photos, so keep
 /// its count aligned with what that destination actually displays.
 pub fn sidebar_counts(connection: &Connection) -> Result<SidebarCounts> {
-    let photos: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM photos WHERE trashed = 0",
-        [],
-        |row| row.get(0),
-    )?;
+    let photos: i64 =
+        connection.query_row("SELECT COUNT(*) FROM photos WHERE trashed = 0", [], |row| {
+            row.get(0)
+        })?;
     let favorites: i64 = connection.query_row(
         "SELECT COUNT(*) FROM photos WHERE trashed = 0 AND favorite = 1",
         [],

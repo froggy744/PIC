@@ -165,6 +165,7 @@ mod tests {
                      (1,'/opening/1.jpg',1,0), (2,'/opening/2.jpg',1,4);",
             )
             .unwrap();
+        db::set_start_on_home(&connection, false).unwrap();
         if let Some(view) = view {
             record_session(&connection, SessionChange::View(view)).unwrap();
         }

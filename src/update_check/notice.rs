@@ -117,6 +117,11 @@ impl Updates {
         self.changed();
     }
 
+    /// See [`UpdateCheck::take_news`]. Tests show no news by themselves.
+    pub(crate) fn take_news(&self, library_has_photos: bool) -> bool {
+        !cfg!(test) && self.check.borrow_mut().take_news(library_has_photos)
+    }
+
     pub(crate) fn mark_seen(&self) {
         if self.unseen() {
             self.check.borrow_mut().mark_seen();

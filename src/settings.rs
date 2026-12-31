@@ -30,6 +30,9 @@ pub(crate) use shortcuts::SHORTCUTS;
 pub(crate) use updates::update_rows;
 pub(crate) mod menus;
 
+/// Explains the star behind the default option of a list.
+const DEFAULT_MARK_HINT: &str = "* = default";
+
 /* A single corner style across photo surfaces and UI chrome. The legacy
  * square-thumbnail preference is read only for migration, so existing
  * users keep their deliberate square look until choosing another style. */
@@ -52,6 +55,9 @@ impl From<crate::css::theme_discovery::ThemeCornerStyle> for CornerStyle {
 }
 
 impl CornerStyle {
+    /// In the order of [`Self::index`].
+    const NAMES: [&'static str; 3] = ["Rounded", "Balanced *", "Square"];
+
     pub(crate) fn saved(connection: &Connection) -> Self {
         match crate::db::setting(connection, crate::db::CORNER_STYLE_SETTING_KEY)
             .ok()
@@ -140,7 +146,11 @@ impl CornerStylePickers {
             let theme_controls_corners = engine.active_corner_style().is_some();
             dropdown.set_sensitive(!theme_controls_corners);
             dropdown.set_tooltip_text(
-                theme_controls_corners.then_some("Corner style follows theme"),
+                Some(if theme_controls_corners {
+                    "Corner style follows theme"
+                } else {
+                    DEFAULT_MARK_HINT
+                }),
             );
         }
         self.syncing.set(false);
@@ -451,7 +461,7 @@ fn raw_jpeg_pair_picker(
     connection: Rc<RefCell<Connection>>,
     pairs_changed: Rc<dyn Fn()>,
 ) -> gtk::DropDown {
-    let pair_mode = gtk::DropDown::from_strings(&["Show both", "Prefer JPEG", "Prefer RAW"]);
+    let pair_mode = gtk::DropDown::from_strings(&["Show both *", "Prefer JPEG", "Prefer RAW"]);
     let selected = match crate::image_format::raw_jpeg_pair_mode(&connection.borrow()).key() {
         "jpeg" => 1,
         "raw" => 2,
@@ -459,6 +469,7 @@ fn raw_jpeg_pair_picker(
     };
     pair_mode.set_selected(selected);
     pair_mode.set_valign(gtk::Align::Center);
+    pair_mode.set_tooltip_text(Some(DEFAULT_MARK_HINT));
     {
         let connection = connection.clone();
         let formats_changed = pairs_changed;
@@ -559,8 +570,9 @@ fn sidebar_page(
     // Standard, or the compact rail with titles or icons only (the rail's
     // width decides which; dragging it switches between the two too).
     let style =
-        gtk::DropDown::from_strings(&["Standard", "Compact with titles", "Compact icons only"]);
+        gtk::DropDown::from_strings(&["Standard *", "Compact with titles", "Compact icons only"]);
     style.set_valign(gtk::Align::Center);
+    style.set_tooltip_text(Some(DEFAULT_MARK_HINT));
     sidebar_mode_control.borrow_mut().set(Some(&style));
     style.set_selected(sidebar_style_index(&connection.borrow()));
     {
@@ -2327,7 +2339,7 @@ fn interface_page_with_corner_style(
     // Shown in the Thumbnails section below.
     let mut corner_row: Option<gtk::DropDown> = None;
     if let Some((settings_window, theme_engine, corner_pickers)) = corner_context {
-        let corner_style = gtk::DropDown::from_strings(&["Rounded", "Balanced", "Square"]);
+        let corner_style = gtk::DropDown::from_strings(&CornerStyle::NAMES);
         corner_style.set_valign(gtk::Align::Center);
         *corner_pickers.interface.borrow_mut() = Some(corner_style.downgrade());
         corner_pickers.refresh(&connection.borrow(), &theme_engine);
@@ -2484,8 +2496,9 @@ fn interface_page_with_corner_style(
 
     let qualities = crate::thumbnail::ThumbnailQuality::ALL;
     let quality =
-        gtk::DropDown::from_strings(&["Standard (320 px)", "High (640 px)", "Extra (1024 px)"]);
+        gtk::DropDown::from_strings(&["Standard (320 px) *", "High (640 px)", "Extra (1024 px)"]);
     quality.set_valign(gtk::Align::Center);
+    quality.set_tooltip_text(Some(DEFAULT_MARK_HINT));
     let saved = crate::db::thumbnail_quality(&connection.borrow());
     quality.set_selected(qualities.iter().position(|quality| *quality == saved).unwrap_or(0) as u32);
     {
@@ -2514,7 +2527,7 @@ fn interface_page_with_corner_style(
         "2 px",
         "3 px",
         "4 px",
-        "5 px (default)",
+        "5 px *",
         "6 px",
         "7 px",
         "8 px",
@@ -2524,6 +2537,7 @@ fn interface_page_with_corner_style(
         "16 px",
     ]);
     honeycomb_border.set_valign(gtk::Align::Center);
+    honeycomb_border.set_tooltip_text(Some(DEFAULT_MARK_HINT));
     let saved = honeycomb::saved_width(&connection.borrow());
     honeycomb_border.set_selected(
         honeycomb::WIDTHS
@@ -2553,6 +2567,7 @@ fn interface_page_with_corner_style(
     );
     let roundness = gtk::DropDown::from_strings(&honeycomb::ROUNDNESS.map(|(_, name)| name));
     roundness.set_valign(gtk::Align::Center);
+    roundness.set_tooltip_text(Some(DEFAULT_MARK_HINT));
     let saved = honeycomb::saved_roundness(&connection.borrow());
     roundness.set_selected(
         honeycomb::ROUNDNESS
@@ -3172,6 +3187,55 @@ mod tests {
         AvailabilityCount,
     };
     use std::cell::RefCell;
+
+    #[test]
+    #[ignore = "requires a GTK display; verifies the real Settings controls"]
+    fn the_option_marked_as_default_is_the_one_used_when_nothing_is_saved() {
+        use gtk4::{glib, prelude::*};
+        fn collect(widget: &gtk4::Widget, chosen: &mut Vec<String>) {
+            if let Some(dropdown) = widget.downcast_ref::<gtk4::DropDown>() {
+                let item = dropdown.selected_item().and_downcast::<gtk4::StringObject>();
+                chosen.push(item.unwrap().string().into());
+                return;
+            }
+            let mut child = widget.first_child();
+            while let Some(widget) = child {
+                collect(&widget, chosen);
+                child = widget.next_sibling();
+            }
+        }
+        libadwaita::init().unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+            .unwrap();
+        let corners = super::CornerStyle::saved(&connection).index();
+        let connection = std::rc::Rc::new(RefCell::new(connection));
+        let nothing = || std::rc::Rc::new(|| {}) as std::rc::Rc<dyn Fn()>;
+        let mut chosen = vec![super::CornerStyle::NAMES[corners as usize].to_owned()];
+        let pairs = super::raw_jpeg_pair_picker(connection.clone(), nothing());
+        collect(pairs.upcast_ref(), &mut chosen);
+        let sidebar = super::sidebar_page(
+            connection.clone(),
+            nothing(),
+            std::rc::Rc::new(RefCell::new(glib::WeakRef::new())),
+        );
+        collect(sidebar.upcast_ref(), &mut chosen);
+        let interface =
+            super::interface_page(connection, nothing(), nothing(), nothing(), nothing());
+        collect(interface.upcast_ref(), &mut chosen);
+        assert_eq!(
+            chosen,
+            [
+                "Balanced *",
+                "Show both *",
+                "Standard *",
+                "Standard (320 px) *",
+                "5 px *",
+                "Standard *",
+            ]
+        );
+    }
 
     #[test]
     fn theme_swatch_reads_colours_followed_by_a_comment() {

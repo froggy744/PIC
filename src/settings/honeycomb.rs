@@ -34,7 +34,7 @@ pub(super) fn save_width(connection: &Connection, width: u32) -> anyhow::Result<
 pub(super) const ROUNDNESS: [(u32, &str); 6] = [
     (0, "None"),
     (9, "Slight"),
-    (18, "Standard (default)"),
+    (18, "Standard *"),
     (36, "Round"),
     (60, "Very round"),
     (100, "Circle"),
@@ -144,7 +144,7 @@ mod gtk_tests {
         let dropdown =
             dropdown_of(page.upcast_ref(), WIDTHS.len()).expect("Honeycomb border setting missing");
         assert_eq!(WIDTHS[dropdown.selected() as usize], 5);
-        assert_eq!(chosen(&dropdown), "5 px (default)");
+        assert_eq!(chosen(&dropdown), "5 px *");
         assert_eq!(changes.get(), 0);
         dropdown.set_selected(7);
         assert_eq!(saved_width(&connection.borrow()), 8);
@@ -154,7 +154,7 @@ mod gtk_tests {
         assert_eq!(changes.get(), 2);
         let roundness = dropdown_of(page.upcast_ref(), ROUNDNESS.len())
             .expect("Honeycomb roundness setting missing");
-        assert_eq!(chosen(&roundness), "Standard (default)");
+        assert_eq!(chosen(&roundness), "Standard *");
         roundness.set_selected(5);
         assert_eq!(saved_roundness(&connection.borrow()), 100);
         assert_eq!(changes.get(), 3);

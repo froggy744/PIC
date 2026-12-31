@@ -1775,6 +1775,7 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let history_collages = crate::collages_view::HistoryCollages::new(
         connection.clone(),
         collage_actions.clone(),
+        Rc::downgrade(&gallery),
         list_history,
     );
     history_collages_slot.replace(Some(history_collages.clone()));

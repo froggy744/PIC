@@ -1,6 +1,6 @@
 //! What happens to the photo under the pointer, in every view: it rises, a
-//! shadow falls under it, an outline runs round it. Each can be turned off in
-//! Settings > Interface. The outline itself is in `css/photo_wall.css`.
+//! shadow falls under it, an outline runs round it. Each has a switch in
+//! Settings > Interface; the outline is off until it is turned on. The outline itself is in `css/photo_wall.css`.
 
 use std::cell::{Cell, RefCell};
 
@@ -92,24 +92,27 @@ impl Rise {
     }
 }
 
-const ALL: Effects = Effects {
+/// Until the user chooses.
+const DEFAULT: Effects = Effects {
     raise: true,
     shadow: true,
-    outline: true,
+    outline: false,
 };
 
 thread_local! {
-    static NOW: Cell<Effects> = const { Cell::new(ALL) };
+    static NOW: Cell<Effects> = const { Cell::new(DEFAULT) };
     static PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
 }
 
-/// The library's saved choices; all on when none is saved.
+/// The library's saved choices, else the defaults.
 pub fn saved(connection: &Connection) -> Effects {
-    let on = |effect: Effect| crate::settings::saved_bool(connection, effect.key()).unwrap_or(true);
+    let on = |effect: Effect, default: bool| {
+        crate::settings::saved_bool(connection, effect.key()).unwrap_or(default)
+    };
     Effects {
-        raise: on(Effect::Raise),
-        shadow: on(Effect::Shadow),
-        outline: on(Effect::Outline),
+        raise: on(Effect::Raise, DEFAULT.raise),
+        shadow: on(Effect::Shadow, DEFAULT.shadow),
+        outline: on(Effect::Outline, DEFAULT.outline),
     }
 }
 
@@ -170,12 +173,21 @@ fn css(effects: Effects) -> String {
 mod tests {
     use super::*;
 
+    const ALL: Effects = Effects {
+        raise: true,
+        shadow: true,
+        outline: true,
+    };
+
     #[test]
-    fn each_effect_is_on_until_it_is_turned_off() {
+    fn only_the_outline_is_off_until_it_is_turned_on() {
         let connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             .unwrap();
+        let nothing_saved = saved(&connection);
+        assert!(nothing_saved.raise && nothing_saved.shadow && !nothing_saved.outline);
+        save(&connection, Effect::Outline, true).unwrap();
         assert_eq!(saved(&connection), ALL);
         save(&connection, Effect::Shadow, false).unwrap();
         let without_shadow = Effects {

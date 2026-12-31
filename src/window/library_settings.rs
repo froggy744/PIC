@@ -179,7 +179,7 @@ mod tests {
         assert!(!LibrarySettings::read(&connection).show_scroll_label);
         crate::window::scroll_label::apply(true);
         let hover = settings.photo_hover;
-        assert!(hover.raise && hover.shadow && hover.outline);
+        assert!(hover.raise && hover.shadow && !hover.outline);
         assert_eq!(settings.photostrip_size, 64);
         assert_eq!(settings.group_mode, grid::GroupMode::None);
         assert_eq!(
@@ -210,7 +210,7 @@ mod tests {
             ("show-photo-loading", "false"),
             ("show-photostrip", "false"),
             ("photo-hover-shadow", "false"),
-            ("photo-hover-outline", "false"),
+            ("photo-hover-outline", "true"),
             ("photostrip-size", "112"),
             ("honeycomb.gap", "borderless"),
             ("honeycomb.roundness", "60"),
@@ -224,7 +224,7 @@ mod tests {
         assert!(!settings.show_photo_loading);
         assert!(!settings.show_photostrip);
         let hover = settings.photo_hover;
-        assert!(hover.raise && !hover.shadow && !hover.outline);
+        assert!(hover.raise && !hover.shadow && hover.outline);
         assert_eq!(settings.photostrip_size, 112);
         assert_eq!(settings.group_mode, grid::GroupMode::Year);
         assert_eq!(

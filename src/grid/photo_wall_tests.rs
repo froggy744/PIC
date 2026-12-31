@@ -525,6 +525,13 @@ fn keyboard_open_uses_the_visible_thumbnail_in_all_gallery_layouts() {
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
 fn photo_wall_reuses_models_and_virtualizes_headerless_and_folder_collections() {
     gtk::init().unwrap();
+    // The outline is off by default; its rendering is checked below.
+    crate::photo_hover::apply(crate::photo_hover::Effects {
+        motion: crate::photo_hover::Motion::Still,
+        size: crate::photo_hover::SIZES[1],
+        shadow: false,
+        outline: true,
+    });
     // Match application ordering: foundation first, then a theme at +1.
     crate::css::install_foundation(&gtk::gdk::Display::default().unwrap());
     let css = gtk::CssProvider::new();

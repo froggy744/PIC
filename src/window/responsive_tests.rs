@@ -51,6 +51,7 @@ fn check_live_sidebar_drag(layout: &str, destination: &str, compact: bool) {
     let connection = db::open(&path).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, destination),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         ("photo_layout", layout),
         (GRID_THUMBNAIL_SIZE_SETTING_KEY, "219"),
         (WINDOW_WIDTH_SETTING_KEY, "1440"),
@@ -534,6 +535,7 @@ fn honeycomb_properties_preserves_visible_photo_through_repeated_toggles() {
     let mut connection = db::open(&directory.join("library.db")).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         ("photo_layout", "honeycomb"),
         (GRID_THUMBNAIL_SIZE_SETTING_KEY, "180"),
         (WINDOW_WIDTH_SETTING_KEY, "1440"),
@@ -781,6 +783,7 @@ fn rotating_a_photo_redraws_only_its_tile() {
     let connection = db::open(&directory.join("library.db")).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         ("photo_layout", "grid"),
         (GRID_THUMBNAIL_SIZE_SETTING_KEY, "180"),
         (WINDOW_WIDTH_SETTING_KEY, "1440"),
@@ -902,6 +905,7 @@ fn normal_window_shrinks_like_immersive_by_folding_header_tools() {
     let connection = db::open(&path).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         // Every InfoBar button pinned, as a user can choose.
         (
             "infobar_visible_actions",
@@ -997,6 +1001,7 @@ fn sidebar_album_counts_ignore_a_rating_saved_by_the_last_session() {
     db::add_photos_to_album(&connection, album.id, &[1, 2]).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         (WINDOW_WIDTH_SETTING_KEY, "1400"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
         // Left behind by the last session; startup clears it.
@@ -1044,6 +1049,7 @@ fn toolbar_rating_filter_shows_it_is_off_in_ratings() {
     let connection = db::open(&path).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         (WINDOW_WIDTH_SETTING_KEY, "1400"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
     ] {
@@ -1153,6 +1159,7 @@ fn toolbar_actions_share_one_geometry() {
     for (key, value) in [
         ("appearance-theme", theme.as_str()),
         (LAST_VIEW_SETTING_KEY, "all"),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         (WINDOW_WIDTH_SETTING_KEY, "1600"),
         (WINDOW_HEIGHT_SETTING_KEY, "900"),
         (SIDEBAR_WIDTH_FRACTION_SETTING_KEY, "0.22"),

@@ -29,77 +29,8 @@ pub fn export(
     options: &ExportOptions,
     done: &std::sync::atomic::AtomicUsize,
 ) -> Result<()> {
-    let offline = project
-        .items
-        .iter()
-        .filter(|item| !crate::source::file_available(&item.photo.path))
-        .map(|item| item.photo.filename.as_str())
-        .collect::<Vec<_>>();
-    if !offline.is_empty() {
-        let files = offline
-            .iter()
-            .map(|filename| format!("• {filename}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        return Err(anyhow::anyhow!(
-            "Cannot export collage because these original files are offline:\n{files}"
-        ));
-    }
-
-    // The long edge is capped by the requested preset; the collage aspect
-    // decides which dimension binds.
-    let ratio = project.effective_aspect_ratio();
-    let (width, height) = if ratio >= 1.0 {
-        (
-            options.max_edge,
-            (options.max_edge as f32 / ratio).round() as u32,
-        )
-    } else {
-        (
-            (options.max_edge as f32 * ratio).round() as u32,
-            options.max_edge,
-        )
-    };
-    let width = width.max(1);
-    let height = height.max(1);
-    let [red, green, blue] = project.background.rgb();
-    let background = image::Rgba([red, green, blue, 255]);
-    let mut canvas = RgbaImage::from_pixel(width, height, background);
-    let mut items = project.items.iter().collect::<Vec<_>>();
-    items.sort_by_key(|item| item.z);
-    // Tiles render a few at a time on plain threads (each decodes and
-    // develops one original, itself using the global rayon pool; more at
-    // once only adds memory), then composite in stacking order.
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let slots = std::sync::Mutex::new((0..items.len()).map(|_| None).collect::<Vec<_>>());
-    std::thread::scope(|scope| {
-        for _ in 0..EXPORT_WORKERS.min(items.len()) {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(item) = items.get(index) else {
-                    break;
-                };
-                let tile = render_tile(project, item, width, height, background);
-                done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let failed = tile.is_err();
-                slots.lock().expect("collage export slots")[index] = Some(tile);
-                if failed {
-                    // Stop taking work; the error is reported below.
-                    next.store(items.len(), std::sync::atomic::Ordering::Relaxed);
-                    break;
-                }
-            });
-        }
-    });
-    let tiles = slots
-        .into_inner()
-        .expect("collage export slots")
-        .into_iter()
-        .flatten()
-        .collect::<Result<Vec<_>>>()?;
-    for (x, y, image) in tiles {
-        image::imageops::overlay(&mut canvas, &image, x, y);
-    }
+    let canvas = compose(project, options.max_edge, done)?;
+    let (width, height) = canvas.dimensions();
     let parent = destination
         .parent()
         .filter(|path| path.as_os_str().len() > 0)
@@ -148,8 +79,157 @@ pub fn export(
     Ok(())
 }
 
+/// An export's size in pixels. The long edge is capped by the requested
+/// preset; the collage aspect decides which side that is.
+pub(super) fn canvas_size(project: &CollageProject, max_edge: u32) -> (u32, u32) {
+    let ratio = project.effective_aspect_ratio();
+    let (width, height) = if ratio >= 1.0 {
+        (max_edge, (max_edge as f32 / ratio).round() as u32)
+    } else {
+        ((max_edge as f32 * ratio).round() as u32, max_edge)
+    };
+    (width.max(1), height.max(1))
+}
+
+/// The finished collage's pixels, `max_edge` on its long side: what
+/// [`export`] writes.
+pub(super) fn compose(
+    project: &CollageProject,
+    max_edge: u32,
+    done: &std::sync::atomic::AtomicUsize,
+) -> Result<RgbaImage> {
+    let offline = project
+        .items
+        .iter()
+        .filter(|item| !crate::source::file_available(&item.photo.path))
+        .map(|item| item.photo.filename.as_str())
+        .collect::<Vec<_>>();
+    if !offline.is_empty() {
+        let files = offline
+            .iter()
+            .map(|filename| format!("• {filename}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(anyhow::anyhow!(
+            "Cannot export collage because these original files are offline:\n{files}"
+        ));
+    }
+
+    let (width, height) = canvas_size(project, max_edge);
+    let [red, green, blue] = project.background.rgb();
+    let background = image::Rgba([red, green, blue, 255]);
+    let mut canvas = RgbaImage::from_pixel(width, height, background);
+    let mut items = project.items.iter().collect::<Vec<_>>();
+    items.sort_by_key(|item| item.z);
+    // Tiles render a few at a time on plain threads (each decodes and
+    // develops one original, itself using the global rayon pool; more at
+    // once only adds memory), then composite in stacking order.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots = std::sync::Mutex::new((0..items.len()).map(|_| None).collect::<Vec<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..EXPORT_WORKERS.min(items.len()) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(item) = items.get(index) else {
+                    break;
+                };
+                let tile = render_tile(project, item, width, height, background);
+                done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let failed = tile.is_err();
+                slots.lock().expect("collage export slots")[index] = Some(tile);
+                if failed {
+                    // Stop taking work; the error is reported below.
+                    next.store(items.len(), std::sync::atomic::Ordering::Relaxed);
+                    break;
+                }
+            });
+        }
+    });
+    let tiles = slots
+        .into_inner()
+        .expect("collage export slots")
+        .into_iter()
+        .flatten()
+        .collect::<Result<Vec<_>>>()?;
+    for (x, y, image) in tiles {
+        image::imageops::overlay(&mut canvas, &image, x, y);
+    }
+    Ok(canvas)
+}
+
 /// Originals decoded at once during a collage export.
 const EXPORT_WORKERS: usize = 3;
+
+/// A photo with its edit at the exact size its tile shows it, made by one
+/// reduction, before the tile turns or crops it. The export draws it, and so does the canvas at 1:1.
+pub(super) fn tile_photo(
+    photo: &super::model::CollagePhoto,
+    plan: &TilePlan,
+) -> Result<DynamicImage> {
+    let recipe = crate::edit::EditRecipe::decode(&photo.edit_recipe);
+    let decode_edge = decode_edge(plan, photo, &recipe);
+    // A Scene2 RAW is developed with its RAW stage; the display stages
+    // below then get the recipe without it.
+    let base = match crate::edit::render::decode_edit_base(
+        &photo.path,
+        photo.library_rotation,
+        &recipe,
+        decode_edge,
+        decode_edge,
+    ) {
+        Ok(base) => base,
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "could not decode original {} for collage export",
+                    photo.filename
+                )
+            });
+        }
+    };
+    // decode_edit_base has applied source EXIF orientation and the
+    // database rotation (PIC presentation metadata), once, before the
+    // collage's own placement rotation.
+    let recipe = base.display_recipe(&recipe);
+    let source = base.image;
+    let decoded_size = source.dimensions();
+    // The one reduction to the tile's size, as a photo export makes it.
+    let (edited_width, edited_height) =
+        crate::edit::render::estimated_output_dimensions(decoded_size.0, decoded_size.1, &recipe);
+    let (photo_width, photo_height) = plan.photo_size(edited_width, edited_height);
+    let size = crate::edit::render::RenderSize {
+        source_long_edge: crate::thumbnail::source_long_edge(&photo.path).unwrap_or(0),
+        max_edge: photo_width.max(photo_height),
+    };
+    let edited = DynamicImage::ImageRgba8(
+        crate::edit::render::render_sized(
+            source,
+            0,
+            &recipe,
+            size,
+            &mut crate::edit::render::NoObserver,
+        )
+        .expect("a render nobody cancels always completes"),
+    );
+    if collage_trace_enabled() {
+        eprintln!(
+            "PIC_COLLAGE_TRACE export_content id={} decoded={}x{} edited={}x{} target={}x{} contain={} library_rotation={}",
+            photo.id, decoded_size.0, decoded_size.1, edited.width(), edited.height(),
+            photo_width, photo_height, plan.contain, photo.library_rotation
+        );
+    }
+    // Exact to the pixel, and a photo smaller than its place is enlarged.
+    let (width, height) = plan.photo_size(edited.width(), edited.height());
+    let (width, height) = if plan.turned_sideways() {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    if (edited.width(), edited.height()) == (width, height) {
+        return Ok(edited);
+    }
+    Ok(edited.resize_exact(width, height, image::imageops::FilterType::Lanczos3))
+}
 
 /// One photo's finished tile bitmap and where it goes on the canvas.
 fn render_tile(
@@ -163,11 +243,6 @@ fn render_tile(
     let plan = TilePlan::of(project, item, width, height);
     let geometry = plan.geometry;
     let fraction = plan.radius;
-    let (target_width, target_height) = if plan.turned_sideways() {
-        (geometry.h, geometry.w)
-    } else {
-        (geometry.w, geometry.h)
-    };
     if collage_trace_enabled() {
         eprintln!(
                 "PIC_COLLAGE_TRACE export_tile id={} canvas={}x{} slot=({},{},{}x{}) visible=({},{},{}x{}) center=({:.2},{:.2}) shape={:.3} stroke={} color={:?} rotate={:.2} layout={:?} contain={}",
@@ -184,46 +259,9 @@ fn render_tile(
                 plan.contain,
             );
     }
-    let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
-    // A Scene2 RAW is developed with its RAW stage; the display stages
-    // below then get the recipe without it.
-    let base = match crate::edit::render::decode_edit_base(
-        &item.photo.path,
-        item.photo.library_rotation,
-        &recipe,
-        target_width.max(1),
-        target_height.max(1),
-    ) {
-        Ok(base) => base,
-        Err(error) => {
-            return Err(error).with_context(|| {
-                format!(
-                    "could not decode original {} for collage export",
-                    item.photo.filename
-                )
-            });
-        }
-    };
-    // decode_edit_base has applied source EXIF orientation and the
-    // database rotation (PIC presentation metadata), once, before the
-    // collage's own placement rotation.
-    let recipe = base.display_recipe(&recipe);
-    let source = base.image;
-    let decoded_size = source.dimensions();
-    let size = crate::edit::render::RenderSize {
-        source_long_edge: crate::thumbnail::source_long_edge(&item.photo.path).unwrap_or(0),
-        max_edge: 0,
-    };
-    let source = DynamicImage::ImageRgba8(
-        crate::edit::render::render_sized(
-            source,
-            0,
-            &recipe,
-            size,
-            &mut crate::edit::render::NoObserver,
-        )
-        .expect("a render nobody cancels always completes"),
-    );
+    let source = tile_photo(&item.photo, &plan)?;
+    // The plan asks for the photo's shape before the tile turns it.
+    let framed = plan.content_rect(source.width(), source.height());
     // The photo turns inside its own tile, before it is fitted or cropped.
     let source = match plan.quarter_turns {
         1 => source.rotate90(),
@@ -231,55 +269,46 @@ fn render_tile(
         3 => source.rotate270(),
         _ => source,
     };
-    let contain = plan.contain;
-    if collage_trace_enabled() {
-        eprintln!(
-                "PIC_COLLAGE_TRACE export_content id={} decoded={}x{} edited={}x{} target={}x{} contain={} library_rotation={}",
-                item.photo.id, decoded_size.0, decoded_size.1, source.width(), source.height(),
-                target_width, target_height, contain, item.photo.library_rotation
-            );
-    }
-    // The outline is drawn inside the photo's clipped edge, so it never
-    // spills into the neighbouring collage photo or changes tile placement.
-    // Fit frames the fitted photo itself, not the letterboxed tile around it.
+    // The outline is drawn inside its frame's edge, so it never spills into
+    // the neighbouring collage photo or changes tile placement. Fit frames the fitted photo itself, not the letterboxed tile around it.
     let frame_photo = |image: &mut RgbaImage| {
         if let Some(color) = project.border.rgb() {
-            // The gap is cut out of the photo first: it is transparent, so the
-            // collage background shows between the outline and the photo.
+            // The photo already stands inside the gap. Clearing the ring lets
+            // the collage background through and rounds the photo's corners.
             clear_photo_gap(image, fraction, plan.stroke, plan.gap);
-            // A see-through outline shows the canvas when a gap detaches it
-            // from the photo, else the photo's own edge.
-            let under = (plan.gap > 0).then_some(project.background.rgb());
             draw_photo_border(
                 image,
                 fraction,
                 color,
                 plan.stroke,
                 project.border_opacity,
-                under,
+                project.background.rgb(),
             );
         }
     };
     // Contain builds a complete background-backed tile before rounding.
     // The alpha mask therefore affects the letterbox as well as the photo.
-    let mut image = if contain {
-        let rect = plan.content_rect(source.width(), source.height());
-        fit_inside_tile(
-            source,
+    let mut image = place_photo(
+        source.into_rgba8(),
+        (framed.2, framed.3),
+        plan.photo_inset(),
+        background,
+    );
+    if plan.contain {
+        image = fit_inside_tile(
+            image,
             geometry.w,
             geometry.h,
-            rect,
+            (framed.0, framed.1),
             background,
             project.round_corners.then_some(fraction),
             frame_photo,
-        )
-    } else {
-        cover(source, geometry.w, geometry.h)
-    };
+        );
+    }
     if project.round_corners {
         round_corners(&mut image, fraction);
     }
-    if !contain {
+    if !plan.contain {
         frame_photo(&mut image);
     }
     let (x, y) = (geometry.x, geometry.y);
@@ -347,15 +376,15 @@ pub(super) fn round_corners(image: &mut RgbaImage, radius_ratio: f32) {
 /// Draw an inset photo outline that follows straight, rounded and circular
 /// edges. Use the same normalized radius as the GTK preview. The existing
 /// alpha mask (if rounded) is preserved, including anti-aliased corner pixels.
-/// At `opacity` below 1 the outline shows `under` (or, for None, the pixel's
-/// own colour) through it.
+/// The photo stands inside it, so below full `opacity` it shows `under`, the
+/// collage background.
 pub(super) fn draw_photo_border(
     image: &mut RgbaImage,
     radius_ratio: f32,
     color: [u8; 3],
     thickness: u32,
     opacity: f32,
-    under: Option<[u8; 3]>,
+    under: [u8; 3],
 ) {
     let opacity = opacity.clamp(0.0, 1.0);
     let width = image.width();
@@ -403,7 +432,7 @@ pub(super) fn draw_photo_border(
             let pixel = image.get_pixel_mut(x, y);
             for (channel, outline_color) in color.into_iter().enumerate() {
                 let own = pixel.0[channel] as f32;
-                let behind = under.map_or(own, |under| under[channel] as f32);
+                let behind = under[channel] as f32;
                 let outline = behind * (1.0 - opacity) + outline_color as f32 * opacity;
                 pixel.0[channel] = (own * (1.0 - coverage) + outline * coverage).round() as u8;
             }
@@ -452,42 +481,89 @@ pub(super) fn clear_photo_gap(image: &mut RgbaImage, radius_ratio: f32, stroke: 
     }
 }
 
-fn cover(source: DynamicImage, width: u32, height: u32) -> RgbaImage {
-    let width = width.max(1);
-    let height = height.max(1);
-    let source_ratio = source.width() as f32 / source.height().max(1) as f32;
-    let target_ratio = width as f32 / height as f32;
-    let image = if source_ratio > target_ratio {
-        let crop_width = (source.height() as f32 * target_ratio) as u32;
-        let left = source.width().saturating_sub(crop_width) / 2;
-        source.crop_imm(left, 0, crop_width.max(1), source.height())
+/// How large to decode a photo so its tile is made by one reduction: at
+/// least the pixels its place needs after the edit's crop, with room so a
+/// decoder's own quick resize cannot soften the result.
+fn decode_edge(
+    plan: &TilePlan,
+    photo: &super::model::CollagePhoto,
+    recipe: &crate::edit::EditRecipe,
+) -> u32 {
+    let aspect = (photo.aspect_ratio.max(0.01) * 1_000_000.0).round() as u32;
+    let (width, height) = plan.photo_size(aspect, 1_000_000);
+    let (width, height) = if plan.turned_sideways() {
+        (height as f32, width as f32)
     } else {
-        let crop_height = (source.width() as f32 / target_ratio) as u32;
-        let top = source.height().saturating_sub(crop_height) / 2;
-        source.crop_imm(0, top, source.width(), crop_height.max(1))
+        (width as f32, height as f32)
     };
-    image
-        .resize_to_fill(width, height, image::imageops::FilterType::Lanczos3)
-        .to_rgba8()
+    let crop = recipe.crop.normalized();
+    let whole_width = width / (crop.right - crop.left).max(0.01);
+    let whole_height = height / (crop.bottom - crop.top).max(0.01);
+    // Straightening and perspective cut into the photo as well.
+    let (left_width, left_height) = crate::edit::render::estimated_output_dimensions(
+        whole_width.ceil() as u32,
+        whole_height.ceil() as u32,
+        recipe,
+    );
+    let grow = (width / left_width as f32)
+        .max(height / left_height as f32)
+        .max(1.0);
+    let needed = (whole_width.max(whole_height) * grow).ceil() as u32;
+    let path = Path::new(&photo.path);
+    let is_raw = crate::image_format::uses(path, crate::image_format::DecoderKind::Raw);
+    if recipe.scene2_settings(is_raw).is_some() {
+        // A develop comes in two sizes: take the one that is enough, as it is.
+        return match crate::develop::scene2_half_size_long_edge(path) {
+            Ok(half) if half as u64 >= u64::from(needed) => half as u32,
+            _ => u32::MAX,
+        };
+    }
+    // A photo not much larger than that is decoded whole: a small first
+    // reduction (2800 to 2784) only softens it.
+    let enough = needed.saturating_mul(3);
+    if !is_raw && photo.source_long_edge <= enough.saturating_mul(2) {
+        u32::MAX
+    } else {
+        enough
+    }
+}
+
+/// The photo centred in a `width`×`height` frame, `inset` from its edges; the
+/// frame's place crops what is larger. The rim around it is background, for
+/// the outline and the gap.
+fn place_photo(
+    photo: RgbaImage,
+    (width, height): (u32, u32),
+    inset: u32,
+    background: image::Rgba<u8>,
+) -> RgbaImage {
+    let (place_w, place_h) = (width - 2 * inset, height - 2 * inset);
+    let photo = if photo.dimensions() == (place_w, place_h) {
+        photo
+    } else {
+        let left = photo.width().saturating_sub(place_w) / 2;
+        let top = photo.height().saturating_sub(place_h) / 2;
+        image::imageops::crop_imm(&photo, left, top, place_w, place_h).to_image()
+    };
+    if inset == 0 {
+        return photo;
+    }
+    let mut framed = RgbaImage::from_pixel(width, height, background);
+    image::imageops::overlay(&mut framed, &photo, inset as i64, inset as i64);
+    framed
 }
 
 fn fit_inside_tile(
-    source: DynamicImage,
+    mut image: RgbaImage,
     width: u32,
     height: u32,
-    (x, y, fitted_width, fitted_height): (u32, u32, u32, u32),
+    (x, y): (u32, u32),
     background: image::Rgba<u8>,
     photo_corner_radius: Option<f32>,
     frame_photo: impl FnOnce(&mut RgbaImage),
 ) -> RgbaImage {
     let width = width.max(1);
     let height = height.max(1);
-    let image = source.resize_exact(
-        fitted_width,
-        fitted_height,
-        image::imageops::FilterType::Lanczos3,
-    );
-    let mut image = image.to_rgba8();
     // Mask the visible fitted photo before it is placed in the full tile.
     // This radius is deliberately based on the photo, not the tile.
     if let Some(corner_radius) = photo_corner_radius {
@@ -503,11 +579,17 @@ fn fit_inside_tile(
 mod tests {
     use super::*;
 
+    fn fitted(source: DynamicImage, rect: (u32, u32, u32, u32)) -> RgbaImage {
+        source
+            .resize_exact(rect.2, rect.3, image::imageops::FilterType::Lanczos3)
+            .into_rgba8()
+    }
+
     #[test]
     fn border_none_is_unchanged_and_square_outline_stays_inside() {
         let original = RgbaImage::from_pixel(80, 60, image::Rgba([10, 20, 30, 255]));
         let mut bordered = original.clone();
-        draw_photo_border(&mut bordered, 0.0, [255, 255, 255], 3, 1.0, None);
+        draw_photo_border(&mut bordered, 0.0, [255, 255, 255], 3, 1.0, [0, 0, 0]);
         assert_eq!(bordered.get_pixel(0, 25).0, [255, 255, 255, 255]);
         assert_eq!(bordered.get_pixel(40, 30).0, [10, 20, 30, 255]);
         assert_eq!(bordered.get_pixel(40, 1).0, [255, 255, 255, 255]);
@@ -518,7 +600,7 @@ mod tests {
     fn the_gap_between_outline_and_photo_is_transparent() {
         let mut tile = RgbaImage::from_pixel(80, 60, image::Rgba([10, 20, 30, 255]));
         clear_photo_gap(&mut tile, 0.0, 3, 4);
-        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 1.0, None);
+        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 1.0, [0, 0, 0]);
         // Outline, then the clear gap, then the untouched photo.
         assert_eq!(tile.get_pixel(40, 1).0, [255, 255, 255, 255]);
         assert_eq!(tile.get_pixel(40, 4).0[3], 0);
@@ -531,12 +613,89 @@ mod tests {
     }
 
     #[test]
-    fn a_half_opaque_border_shows_the_photo_or_with_a_gap_the_canvas() {
+    fn an_exported_photo_is_shrunk_once_and_turns_undistorted() {
+        let directory = std::env::temp_dir().join(format!("pic-tile-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("lines.png");
+        // Lettering-like detail: slanted strokes a few pixels wide.
+        let photo = RgbaImage::from_fn(900, 600, |x, y| {
+            let dark = (x + y / 3) % 11 < 4 || y % 17 < 3;
+            let v = if dark { 20 } else { 240 };
+            image::Rgba([v, v, v, 255])
+        });
+        photo.save(&path).unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        connection
+            .execute(
+                "INSERT INTO photos(id,path,width,height) VALUES (1,?1,900,600)",
+                [path.to_string_lossy()],
+            )
+            .unwrap();
+        let record = crate::db::photo(&connection, 1).unwrap().unwrap();
+        let mut project =
+            CollageProject::new(vec![crate::photo_object::PhotoObject::from_photo(&record)]);
+        project.border = super::super::model::PhotoBorder::Black;
+        project.border_gap = 0.02;
+        let background = image::Rgba([255, 255, 255, 255]);
+        for (fit, rotation) in [(true, 0.0), (true, 90.0), (false, 0.0), (false, 90.0)] {
+            project.keep_photo_aspect = fit;
+            project.items[0].rotation = rotation;
+            let plan = TilePlan::of(&project, &project.items[0], 480, 320);
+            let (_, _, tile) =
+                render_tile(&project, &project.items[0], 480, 320, background).unwrap();
+            let (x, y, framed_w, framed_h) = plan.content_rect(900, 600);
+            let (w, h) = plan.photo_size(900, 600);
+            let inset = plan.photo_inset();
+            let once = crate::edit::export_batch::fit_max_edge(photo.clone(), w.max(h)).unwrap();
+            let once = match plan.quarter_turns {
+                1 => image::imageops::rotate90(&once),
+                _ => once,
+            };
+            assert_eq!(once.dimensions(), (w, h), "fit={fit} rotation={rotation}");
+            let place = (framed_w - 2 * inset, framed_h - 2 * inset);
+            let (left, top) = ((w - place.0) / 2, (h - place.1) / 2);
+            let expected = image::imageops::crop_imm(&once, left, top, place.0, place.1).to_image();
+            let placed =
+                image::imageops::crop_imm(&tile, x + inset, y + inset, place.0, place.1).to_image();
+            assert!(placed == expected, "fit={fit} rotation={rotation}");
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_outline_and_the_gap_leave_the_photo_whole() {
+        // A green photo whose outermost pixels are red.
+        let source = RgbaImage::from_fn(60, 40, |x, y| {
+            let rim = x == 0 || y == 0 || x == 59 || y == 39;
+            image::Rgba(if rim {
+                [255, 0, 0, 255]
+            } else {
+                [0, 200, 0, 255]
+            })
+        });
+        let background = image::Rgba([30, 40, 50, 255]);
+        let mut tile = place_photo(source.clone(), (74, 54), 7, background);
+        clear_photo_gap(&mut tile, 0.0, 3, 4);
+        draw_photo_border(&mut tile, 0.0, [0, 0, 0], 3, 1.0, [30, 40, 50]);
+        for (x, y) in [(7, 27), (66, 27), (37, 7), (37, 46)] {
+            assert_eq!(tile.get_pixel(x, y).0, [255, 0, 0, 255], "{x},{y}");
+        }
+        assert_eq!(tile.get_pixel(37, 1).0, [0, 0, 0, 255]);
+        assert_eq!(tile.get_pixel(37, 5).0[3], 0);
+        // Without a gap the photo starts right after the outline.
+        let mut tile = place_photo(source, (66, 46), 3, background);
+        draw_photo_border(&mut tile, 0.0, [0, 0, 0], 3, 1.0, [30, 40, 50]);
+        for (x, y) in [(3, 23), (62, 23), (33, 3), (33, 42)] {
+            assert_eq!(tile.get_pixel(x, y).0, [255, 0, 0, 255], "{x},{y}");
+        }
+        assert_eq!(tile.get_pixel(33, 2).0, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_half_opaque_border_shows_the_canvas() {
         let mut tile = RgbaImage::from_pixel(80, 60, image::Rgba([0, 0, 200, 255]));
-        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 0.5, None);
-        assert_eq!(tile.get_pixel(40, 1).0, [128, 128, 228, 255]);
-        let mut tile = RgbaImage::from_pixel(80, 60, image::Rgba([0, 0, 200, 255]));
-        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 0.5, Some([0, 0, 0]));
+        draw_photo_border(&mut tile, 0.0, [255, 255, 255], 3, 0.5, [0, 0, 0]);
         assert_eq!(tile.get_pixel(40, 1).0, [128, 128, 128, 255]);
         assert_eq!(tile.get_pixel(40, 30).0, [0, 0, 200, 255]);
     }
@@ -545,7 +704,7 @@ mod tests {
     fn black_circle_border_tracks_alpha_and_preserves_centre() {
         let mut tile = RgbaImage::from_pixel(80, 80, image::Rgba([200, 100, 50, 255]));
         round_corners(&mut tile, 0.5);
-        draw_photo_border(&mut tile, 0.5, [0, 0, 0], 4, 1.0, None);
+        draw_photo_border(&mut tile, 0.5, [0, 0, 0], 4, 1.0, [0, 0, 0]);
         assert_eq!(tile.get_pixel(0, 0).0[3], 0);
         assert_eq!(tile.get_pixel(40, 1).0, [0, 0, 0, 255]);
         assert_eq!(tile.get_pixel(40, 40).0, [200, 100, 50, 255]);
@@ -555,7 +714,7 @@ mod tests {
     fn grey_outline_on_rounded_tile_has_no_square_corners() {
         let mut tile = RgbaImage::from_pixel(80, 80, image::Rgba([255, 10, 10, 255]));
         round_corners(&mut tile, 0.5);
-        draw_photo_border(&mut tile, 0.5, [136, 136, 136], 3, 1.0, None);
+        draw_photo_border(&mut tile, 0.5, [136, 136, 136], 3, 1.0, [0, 0, 0]);
         assert_eq!(tile.get_pixel(0, 0).0[3], 0);
         assert_eq!(tile.get_pixel(40, 1).0, [136, 136, 136, 255]);
         assert_eq!(tile.get_pixel(40, 40).0, [255, 10, 10, 255]);
@@ -595,7 +754,15 @@ mod tests {
         ));
         let background = image::Rgba([30, 40, 50, 255]);
         let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
-        let mut tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.2), |_| {});
+        let mut tile = fit_inside_tile(
+            fitted(source, rect),
+            40,
+            40,
+            (rect.0, rect.1),
+            background,
+            Some(0.2),
+            |_| {},
+        );
 
         // Before masking, the letterbox is part of the opaque tile.
         assert_eq!(*tile.get_pixel(20, 0), background);
@@ -616,9 +783,15 @@ mod tests {
         ));
         let background = image::Rgba([30, 40, 50, 255]);
         let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
-        let tile = fit_inside_tile(source, 40, 40, rect, background, None, |photo| {
-            draw_photo_border(photo, 0.0, [255, 255, 255], 2, 1.0, None)
-        });
+        let tile = fit_inside_tile(
+            fitted(source, rect),
+            40,
+            40,
+            (rect.0, rect.1),
+            background,
+            None,
+            |photo| draw_photo_border(photo, 0.0, [255, 255, 255], 2, 1.0, [0, 0, 0]),
+        );
         // The 40x10 photo sits at y=15..25: the outline runs along its edge,
         // while the letterbox above and below stays plain background.
         assert_eq!(*tile.get_pixel(20, 0), background);
@@ -638,7 +811,15 @@ mod tests {
         ));
         let background = image::Rgba([30, 40, 50, 255]);
         let rect = super::super::model::fit_content_rect(80, 20, 40, 40);
-        let tile = fit_inside_tile(source, 40, 40, rect, background, Some(0.4), |_| {});
+        let tile = fit_inside_tile(
+            fitted(source, rect),
+            40,
+            40,
+            (rect.0, rect.1),
+            background,
+            Some(0.4),
+            |_| {},
+        );
 
         // The fitted 40x10 photo starts at y=15. Its own corner is masked,
         // while the adjacent letterbox remains opaque tile background.

@@ -72,6 +72,7 @@ fn immersive_window(compact: bool, layout: &str) -> (adw::ApplicationWindow, std
     let connection = db::open(&path).unwrap();
     for (key, value) in [
         (LAST_VIEW_SETTING_KEY, "all"),
+        (db::START_ON_HOME_SETTING_KEY, "false"),
         (
             COMPACT_SIDEBAR_MODE_SETTING,
             if compact { "true" } else { "false" },
@@ -1145,6 +1146,7 @@ fn properties_window_on(
         let mut connection = db::open(&path).unwrap();
         for (key, value) in [
             (LAST_VIEW_SETTING_KEY, "all"),
+            (db::START_ON_HOME_SETTING_KEY, "false"),
             (COMPACT_SIDEBAR_MODE_SETTING, "false"),
             ("photo_layout.all", "grid"),
             (WINDOW_WIDTH_SETTING_KEY, "1400"),

@@ -1,3 +1,4 @@
+mod actual_size;
 mod arrangement;
 mod commands;
 mod editor;

@@ -86,10 +86,23 @@ impl TilePlan {
         self.quarter_turns % 2 == 1
     }
 
-    /// Where the photo goes inside the visible tile, for a source of
+    /// How far the photo stands inside its outline's outer edge: the outline
+    /// plus the gap; 0 without an outline. Both make the photo smaller; they
+    /// never cover any of it.
+    pub(super) fn photo_inset(&self) -> u32 {
+        if self.stroke == 0 {
+            return 0;
+        }
+        let short = self.geometry.w.min(self.geometry.h);
+        (self.stroke + self.gap).min(short.saturating_sub(1) / 2)
+    }
+
+    /// What the outline frames inside the visible tile, for a source of
     /// `source_w`×`source_h` *before* the tile's own rotation: the whole tile
-    /// when filling, the centred fit when containing. The rectangle is in the
-    /// tile's upright pixels.
+    /// when filling, the centred fit when containing. The photo itself stands
+    /// [`photo_inset`](Self::photo_inset) further in on every side, so a
+    /// fitted photo keeps its shape. The rectangle is in the tile's upright
+    /// pixels.
     pub(super) fn content_rect(&self, source_w: u32, source_h: u32) -> (u32, u32, u32, u32) {
         let (w, h) = (self.geometry.w, self.geometry.h);
         if !self.contain {
@@ -100,7 +113,32 @@ impl TilePlan {
         } else {
             (source_w, source_h)
         };
-        fit_content_rect(source_w, source_h, w, h)
+        let inset = self.photo_inset();
+        let (x, y, photo_w, photo_h) =
+            fit_content_rect(source_w, source_h, w - 2 * inset, h - 2 * inset);
+        (x, y, photo_w + 2 * inset, photo_h + 2 * inset)
+    }
+
+    /// The upright size the whole photo is scaled to, for the same source:
+    /// exactly its place inside the outline when containing, just covering
+    /// that place (which then crops it) when filling.
+    pub(super) fn photo_size(&self, source_w: u32, source_h: u32) -> (u32, u32) {
+        let inset = self.photo_inset();
+        let (_, _, w, h) = self.content_rect(source_w, source_h);
+        let (w, h) = (w - 2 * inset, h - 2 * inset);
+        if self.contain {
+            return (w, h);
+        }
+        let (source_w, source_h) = if self.turned_sideways() {
+            (source_h.max(1) as f64, source_w.max(1) as f64)
+        } else {
+            (source_w.max(1) as f64, source_h.max(1) as f64)
+        };
+        let scale = (w as f64 / source_w).max(h as f64 / source_h);
+        (
+            ((source_w * scale).round() as u32).max(w),
+            ((source_h * scale).round() as u32).max(h),
+        )
     }
 }
 
@@ -257,6 +295,43 @@ mod tests {
         assert_eq!((band.outer_rx, band.outer_ry), (20.0, 10.0));
         assert_eq!((band.inner_rx, band.inner_ry), (16.0, 6.0));
         assert_eq!(border_band(100, 50, 0.2, 0), None);
+    }
+
+    #[test]
+    fn the_outline_and_the_gap_make_the_photo_smaller_and_keep_its_shape() {
+        let mut fit = project(LayoutKind::SmartMosaic, true);
+        fit.border = PhotoBorder::Black;
+        fit.border_gap = 0.03;
+        // 2000x1000 canvas: the tile is 1000x400 pixels.
+        for (rotation, source, whole) in [(0.0, (300, 200), 1.5), (90.0, (300, 200), 1.0 / 1.5)] {
+            let plan = TilePlan::of(&fit, &item(rotation), 2000, 1000);
+            let inset = plan.photo_inset();
+            assert_eq!(inset, plan.stroke + 30);
+            let (x, y, w, h) = plan.content_rect(source.0, source.1);
+            // The outline still reaches the tile's edge; the whole photo,
+            // in its own shape, stands inside the gap.
+            assert_eq!((y, h), (0, 400));
+            assert!(x + w <= 1000);
+            let (photo_w, photo_h) = plan.photo_size(source.0, source.1);
+            assert_eq!((photo_w, photo_h), (w - 2 * inset, h - 2 * inset));
+            assert!((photo_w as f32 / photo_h as f32 - whole).abs() < 0.01);
+        }
+        // Filling keeps the outline on the tile and covers the place inside.
+        fit.keep_photo_aspect = false;
+        let plan = TilePlan::of(&fit, &item(0.0), 2000, 1000);
+        let inset = plan.photo_inset();
+        assert_eq!(plan.content_rect(300, 200), (0, 0, 1000, 400));
+        let (photo_w, photo_h) = plan.photo_size(300, 200);
+        assert_eq!(photo_w, 1000 - 2 * inset);
+        assert!(photo_h >= 400 - 2 * inset);
+        // The outline alone takes its own width; without one the photo has
+        // the whole tile.
+        fit.border_gap = 0.0;
+        let plan = TilePlan::of(&fit, &item(0.0), 2000, 1000);
+        assert!(plan.stroke > 0);
+        assert_eq!(plan.photo_inset(), plan.stroke);
+        fit.border = PhotoBorder::None;
+        assert_eq!(TilePlan::of(&fit, &item(0.0), 2000, 1000).photo_inset(), 0);
     }
 
     #[test]

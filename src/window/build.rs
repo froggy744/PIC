@@ -3404,6 +3404,25 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             one_to_one_button.set_active(enabled);
         });
     }
+    {
+        // The collage's 1:1 ends when its page is left or entered, so the
+        // button always says what is on screen.
+        let one_to_one = info.one_to_one.clone();
+        let collage_editor = collage_editor.clone();
+        front.connect_changed(move |change| {
+            let (before, after) = (change.before.front(), change.after.front());
+            if before == after || (before != Front::Collage && after != Front::Collage) {
+                return;
+            }
+            if let Ok(editor) = collage_editor.try_borrow() {
+                if let Some(editor) = editor.as_ref() {
+                    editor.set_actual_size(false);
+                }
+            }
+            one_to_one.set_active(false);
+        });
+    }
+    let collage_editor_for_one_to_one = collage_editor.clone();
     let edit_editor_for_one_to_one = edit_editor.clone();
     let compare_for_one_to_one = compare.clone();
     let front_for_one_to_one = front.clone();
@@ -3419,6 +3438,13 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             }
             Front::Lightbox => lightbox_for_one_to_one.set_one_to_one(enabled),
             Front::Compare => compare_for_one_to_one.set_one_to_one(enabled),
+            Front::Collage => {
+                if let Ok(editor) = collage_editor_for_one_to_one.try_borrow() {
+                    if let Some(editor) = editor.as_ref() {
+                        editor.set_actual_size(enabled);
+                    }
+                }
+            }
             _ => {
                 if enabled {
                     // The grid toolbar 1:1 control follows Space: first open the

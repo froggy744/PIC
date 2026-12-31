@@ -324,7 +324,7 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         }
         return if context.editor_open && context.front == Front::Editor {
             EditorSpace
-        } else if viewer || compare {
+        } else if viewer || compare || context.front == Front::Collage {
             ViewerToggleOneToOne
         } else {
             OpenSelected
@@ -1140,6 +1140,13 @@ mod tests {
                 OpenSelected,
             ),
             ("Space in the editor", Key::space, NONE, editor, EditorSpace),
+            (
+                "Space in the collage",
+                Key::space,
+                NONE,
+                on(Front::Collage),
+                ViewerToggleOneToOne,
+            ),
             (
                 "editor not in front",
                 Key::space,

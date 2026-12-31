@@ -25,20 +25,31 @@ thread_local! {
     // Sharper preview textures keyed by (path, rotation, recipe). Reused across
     // preview rebuilds so dragging does not re-decode every photo.
     // Emptied when the collage closes (`forget_previews`): about 3 MB a photo.
-    static PREVIEW_SHARP_CACHE: RefCell<std::collections::HashMap<SharpKey, gtk::gdk::Paintable>> =
+    static PREVIEW_SHARP_CACHE: RefCell<std::collections::HashMap<PhotoKey, gtk::gdk::Paintable>> =
         RefCell::new(std::collections::HashMap::new());
 }
 
 /// A photo as the preview shows it: path, rotation, recipe.
-type SharpKey = (String, i32, String);
+pub(super) type PhotoKey = (String, i32, String);
+
+pub(super) fn photo_key(photo: &super::model::CollagePhoto) -> PhotoKey {
+    (
+        photo.path.clone(),
+        photo.library_rotation,
+        photo.edit_recipe.clone(),
+    )
+}
+
+/// The export's pixels a tile holds at 1:1: of which photo, at what size.
+type ActualPhoto = Rc<RefCell<Option<(PhotoKey, (u32, u32))>>>;
 
 /// How many sharp previews of photos no longer in the collage stay for Undo.
 const SHARP_SPARE: usize = 24;
 
 /// Drop the previews the collage no longer shows, once there are many.
 fn trim_sharp<V>(
-    cache: &mut std::collections::HashMap<SharpKey, V>,
-    shown: &std::collections::HashSet<SharpKey>,
+    cache: &mut std::collections::HashMap<PhotoKey, V>,
+    shown: &std::collections::HashSet<PhotoKey>,
 ) {
     if cache.len() > shown.len() + SHARP_SPARE {
         cache.retain(|key, _| shown.contains(key));
@@ -66,7 +77,7 @@ fn next_preview_generation() -> u64 {
 /// `PREVIEW_GENERATION`, which lives on the GTK thread).
 static SHARPEN_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn sharpen_pool() -> &'static rayon::ThreadPool {
+pub(super) fn sharpen_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
@@ -81,16 +92,11 @@ fn sharpen_pool() -> &'static rayon::ThreadPool {
 /// otherwise draws the 320 px cached thumbnail scaled up to the canvas tile.
 fn schedule_preview_sharpen(
     picture: gtk::Picture,
-    reference: String,
-    rotation: i32,
-    recipe: String,
+    key: PhotoKey,
     generation: u64,
+    actual: ActualPhoto,
 ) {
-    let key = (reference.clone(), rotation, recipe.clone());
-    if let Some(cached) = PREVIEW_SHARP_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
-        picture.set_paintable(Some(&cached));
-        return;
-    }
+    let (reference, rotation, recipe) = key.clone();
     const PREVIEW_SHARP_SIZE: u32 = 1024;
     let (sender, receiver) = std::sync::mpsc::channel();
     // A few at a time: thirty RAW develops at once spike CPU and memory,
@@ -122,7 +128,9 @@ fn schedule_preview_sharpen(
                         width as usize * 4,
                     );
                     let paintable: gtk::gdk::Paintable = texture.upcast();
-                    picture.set_paintable(Some(&paintable));
+                    if actual.borrow().is_none() {
+                        picture.set_paintable(Some(&paintable));
+                    }
                     PREVIEW_SHARP_CACHE.with(|cache| {
                         cache.borrow_mut().insert(key.clone(), paintable);
                     });
@@ -144,6 +152,8 @@ fn collage_css() -> String {
          .collage-light-gray { background: #eeeeee; }\
          .collage-photo, .collage-contained-photo { border: none; border-radius: 0; box-shadow: none; outline: none; background: none; }\
          .collage-dragging { opacity: 0.62; }\
+         .collage-canvas.collage-actual-size { border: none; }\
+         .collage-actual-size-note { padding: 6px 14px; border-radius: 999px; }\
          .collage-drop-target { border: 3px solid @pic_drop_target; box-shadow: 0 0 0 3px alpha(@pic_drop_target, 0.45); }\
          .collage-photo-rounded { }\
          button.collage-layout-tile { min-height: 74px; padding: 5px 3px; border: 1px solid alpha(@theme_fg_color, 0.17); border-radius: 8px; background-color: transparent; color: @theme_fg_color; box-shadow: none; }\
@@ -174,7 +184,7 @@ fn collage_css() -> String {
     css
 }
 
-struct PreviewFrame {
+pub(super) struct PreviewFrame {
     /// The photo this tile shows; tiles are reused while the photos and
     /// their order stay the same.
     photo_id: i64,
@@ -189,11 +199,46 @@ struct PreviewFrame {
     border: gtk::DrawingArea,
     /// The plan's outline width, read by the border's draw func.
     border_px: Rc<Cell<i32>>,
-    /// The plan's gap width, read by the same draw func.
-    gap_px: Rc<Cell<i32>>,
-    /// Where the photo sits in the tile (x, y, w, h): the whole tile when
-    /// filling, the fitted photo in Fit, which the outline and gap frame.
+    /// What the outline frames in the tile (x, y, w, h): the whole tile when
+    /// filling, the fitted photo with its gap in Fit.
     photo_rect: Rc<Cell<(i32, i32, i32, i32)>>,
+    /// The photo in its Fit quality, and what it holds at 1:1 instead.
+    key: PhotoKey,
+    actual: ActualPhoto,
+}
+
+impl PreviewFrame {
+    /// Whether the tile already holds the export's pixels of this photo.
+    pub(super) fn holds(&self, key: &PhotoKey, size: (u32, u32)) -> bool {
+        (self.actual.borrow().as_ref()).is_some_and(|(held, at)| held == key && *at == size)
+    }
+
+    /// Show the export's pixels; `size` is the place they were made for.
+    pub(super) fn show_actual(&self, key: PhotoKey, size: (u32, u32), image: image::RgbaImage) {
+        if key != self.key {
+            return;
+        }
+        let (width, height) = image.dimensions();
+        let texture = gtk::gdk::MemoryTexture::new(
+            width as i32,
+            height as i32,
+            gtk::gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(image.into_raw()),
+            width as usize * 4,
+        );
+        self.picture.set_paintable(Some(&texture));
+        self.actual.replace(Some((key, size)));
+    }
+
+    /// Back to the Fit quality; a tile without it yet keeps what it shows.
+    pub(super) fn show_fit(&self) {
+        if self.actual.take().is_some() {
+            let sharp = PREVIEW_SHARP_CACHE.with(|cache| cache.borrow().get(&self.key).cloned());
+            if let Some(sharp) = sharp {
+                self.picture.set_paintable(Some(&sharp));
+            }
+        }
+    }
 }
 
 /// Host-application hooks for tile interactions (threaded into
@@ -230,9 +275,15 @@ pub struct CollageEditor {
     step_history: Rc<dyn Fn(bool) -> bool>,
     saved_photo_id: Rc<Cell<Option<i64>>>,
     saved_draft_id: Rc<Cell<Option<i64>>>,
+    actual_size: Rc<super::actual_size::ActualSize>,
 }
 
 impl CollageEditor {
+    /// The bottom bar's 1:1: the canvas at the export's size, or back to Fit.
+    pub fn set_actual_size(&self, on: bool) {
+        self.actual_size.set_on(on);
+    }
+
     pub fn photo_ids(&self) -> Vec<i64> {
         self.project
             .borrow()
@@ -284,6 +335,7 @@ impl CollageEditor {
             snapshot.refresh_photo_metadata(photos);
         }
         rebuild_preview(&self.canvas, &self.frames, &self.project, &self.hooks);
+        self.actual_size.changed();
     }
 }
 
@@ -400,12 +452,17 @@ pub fn build(
     aspect_frame.set_vexpand(true);
     aspect_frame.set_halign(gtk::Align::Fill);
     aspect_frame.set_valign(gtk::Align::Fill);
-    aspect_frame.set_margin_top(24);
-    aspect_frame.set_margin_bottom(24);
-    aspect_frame.set_margin_start(24);
-    aspect_frame.set_margin_end(24);
-    aspect_frame.set_child(Some(&preview_bounds(&canvas)));
+    let bounds = preview_bounds(&canvas);
+    aspect_frame.set_child(Some(&bounds));
     let frames: Rc<RefCell<Vec<PreviewFrame>>> = Rc::new(RefCell::new(Vec::new()));
+    let actual_size = super::actual_size::ActualSize::new(
+        &aspect_frame,
+        &bounds,
+        &canvas,
+        &project,
+        &frames,
+        export_edge,
+    );
 
     let refresh = {
         let project = project.clone();
@@ -843,6 +900,7 @@ pub fn build(
         let border_opacity = border_opacity.clone();
         let corner_radius = corner_radius.clone();
         let spacing = spacing.clone();
+        let actual_size = actual_size.clone();
         Rc::new(move |effect: Effect| {
             {
                 let data = project.borrow();
@@ -901,6 +959,9 @@ pub fn build(
                 }
                 Effect::Geometry => update_geometry(&canvas, &frames, &project.borrow()),
                 Effect::Tiles => refresh(),
+            }
+            if effect != Effect::None {
+                actual_size.changed();
             }
         })
     };
@@ -991,12 +1052,17 @@ pub fn build(
         let project = project.clone();
         let parent = parent.clone();
         let saved_photo_id = saved_photo_id.clone();
+        let size_chosen: Rc<dyn Fn()> = {
+            let actual_size = actual_size.clone();
+            Rc::new(move || actual_size.changed())
+        };
         export.connect_clicked(move |_| {
             choose_export_path(
                 &parent,
                 project.clone(),
                 saved_photo_id.clone(),
                 on_saved.clone(),
+                size_chosen.clone(),
             )
         });
     }
@@ -1030,7 +1096,7 @@ pub fn build(
     body.add_css_class("collage-editor-paned");
     body.set_wide_handle(true);
     body.set_start_child(Some(&sidebar));
-    body.set_end_child(Some(&aspect_frame));
+    body.set_end_child(Some(&actual_size.root));
     root.append(&body);
     CollageEditor {
         root,
@@ -1043,6 +1109,7 @@ pub fn build(
         canvas,
         frames,
         hooks,
+        actual_size,
     }
 }
 
@@ -1050,8 +1117,7 @@ pub fn build(
 /// CSS border. A CSS border consumes space in GtkFrame and shifts the child.
 /// It fills the tile plan's border band, exactly the band the export paints:
 /// from the tile's rounded edge to an inner rounded rectangle one stroke in.
-/// `under` is what a see-through outline shows: the canvas colour when a gap
-/// detaches the outline from the photo, else (None) the photo's edge.
+/// `under` is what a see-through outline shows: the collage background.
 fn draw_collage_border(
     context: &gtk::cairo::Context,
     width: i32,
@@ -1060,7 +1126,7 @@ fn draw_collage_border(
     stroke: i32,
     radius: f32,
     opacity: f32,
-    under: Option<Background>,
+    under: Background,
     fitted: bool,
 ) {
     let Some(rgb) = color.rgb() else {
@@ -1106,7 +1172,7 @@ fn draw_collage_border(
         band.inner_ry as f64,
     );
     context.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
-    if let Some(under) = under.filter(|_| opacity < 1.0) {
+    if opacity < 1.0 {
         let [r, g, b] = under.rgb();
         context.set_source_rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
         let _ = context.fill_preserve();
@@ -1122,20 +1188,18 @@ fn draw_collage_border(
 
 /// Where the preview's photo stops inside its rectangle `(x, y, w, h)`: at
 /// the gap's inner edge, where the export's photo stops, so the canvas shows
-/// in the gap; without a gap, halfway under an opaque outline, so the tile's
-/// rounded edge never cuts the photo. A see-through outline without a gap
-/// shows the photo to the edge, as the export does. None without an outline.
+/// in the gap; without a gap, halfway under the outline, so its rounded
+/// corners meet the photo without a light seam. None without an outline.
 fn photo_clip_shape(
     (x, y, w, h): (u32, u32, u32, u32),
     radius: f32,
     stroke: u32,
     gap: u32,
-    opacity: f32,
 ) -> Option<super::photo_clip::ClipShape> {
     let (inset, rx, ry) = if gap > 0 {
         let band = super::tile_plan::gap_band(w, h, radius, stroke, gap)?;
         (band.inner_inset, band.inner_rx, band.inner_ry)
-    } else if opacity >= 1.0 {
+    } else {
         let band = super::tile_plan::border_band(w, h, radius, stroke)?;
         let inset = band.inset / 2.0;
         (
@@ -1143,8 +1207,6 @@ fn photo_clip_shape(
             (band.outer_rx - inset).max(0.0),
             (band.outer_ry - inset).max(0.0),
         )
-    } else {
-        return None;
     };
     Some(super::photo_clip::ClipShape {
         x: x as f32 + inset,
@@ -1485,13 +1547,7 @@ fn rebuild_preview(
     let shown = project_data
         .items
         .iter()
-        .map(|item| {
-            (
-                item.photo.path.clone(),
-                item.photo.library_rotation,
-                item.photo.edit_recipe.clone(),
-            )
-        })
+        .map(|item| photo_key(&item.photo))
         .collect();
     PREVIEW_SHARP_CACHE.with(|cache| trim_sharp(&mut cache.borrow_mut(), &shown));
     canvas.add_css_class(match project_data.background {
@@ -1536,8 +1592,6 @@ fn rebuild_preview(
         let border_project = project.clone();
         let border_px = Rc::new(Cell::new(0));
         let border_stroke = border_px.clone();
-        let gap_px = Rc::new(Cell::new(0));
-        let border_gap = gap_px.clone();
         let photo_rect = Rc::new(Cell::new((0, 0, 0, 0)));
         let border_rect = photo_rect.clone();
         border.set_draw_func(move |_, cr, width, height| {
@@ -1560,7 +1614,7 @@ fn rebuild_preview(
                 border_stroke.get(),
                 radius,
                 data.border_opacity,
-                (border_gap.get() > 0).then_some(data.background),
+                data.background,
                 fitted,
             );
         });
@@ -1573,16 +1627,9 @@ fn rebuild_preview(
         picture.set_can_shrink(true);
         picture.set_hexpand(true);
         picture.set_vexpand(true);
-        let sharp = PREVIEW_SHARP_CACHE.with(|cache| {
-            cache
-                .borrow()
-                .get(&(
-                    item.photo.path.clone(),
-                    item.photo.library_rotation,
-                    item.photo.edit_recipe.clone(),
-                ))
-                .cloned()
-        });
+        let key = photo_key(&item.photo);
+        let actual = ActualPhoto::default();
+        let sharp = PREVIEW_SHARP_CACHE.with(|cache| cache.borrow().get(&key).cloned());
         let recipe = crate::edit::EditRecipe::decode(&item.photo.edit_recipe);
         let edited = crate::thumbnail::edited_source(
             &item.photo.path,
@@ -1637,10 +1684,9 @@ fn rebuild_preview(
         if sharp.is_none() {
             schedule_preview_sharpen(
                 picture.clone(),
-                item.photo.path.clone(),
-                item.photo.library_rotation,
-                item.photo.edit_recipe.clone(),
+                key.clone(),
                 generation,
+                actual.clone(),
             );
         }
         let photo_frame = gtk::Frame::new(None);
@@ -1826,8 +1872,9 @@ fn rebuild_preview(
             photo_radius: Cell::new(0),
             border,
             border_px,
-            gap_px,
             photo_rect,
+            key,
+            actual,
         });
     }
 
@@ -1908,7 +1955,6 @@ fn update_geometry(
         set_preview_corner_class(&preview.outer, &preview.outer_radius, radius_step);
         preview.outer.set_size_request(w, h);
         preview.border_px.set(plan.stroke as i32);
-        preview.gap_px.set(plan.gap as i32);
         preview.border.queue_draw();
         if should_log {
             eprintln!(
@@ -1925,10 +1971,13 @@ fn update_geometry(
         // inside its own tile.
         let source_w = (item.photo.aspect_ratio.max(0.01) * 1_000_000.0).round() as u32;
         let (cx, cy, cw, ch) = plan.content_rect(source_w, 1_000_000);
+        // The gap makes the photo smaller inside its outline.
+        let inset = plan.photo_inset();
+        let (photo_w, photo_h) = (cw - 2 * inset, ch - 2 * inset);
         let (pw, ph) = if plan.turned_sideways() {
-            (ch, cw)
+            (photo_h, photo_w)
         } else {
-            (cw, ch)
+            (photo_w, photo_h)
         };
         if should_log {
             eprintln!(
@@ -1944,7 +1993,6 @@ fn update_geometry(
             plan.radius,
             plan.stroke,
             plan.gap,
-            project.border_opacity,
         ));
         preview.border.queue_draw();
         preview.photo.set_size_request(pw as i32, ph as i32);
@@ -1955,8 +2003,13 @@ fn update_geometry(
         });
         let left = cx as f32 + cw as f32 / 2.0 - pw as f32 / 2.0;
         let top = cy as f32 + ch as f32 / 2.0 - ph as f32 / 2.0;
-        // A fitted photo gets its own rounded corners, as in the export.
-        let photo_step = if plan.contain { radius_step } else { 0 };
+        // A fitted photo gets its own rounded corners, as in the export;
+        // with a gap the photo clip rounds them.
+        let photo_step = if plan.contain && inset == 0 {
+            radius_step
+        } else {
+            0
+        };
         preview.photo.set_overflow(if photo_step > 0 {
             gtk::Overflow::Hidden
         } else {
@@ -2274,11 +2327,21 @@ fn save_export_choice(choice: ExportChoice) {
     }
 }
 
+/// The long edge the export window starts with for this collage: a paper
+/// canvas's sheet size, else the last choice.
+fn export_edge(project: &CollageProject) -> u32 {
+    match project.aspect.print_size() {
+        Some((_, edge)) => edge,
+        None => load_export_choice().max_edge,
+    }
+}
+
 fn choose_export_path(
     window: &gtk::Window,
     project: Rc<RefCell<CollageProject>>,
     saved_photo_id: Rc<Cell<Option<i64>>>,
     on_saved: Rc<dyn Fn()>,
+    size_chosen: Rc<dyn Fn()>,
 ) {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
     content.set_spacing(12);
@@ -2397,6 +2460,7 @@ fn choose_export_path(
                     .map_or(3840, |(_, edge)| *edge),
             };
             save_export_choice(choice);
+            size_chosen();
             let options = super::render::ExportOptions {
                 max_edge: choice.max_edge,
                 format: if choice.png {
@@ -2656,7 +2720,7 @@ mod border_parity_tests {
                 stroke,
                 fraction,
                 1.0,
-                None,
+                Background::White,
                 false,
             );
         }
@@ -2676,7 +2740,7 @@ mod border_parity_tests {
     fn export_border(w: u32, h: u32, fraction: f32, stroke: u32) -> Vec<f32> {
         let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
         super::super::render::round_corners(&mut tile, fraction);
-        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, None);
+        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, [255, 255, 255]);
         tile.pixels()
             .map(|p| (255.0 - p.0[0] as f32) / 255.0 * p.0[3] as f32 / 255.0)
             .collect()
@@ -2729,7 +2793,6 @@ mod border_parity_tests {
                 fraction,
                 stroke as u32,
                 gap as u32,
-                1.0,
             )
             .unwrap();
             cr.new_path();
@@ -2749,7 +2812,6 @@ mod border_parity_tests {
             if fitted {
                 cr.reset_clip();
             }
-            let under = (gap > 0).then_some(Background::White);
             draw_collage_border(
                 &cr,
                 w,
@@ -2758,7 +2820,7 @@ mod border_parity_tests {
                 stroke,
                 fraction,
                 1.0,
-                under,
+                Background::White,
                 fitted,
             );
         }
@@ -2778,8 +2840,7 @@ mod border_parity_tests {
         let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
         super::super::render::round_corners(&mut tile, fraction);
         super::super::render::clear_photo_gap(&mut tile, fraction, stroke, gap);
-        let under = (gap > 0).then_some([255, 255, 255]);
-        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, under);
+        super::super::render::draw_photo_border(&mut tile, fraction, [0, 0, 0], stroke, 1.0, [255, 255, 255]);
         tile.pixels()
             .flat_map(|p| {
                 let a = p.0[3] as f32 / 255.0;
@@ -2952,6 +3013,133 @@ mod command_display_tests {
         assert_eq!(editor.project.borrow().items[0].photo.id, 0);
     }
 
+    /// 1:1 is the same canvas at the export's size: a slider moves it at
+    /// once, and at rest it holds the export's own pixels.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn actual_size_follows_a_slider_at_once_and_rests_on_the_exports_pixels() {
+        adw::init().expect("GTK display required");
+        let directory = std::env::temp_dir().join(format!("pic-actual-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.execute_batch(crate::db::SCHEMA).unwrap();
+        let photos = (1..=3i64)
+            .map(|id| {
+                let path = directory.join(format!("{id}.png"));
+                image::RgbImage::from_fn(900, 600, |x, y| {
+                    let line = if (x + y * id as u32) % 23 < 9 { 40 } else { 0 };
+                    image::Rgb([(x / 4) as u8, (y / 3) as u8 + line, 60 * id as u8])
+                })
+                .save(&path)
+                .unwrap();
+                connection
+                    .execute(
+                        "INSERT INTO photos(id,path,width,height) VALUES (?1,?2,900,600)",
+                        rusqlite::params![id, path.to_string_lossy()],
+                    )
+                    .unwrap();
+                let photo = crate::db::photo(&connection, id).unwrap().unwrap();
+                crate::photo_object::PhotoObject::from_photo(&photo)
+            })
+            .collect();
+        let window = gtk::Window::new();
+        window.set_default_size(1200, 800);
+        let nothing: Rc<dyn Fn()> = Rc::new(|| {});
+        let editor = build(
+            &window,
+            photos,
+            nothing.clone(),
+            nothing.clone(),
+            None,
+            Rc::new(|_| {}),
+            nothing,
+        );
+        window.set_child(Some(&editor.root));
+        window.present();
+        let context = glib::MainContext::default();
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..2000 {
+                while context.iteration(false) {}
+                if done() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("never happened: {what}");
+        };
+        let commands = editor.hooks.commands.clone();
+        send(&commands, CollageCommand::SetBorder(PhotoBorder::Black));
+        wait("the Fit canvas", &|| editor.canvas.width() > 100);
+        let fit = editor.canvas.width();
+
+        let edge = export_edge(&editor.project.borrow());
+        let scale = editor.canvas.scale_factor();
+        editor.set_actual_size(true);
+        wait("1:1", &|| editor.canvas.width() == edge as i32 / scale);
+        let shown = || {
+            let frames = editor.frames.borrow();
+            assert!(frames[0].photo.is_mapped(), "the tiles are not on screen");
+            (frames[0].photo.width_request(), frames[0].photo.height_request())
+        };
+        let before = shown();
+
+        // No main loop turn between the slider and the look.
+        send(&commands, CollageCommand::SetBorderGap(0.02));
+        let after = shown();
+        assert!(after.0 < before.0 && after.1 < before.1, "{before:?} {after:?}");
+
+        // At rest every tile holds the export's photo, pixel for pixel, also
+        // a turned one.
+        send(&commands, CollageCommand::Rotate(1, 1));
+        let difference = |export: &image::RgbaImage| {
+            let paintable = gtk::WidgetPaintable::new(Some(&editor.canvas));
+            let snapshot = gtk::Snapshot::new();
+            let (w, h) = (editor.canvas.width() as f64, editor.canvas.height() as f64);
+            paintable.snapshot(&snapshot, w, h);
+            let Some(node) = snapshot.to_node() else {
+                return f64::MAX;
+            };
+            let renderer = gtk::gsk::CairoRenderer::new();
+            renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
+            let bounds = gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+            let texture = renderer.render_texture(&node, Some(&bounds));
+            renderer.unrealize();
+            let mut download = gtk::gdk::TextureDownloader::new(&texture);
+            download.set_format(gtk::gdk::MemoryFormat::R8g8b8a8);
+            let pixels = download.download_bytes().0;
+            assert_eq!(pixels.len(), export.as_raw().len());
+            let sum: u64 = (pixels.iter().zip(export.as_raw()))
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
+            sum as f64 / pixels.len() as f64
+        };
+        for gap in [0.02, 0.0] {
+            send(&commands, CollageCommand::SetBorderGap(gap));
+            let project = editor.project.borrow().clone();
+            let (w, h) = super::super::render::canvas_size(&project, edge);
+            wait("the export's photos", &|| {
+                let frames = editor.frames.borrow();
+                project.items.iter().zip(frames.iter()).all(|(item, frame)| {
+                    let plan = super::super::tile_plan::TilePlan::of(&project, item, w, h);
+                    frame.holds(&photo_key(&item.photo), plan.photo_size(1_500_000, 1_000_000))
+                })
+            });
+            let export =
+                super::super::render::compose(&project, edge, &Default::default()).unwrap();
+            let far = Cell::new(f64::MAX);
+            wait("a drawn frame", &|| {
+                far.set(difference(&export));
+                far.get() < f64::MAX
+            });
+            let far = far.get();
+            assert!(far < 0.05, "gap {gap}: {far:.3} of 255 from the export on average");
+        }
+
+        editor.set_actual_size(false);
+        wait("Fit again", &|| editor.canvas.width() == fit);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn the_preview_draws_no_shadow_or_outline_around_tiles() {
@@ -3083,7 +3271,7 @@ mod sharp_preview_tests {
     #[test]
     fn previews_no_longer_shown_go_once_there_are_many() {
         let key = |index: usize| (format!("/{index}.nef"), 0, String::new());
-        let mut cache: std::collections::HashMap<SharpKey, ()> =
+        let mut cache: std::collections::HashMap<PhotoKey, ()> =
             (0..2 + SHARP_SPARE).map(|index| (key(index), ())).collect();
         let shown = [key(0), key(1)].into_iter().collect();
         trim_sharp(&mut cache, &shown);

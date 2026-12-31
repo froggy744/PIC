@@ -3240,6 +3240,8 @@ mod tests {
                 "Standard (320 px) *",
                 "5 px *",
                 "Standard *",
+                "Zoom *",
+                "Standard *",
             ]
         );
     }

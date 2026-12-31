@@ -105,7 +105,14 @@ pub(crate) const SHORTCUTS: &[(&str, &[Row])] = &[
             ("Save and close the editor", "<Shift>e"),
         ],
     ),
-    ("Collage", &[("Undo", "<Control>z"), ("Redo", "<Control>y")]),
+    (
+        "Collage",
+        &[
+            ("Undo", "<Control>z"),
+            ("Redo", "<Control>y"),
+            ("Fit or actual size (Space)", "space"),
+        ],
+    ),
     (
         "Sidebar",
         &[

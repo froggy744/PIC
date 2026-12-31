@@ -415,6 +415,8 @@ mod switch_tests {
 
     /// A few photos in one folder, shown in All Photos when the library opens.
     fn add_photos(connection: &Connection, directory: &std::path::Path) {
+        // These tests open on the gallery, not on Home.
+        db::set_start_on_home(connection, false).unwrap();
         std::fs::create_dir_all(directory).unwrap();
         connection
             .execute(
@@ -490,6 +492,8 @@ mod switch_tests {
             .build();
         window.present();
         settle();
+        // The main window does this with every frame.
+        gallery.present_frame();
         let shown = photos[0].path.clone();
         let (shown, other) = saved.iter().partition::<Vec<_>, _>(|path| {
             **path == crate::thumbnail::cache_path(&shown, Some(5), Some(6)).unwrap()

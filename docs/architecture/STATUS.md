@@ -66,13 +66,39 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 90 | Zoom slider input through `zoom_slider`: one pure request function and reset-click rule instead of two copies of the front-surface dispatch in `build()` | Worth exploring | parked 2026-12-13 | `src/window/zoom_slider.rs`, `src/window/zoom_slider_widgets.rs`, `src/window/build.rs` (value-changed, centre-click reset) |
 | 91 | Properties inspector content leaves `photo_actions.rs` (move only, ~1,150 lines, plus a pure EXIF formatter) | Speculative | parked 2026-12-13 | `src/window/photo_actions.rs` → `src/window/properties_content.rs` |
 | 92 | Contact sheet (owner feature request): captioned grid of photos over several pages, built on Print | Worth exploring | saved for later 2026-12-14; three open decisions in the write-up | new `src/contact_sheet/`, `src/window/print.rs` (page setup, preview), `src/collage/tile_plan.rs` + `render.rs` (border and gap), `src/infobar.rs` |
+| 154 | One collage canvas for Fit and 1:1, and one **Tile photo** for the canvas and the export (1:1 was a second picture that froze while a slider moved) | Strong | built 2026-12-31, tried by the owner; the outline and its gap make the photo smaller | `src/collage/actual_size.rs`, `src/collage/render.rs`, `src/collage/editor.rs` |
+| 155 | The collage canvas (tiles, geometry, outline, sharp photos) as its own module, out of `editor.rs`; moves code only | Worth exploring | proposed 2026-12-31 | `src/collage/editor.rs` |
 | 113 | One owner for when the gallery takes a new width (sidebar drag, hover, pin; Properties drag, slide) | Speculative | its bug is fixed (2026-12-24); the refactor is not started | `src/grid/photo_wall.rs`, `src/window/build.rs`, `layout.rs`, `layout_settle.rs` |
 | 114 | The Workspace session carries the whole editor visit, not only the route; extends 21 | Speculative | investigated 2026-12-24, no bug found, tidying only; not started | `src/window/build.rs` (`edit_open_slot`), `workspace_session.rs`, `workspace_session_widgets.rs` |
 | 115 | Date browser session: one way in, one way out | Speculative | its bug is fixed (2026-12-24); the refactor is not started | `src/window/build.rs`, `layout.rs`, `toolbar.rs`, `date_browser.rs` |
 
 ## In progress
 
-Nothing.
+**To do, noted for the owner on 2026-12-31 (back on 2027-01-01).** No PIC code is open; this is videos and the release.
+
+*Waiting for YouTube*
+
+1. **Upload five new videos**, blocked by YouTube's daily upload limit (tried three times on 2026-12-31). Try again after about 15:00 on 2027-01-01, or once Studio > Settings > Channel > Feature eligibility shows "Advanced features: Enabled" (on 2026-12-31: Pending). Films: `/home/peet/PIC-marketing/films/out/` (best quality), `films/upload/` (copies under 10 MB for the browser tool). Titles and descriptions: `/home/peet/PIC-marketing/youtube/youtube-texts.md`.
+
+   | New film | Replaces |
+   |---|---|
+   | `PIC-editor.mp4` | `zFjajfpbvPk` |
+   | `PIC-immersive.mp4` | `wOfmAZC7tMA` |
+   | `PIC-themes.mp4` | `8B2kZsOkRmI` |
+   | `PIC-views.mp4` | `RO4CrMVZkXo` |
+   | `PIC-search.mp4` | `y7E0zBX_E8M` |
+
+2. **For each one, in this order:** check that the channel is PIC Photo Manager; upload and set to Public (new uploads start as Private, with " | PIC for Linux" as title and a short description: replace both); put it in the old one's place in the playlist; change its link in `/home/peet/pic-site/PIC/index.html` and copy its cover from `films/covers/` to `PIC/assets/video/`; push the website and play it there; only then set the old video to Unlisted. Delete nothing.
+3. **After the last one:** make the new editing video the featured one for returning subscribers, and rename the website tile "Search and filters" to "Search and albums".
+4. **Covers:** put the chosen covers from `/home/peet/PIC-marketing/youtube/thumbnails/` on the new videos, the tour (`walkthrough.jpg`) and collage included. The themes cover says "33 themes", the new title "More than 30 themes".
+
+*Waiting for the owner*
+
+5. **Test the v1.10.0 AppImage.** It is a hidden draft with 6 tested files and stays not public until the owner says "publish v1.10.0"; then steps 10 to 12 of "Making a release", plus the "New in" lines in `README.md` and `docs/README.md` and the "Draft: not released yet" line in the notes. Not tested yet: a real graphics card, Wayland, the real library, exporting a collage to a file.
+6. **Were the demo photos made with AI?** YouTube asks; the question is still unanswered.
+7. **Reddit post and press message:** the owner said later; best together with v1.10.0.
+
+*Done on 2026-12-31:* the new tour (`4y1CBUVlzw0`) and collage (`WW9ekoklmn4`) are public, in the playlist and on the website; the two old versions are Unlisted. The settings video (`L05RAGREsNw`) was not remade and stays.
 
 ## Saved for later (owner, 2026-12-23)
 
@@ -177,6 +203,8 @@ Display tests that fail on `main`:
 | `theme_engine_survives_rapid_switching_rescans_and_deletions` | `theme.rs` | 2026-12-26, `3856fc3a` | expects picking the theme that is already active to save it; `select` returns early |
 | `infobar_exports_and_prints_an_outside_photo` | `open_files.rs` | 2026-12-26, `3856fc3a` | "the file is where it was saved": no exported file in time |
 | `album_view_modes_preserve_albums_and_click_navigation` | `albums_view.rs` | 2026-12-26, `7e3c73f3` | passes alone; "misses the shelf surface" now and then with several display tests at once |
+| `screensaver_coverflow_renders_in_a_live_gtk_window` | `screensaver/gpu/coverflow.rs` | 2026-12-31, `9e1a4195` | the picture is right, but its flat test colours give a file under the 10 kB the test asks for |
+| `a_quiet_window_stops_drawing_and_wakes_again` | `frame_watch.rs` | 2026-12-31, `9e1a4195` | passes alone; "drawing wakes it" with several display tests at once |
 
 Other checks:
 

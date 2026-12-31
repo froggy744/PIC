@@ -445,6 +445,7 @@ mod window_tests {
         let connection = db::open(&directory.join("library.db")).unwrap();
         for (key, value) in [
             (LAST_VIEW_SETTING_KEY, "all"),
+            (db::START_ON_HOME_SETTING_KEY, "false"),
             (WINDOW_WIDTH_SETTING_KEY, "1400"),
             (WINDOW_HEIGHT_SETTING_KEY, "900"),
         ] {
@@ -622,6 +623,7 @@ mod window_tests {
         }
         for (key, value) in [
             (LAST_VIEW_SETTING_KEY, "all"),
+            (db::START_ON_HOME_SETTING_KEY, "false"),
             (WINDOW_WIDTH_SETTING_KEY, "1400"),
             (WINDOW_HEIGHT_SETTING_KEY, "900"),
         ] {

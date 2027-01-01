@@ -77,31 +77,11 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 ## In progress
 
-**#332, screensaver music and Honeycomb (2027-01-01):** committed on `main`, not pushed; see `STATUS-completed.md`. Saving a show as MP4: the owner said "leave for now" (candidate 156 first).
+**#332, screensaver music and Honeycomb (2027-01-01):** pushed to `main` as `257c9d63`; see `STATUS-completed.md`. Saving a show as MP4: the owner said "leave for now" (candidate 156 first).
 
-**To do, noted for the owner on 2026-12-31 (back on 2027-01-01).** No PIC code is open; this is videos and the release.
+**YouTube videos and release: nothing open (2027-01-01).** v1.10.0 is public and the owner has posted about it. The demo photos were made with AI (owner, 2027-01-01), so "AI use" is answered "Yes" on all eight public videos; do the same for every new video that shows them.
 
-*Waiting for YouTube*
-
-1. **Upload five new videos**, blocked by YouTube's daily upload limit (tried three times on 2026-12-31). Try again after about 15:00 on 2027-01-01, or once Studio > Settings > Channel > Feature eligibility shows "Advanced features: Enabled" (on 2026-12-31: Pending). Films: `/home/peet/PIC-marketing/films/out/` (best quality), `films/upload/` (copies under 10 MB for the browser tool). Titles and descriptions: `/home/peet/PIC-marketing/youtube/youtube-texts.md`.
-
-   | New film | Replaces |
-   |---|---|
-   | `PIC-editor.mp4` | `zFjajfpbvPk` |
-   | `PIC-immersive.mp4` | `wOfmAZC7tMA` |
-   | `PIC-themes.mp4` | `8B2kZsOkRmI` |
-   | `PIC-views.mp4` | `RO4CrMVZkXo` |
-   | `PIC-search.mp4` | `y7E0zBX_E8M` |
-
-2. **For each one, in this order:** check that the channel is PIC Photo Manager; upload and set to Public (new uploads start as Private, with " | PIC for Linux" as title and a short description: replace both); put it in the old one's place in the playlist; change its link in `/home/peet/pic-site/PIC/index.html` and copy its cover from `films/covers/` to `PIC/assets/video/`; push the website and play it there; only then set the old video to Unlisted. Delete nothing.
-3. **After the last one:** make the new editing video the featured one for returning subscribers, and rename the website tile "Search and filters" to "Search and albums".
-4. **Covers:** put the chosen covers from `/home/peet/PIC-marketing/youtube/thumbnails/` on the new videos, the tour (`walkthrough.jpg`) and collage included. The themes cover says "33 themes", the new title "More than 30 themes".
-
-*Waiting for the owner*
-
-5. ~~Test and publish v1.10.0.~~ Done 2027-01-01.
-6. **Were the demo photos made with AI?** YouTube asks; the question is still unanswered.
-7. **Reddit post and press message:** the owner said later; best together with v1.10.0, which is public now.
+*Done on 2027-01-01:* five new videos are public, in the playlist and on the website (`980cbd9` in `pic-site`): editing `DNpzO3LW9BI`, immersive `LoHealLhkIk`, themes `UhjfiZGtjL0`, layouts `Uh93s7ZZIwI`, search `XZpE_HciM6s`. The five old ones are Unlisted. New editing is the featured video for returning subscribers; all eight public videos have matching covers.
 
 *Done on 2026-12-31:* the new tour (`4y1CBUVlzw0`) and collage (`WW9ekoklmn4`) are public, in the playlist and on the website; the two old versions are Unlisted. The settings video (`L05RAGREsNw`) was not remade and stays.
 

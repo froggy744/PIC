@@ -29,7 +29,7 @@
 - **Create** collages, prints and screensavers.
 - **Make it yours** with more than 30 themes.
 
-**New in v1.0.9:** a photostrip, the original beside your edit, a new RAW Auto, colour grading and Lightroom presets. [Release notes](docs/releases/v1.0.9.md)
+**New in v1.10.0:** much faster scrolling, RAW viewing and editing, a honeycomb index page, the Studio theme, a Collages page, Perspective and Auto white balance. [Release notes](docs/releases/v1.10.0.md)
 
 ## Install
 

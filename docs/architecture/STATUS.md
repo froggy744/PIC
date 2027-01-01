@@ -23,9 +23,9 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 - **Merged:** set the state to `merged` and give the merge commit (or the commit range if it went straight to `main`), the owning modules, and any follow-up work that is still open.
 - **Owner rule added:** a merged candidate whose adapter must be the only writer of some widgets gets a rule in `scripts/check-presentation-owners.sh` in the same change.
 
-## State (2026-12-24)
+## State (2027-01-01)
 
-- **v1.0.9 released 2026-12-24** (tag on `a906108f`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. `main` carries the test version `1.10.0-alpha`. The unpublished `v1.0.9-alpha` draft and its tag were deleted. v1.0.8 was released 2026-12-20 (tag on `61e52df2`).
+- **v1.10.0 released 2027-01-01** (tag on `15d935ea`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. v1.0.9 was released 2026-12-24 (tag on `a906108f`), v1.0.8 on 2026-12-20 (tag on `61e52df2`).
 - **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
 - **Released in v1.0.9:** all the work after v1.0.8. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
@@ -94,9 +94,9 @@ None is started unless its row says so; each waits for the owner to ask for it b
 
 *Waiting for the owner*
 
-5. **Test the v1.10.0 AppImage.** It is a hidden draft with 6 tested files and stays not public until the owner says "publish v1.10.0"; then steps 10 to 12 of "Making a release", plus the "New in" lines in `README.md` and `docs/README.md` and the "Draft: not released yet" line in the notes. Not tested yet: a real graphics card, Wayland, the real library, exporting a collage to a file.
+5. ~~Test and publish v1.10.0.~~ Done 2027-01-01.
 6. **Were the demo photos made with AI?** YouTube asks; the question is still unanswered.
-7. **Reddit post and press message:** the owner said later; best together with v1.10.0.
+7. **Reddit post and press message:** the owner said later; best together with v1.10.0, which is public now.
 
 *Done on 2026-12-31:* the new tour (`4y1CBUVlzw0`) and collage (`WW9ekoklmn4`) are public, in the playlist and on the website; the two old versions are Unlisted. The settings video (`L05RAGREsNw`) was not remade and stays.
 
@@ -153,7 +153,7 @@ Only when the owner asks for a release by name. The release stays a draft, invis
 **Before you start:** at least 14 GB free on `/home` (the Flatpak export stops below 3% free), `nfpm` in `PATH`, rootless `podman`, and `gh` signed in.
 
 1. **Notes.** `docs/releases/vX.Y.Z.md`: compare with `git log vPREVIOUS..HEAD` and add what users will notice; leave out bugs that no released version had. Look for the owner's screenshots in `examples/` (gitignored) first; crop them to the window, save as JPEG in `screenshots/vX.YZ/` and link them through `raw.githubusercontent.com/.../main/`.
-2. **Release commit.** Version in `Cargo.toml` and `Cargo.lock`; replace the one "New in vX.Y.Z" line in `README.md` (keep that page short, older news lives in the release notes); "Latest release notes" in `docs/README.md`; a `<release>` entry in `resources/io.github.froggy744.PIC.metainfo.xml` (check: `appstreamcli validate --no-net`); remove "coming in" and "draft" wording (`git grep -i "coming in vX"`). Message ends with `[skip ci]`.
+2. **Release commit.** Version in `Cargo.toml` and `Cargo.lock`; replace the one "New in vX.Y.Z" line in `README.md` (keep that page short, older news lives in the release notes); "Latest release notes" in `docs/README.md`; a `<release>` entry in `resources/io.github.froggy744.PIC.metainfo.xml` (check: `appstreamcli validate --no-net`); remove "coming in" and "draft" wording (`git grep -i "coming in vX"`). GitHub's Releases overview cuts notes at about 10,000 characters: check after publishing that the text before "Read more" does not end inside a picture's code. Message ends with `[skip ci]`.
 3. **Test gate.** `cargo test --locked -- --test-threads=1` on that commit must pass: the GitHub build skips the tests.
 4. **Tag and draft.** Push `main`, then `git tag vX.Y.Z` and push the tag. `gh release create vX.Y.Z --draft --verify-tag --title "PIC VX.YZ — Rediscover your photography." --notes-file docs/releases/vX.Y.Z.md`.
 5. **AppImage, on GitHub** (about 11 to 15 minutes): `gh workflow run appimage-release.yml --ref vX.Y.Z -f release_tag=vX.Y.Z`. It attaches the AppImage and its `.zsync` to the draft. Never publish an AppImage built on Fedora: it needs a newer glibc.

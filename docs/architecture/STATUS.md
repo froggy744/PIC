@@ -71,8 +71,13 @@ None is started unless its row says so; each waits for the owner to ask for it b
 | 113 | One owner for when the gallery takes a new width (sidebar drag, hover, pin; Properties drag, slide) | Speculative | its bug is fixed (2026-12-24); the refactor is not started | `src/grid/photo_wall.rs`, `src/window/build.rs`, `layout.rs`, `layout_settle.rs` |
 | 114 | The Workspace session carries the whole editor visit, not only the route; extends 21 | Speculative | investigated 2026-12-24, no bug found, tidying only; not started | `src/window/build.rs` (`edit_open_slot`), `workspace_session.rs`, `workspace_session_widgets.rs` |
 | 115 | Date browser session: one way in, one way out | Speculative | its bug is fixed (2026-12-24); the refactor is not started | `src/window/build.rs`, `layout.rs`, `toolbar.rs`, `date_browser.rs` |
+| 156 | The screensaver's show runs on one clock that is handed in (now `Player` reads `Instant::now`, the stages read the frame clock). Needed before a show can be saved as a video | Strong | proposed 2027-01-01 (#332) | `src/screensaver.rs` (`Player`), `src/screensaver/gpu.rs` |
+| 157 | One wall layout for Mosaic, Changing Grid and Honeycomb: tile count and size in, places out (now chosen in `Stage::sync`, whose `print_rect` branch no style reaches) | Worth exploring | proposed 2027-01-01 (#332) | `src/screensaver/gpu.rs`, `src/screensaver/comb.rs` |
+| 158 | The screensaver dialog holds its choices in one value (now `open`, about 690 lines, copies each choice by hand on load, Reset and Start) | Worth exploring | proposed 2027-01-01 (#332) | `src/screensaver.rs` (`open`, `Preferences`) |
 
 ## In progress
+
+**#332, screensaver music and Honeycomb (2027-01-01):** committed on `main`, not pushed; see `STATUS-completed.md`. Saving a show as MP4: the owner said "leave for now" (candidate 156 first).
 
 **To do, noted for the owner on 2026-12-31 (back on 2027-01-01).** No PIC code is open; this is videos and the release.
 

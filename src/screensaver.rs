@@ -3,10 +3,11 @@
 //! images and non-destructive edits remain untouched.
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gtk::prelude::*;
@@ -15,9 +16,14 @@ use libadwaita as adw;
 use rusqlite::Connection;
 
 use crate::{db, edit, thumbnail};
+mod comb;
 mod gpu;
 mod matrix;
+mod rhythm;
+mod soundtrack;
 mod style;
+use rhythm::{Conductor, Moment, Pace};
+use soundtrack::Soundtrack;
 use style::{Background, Stage, Style};
 
 const STYLE_KEY: &str = "screensaver-style";
@@ -49,6 +55,11 @@ const MOVEMENT_SPEED_KEY: &str = "screensaver-movement-speed";
 const CAPTION_KEY: &str = "screensaver-captions";
 const CLOCK_KEY: &str = "screensaver-clock";
 const BACKGROUND_COLOUR_KEY: &str = "screensaver-background-colour";
+/// The songs, as a JSON list of paths.
+const MUSIC_KEY: &str = "screensaver-music";
+const FOLLOW_MUSIC_KEY: &str = "screensaver-follow-music";
+/// Honeycomb: all hexagons turn in a wave instead of one by one.
+const WAVE_KEY: &str = "screensaver-honeycomb-wave";
 const PREFETCH: usize = 3;
 const HQ_PATIENCE: Duration = Duration::from_secs(3);
 
@@ -176,6 +187,10 @@ struct Preferences {
     captions: bool,
     clock: bool,
     background_colour: Option<[u8; 3]>,
+    music: Vec<PathBuf>,
+    /// Photos change on the beat instead of every `seconds`.
+    follow_music: bool,
+    honeycomb_wave: bool,
 }
 impl Preferences {
     /// `own_style`: the active theme keeps a style of its own (Terminal);
@@ -228,6 +243,9 @@ impl Preferences {
             captions: setting(CAPTION_KEY) == "true",
             clock: setting(CLOCK_KEY) == "true",
             background_colour: parse_background_colour(&setting(BACKGROUND_COLOUR_KEY)),
+            music: serde_json::from_str(&setting(MUSIC_KEY)).unwrap_or_default(),
+            follow_music: setting(FOLLOW_MUSIC_KEY) != "false",
+            honeycomb_wave: setting(WAVE_KEY) == "true",
         }
     }
     fn save(&self, connection: &Connection, own_style: bool) {
@@ -262,6 +280,12 @@ impl Preferences {
             ),
             (CAPTION_KEY, self.captions.to_string()),
             (CLOCK_KEY, self.clock.to_string()),
+            (
+                MUSIC_KEY,
+                serde_json::to_string(&self.music).unwrap_or_default(),
+            ),
+            (FOLLOW_MUSIC_KEY, self.follow_music.to_string()),
+            (WAVE_KEY, self.honeycomb_wave.to_string()),
             (
                 BACKGROUND_COLOUR_KEY,
                 self.background_colour
@@ -582,6 +606,39 @@ fn style_preview(style: Style, width: i32, height: i32) -> gtk::DrawingArea {
                     }
                 }
             }
+            Style::Honeycomb => {
+                // Seven hexagons, one of them turning.
+                let pw = if wide { 15.0 } else { 13.0 };
+                let ph = pw * 1.1547;
+                for (index, (row, column)) in [
+                    (0, -0.5),
+                    (0, 0.5),
+                    (1, -1.0),
+                    (1, 0.0),
+                    (1, 1.0),
+                    (2, -0.5),
+                    (2, 0.5),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (x, y) = (cx + column * pw, 21.0 + (row as f64 - 1.0) * pw * 0.866);
+                    let _ = cr.save();
+                    cr.translate(x, y);
+                    if index == 4 {
+                        cr.scale(0.55, 1.0);
+                    }
+                    for corner in 0..6 {
+                        let turn = f64::from(corner) * std::f64::consts::FRAC_PI_3;
+                        cr.line_to(turn.sin() * ph * 0.47, turn.cos() * ph * 0.47);
+                    }
+                    cr.close_path();
+                    cr.clip();
+                    let (w, h) = (pw + 2.0, ph + 2.0);
+                    photo(-w / 2.0, -h / 2.0, w, h, 0.0, index, 1.0);
+                    let _ = cr.restore();
+                }
+            }
             Style::PicturePile => {
                 for (x, y, a, i) in [
                     (-25.0, 8.0, -0.16, 0),
@@ -669,7 +726,8 @@ fn style_preview(style: Style, width: i32, height: i32) -> gtk::DrawingArea {
     area
 }
 
-/// Four equal-width columns keep all twelve style tiles in a 4×3 grid.
+/// Equal-width columns that keep all thirteen style tiles in three rows.
+const PICKER_COLUMNS: usize = 5;
 fn style_picker(
     initial: Style,
     on_change: impl Fn(Style) + 'static,
@@ -712,9 +770,47 @@ fn style_picker(
             }
             on_change(candidate);
         });
-        cards.attach(&card, (index % 4) as i32, (index / 4) as i32, 1, 1);
+        let (column, row) = (index % PICKER_COLUMNS, index / PICKER_COLUMNS);
+        cards.attach(&card, column as i32, row as i32, 1, 1);
     }
     (cards, chosen)
+}
+
+/// Ask for songs; `chosen` is not called when the user thinks better of it.
+fn choose_songs(parent: Option<&gtk::Window>, chosen: impl FnOnce(Vec<PathBuf>) + 'static) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Music"));
+    for suffix in soundtrack::FILE_TYPES {
+        filter.add_suffix(suffix);
+    }
+    let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::builder()
+        .title("Choose Songs")
+        .accept_label("Choose")
+        .filters(&filters)
+        .modal(true)
+        .build();
+    if let Some(folder) = glib::user_special_dir(glib::UserDirectory::Music) {
+        dialog.set_initial_folder(Some(&gtk::gio::File::for_path(folder)));
+    }
+    dialog.open_multiple(parent, None::<&gtk::gio::Cancellable>, move |files| {
+        let Ok(files) = files else {
+            return;
+        };
+        let mut songs: Vec<PathBuf> = (0..files.n_items())
+            .filter_map(|index| files.item(index).and_downcast::<gtk::gio::File>())
+            .filter_map(|file| file.path())
+            .collect();
+        // The chooser has no order of its own; names like "1 Arrival" do,
+        // and "10" comes after "2".
+        songs.sort_by_cached_key(|song| {
+            glib::FilenameCollationKey::from(song.to_string_lossy().as_ref())
+        });
+        if !songs.is_empty() {
+            chosen(songs);
+        }
+    });
 }
 
 /// Opens the settings/launch dialog without changing PIC's current viewer.
@@ -972,7 +1068,40 @@ pub fn open(
     ));
     let exclude_portraits_row = option_cell("Skip portraits", &exclude_portraits_switch);
 
+    let music = Rc::new(RefCell::new(current.music.clone()));
+    let music_name = gtk::Label::new(None);
+    music_name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    music_name.set_max_width_chars(16);
+    let music_button = gtk::Button::new();
+    music_button.set_child(Some(&music_name));
+    let no_music = gtk::Button::from_icon_name("edit-clear-symbolic");
+    no_music.add_css_class("flat");
+    no_music.set_tooltip_text(Some("No music"));
+    let music_control = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    music_control.append(&no_music);
+    music_control.append(&music_button);
+    let music_row = option_cell("Songs", &music_control);
+    let follow_switch = gtk::Switch::new();
+    follow_switch.set_active(current.follow_music);
+    follow_switch.set_tooltip_text(Some(
+        "Photos change on the beat: faster in lively parts, slower in calm ones",
+    ));
+    let follow_row = option_cell("Follow the music", &follow_switch);
+
+    let wave_switch = gtk::Switch::new();
+    wave_switch.set_active(current.honeycomb_wave);
+    wave_switch.set_tooltip_text(Some(
+        "All hexagons turn in a wave, from the top right of the screen to the bottom left",
+    ));
+    let wave_row = option_cell("Flow from top right", &wave_switch);
+
     let (source_group, source_card) = inspector_group("Source");
+    let (music_group, music_card) = inspector_group("Music");
+    relayout_inspector_group(
+        &music_card,
+        &[music_row.upcast(), follow_row.clone().upcast()],
+        &[true, true],
+    );
     let (animation_group, animation_card) = inspector_group("Animation");
     let (display_group, display_card) = inspector_group("Display");
     let source_rows = vec![source_row.clone().upcast(), interval_row.clone().upcast()];
@@ -981,6 +1110,7 @@ pub fn open(
         animation_time.clone().upcast(),
         movement_row.clone().upcast(),
         tiles_row.clone().upcast(),
+        wave_row.upcast(),
     ];
     let display_rows = vec![
         captions_row.clone().upcast(),
@@ -999,7 +1129,19 @@ pub fn open(
     let source_rows_for_layout = source_rows.clone();
     let animation_rows_for_layout = animation_rows.clone();
     let display_rows_for_layout = display_rows.clone();
+    // A wave changes all hexagons, in an order of its own: no one photo to
+    // name, and nothing to shuffle.
+    let in_waves = {
+        let rows = [captions_row.clone(), shuffle_tiles_row.clone()];
+        move |waves: bool| rows.iter().for_each(|row| row.set_sensitive(!waves))
+    };
+    {
+        let in_waves = in_waves.clone();
+        wave_switch.connect_active_notify(move |switch| in_waves(switch.is_active()));
+    }
+    let wave_switch_for_layout = wave_switch.clone();
     let relayout: Rc<dyn Fn(Style)> = Rc::new(move |style| {
+        in_waves(style == Style::Honeycomb && wave_switch_for_layout.is_active());
         let flags = option_flags(style);
         let has_photos = style.uses_photos();
         let source_visible = relayout_inspector_group(
@@ -1011,7 +1153,13 @@ pub fn open(
         let animation_visible = relayout_inspector_group(
             &animation_card_for_layout,
             &animation_rows_for_layout,
-            &flags[..4],
+            &[
+                flags[0],
+                flags[1],
+                flags[2],
+                flags[3],
+                style == Style::Honeycomb,
+            ],
         );
         animation_group_for_layout.set_visible(animation_visible);
         let display_visible = relayout_inspector_group(
@@ -1053,6 +1201,7 @@ pub fn open(
     let inspector = gtk::Box::new(gtk::Orientation::Vertical, 9);
     inspector.set_width_request(300);
     inspector.append(&source_group);
+    inspector.append(&music_group);
     inspector.append(&animation_group);
     inspector.append(&display_group);
 
@@ -1141,16 +1290,61 @@ pub fn open(
         let source_names = source_names.clone();
         let source = source.clone();
         let interval_scale = interval_scale.clone();
+        let music = Rc::clone(&music);
+        let follow_switch = follow_switch.clone();
+        let (music_button, no_music) = (music_button.clone(), no_music.clone());
         Rc::new(move || {
+            let songs = music.borrow();
+            music_name.set_text(&match songs.as_slice() {
+                [] => "Choose…".to_owned(),
+                [song] => song
+                    .file_stem()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                songs => format!("{} songs", songs.len()),
+            });
+            let names = songs.iter().filter_map(|song| song.file_name());
+            let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
+            music_button.set_tooltip_text(Some(&if names.is_empty() {
+                "Choose one or more songs".to_owned()
+            } else {
+                names.join("\n")
+            }));
+            no_music.set_visible(!songs.is_empty());
+            follow_row.set_sensitive(!songs.is_empty());
+            let follows = !songs.is_empty() && follow_switch.is_active();
+            interval_row.set_sensitive(!follows);
             let source_name = source_names
                 .get(source.selected() as usize)
                 .map(String::as_str)
                 .unwrap_or("Photos");
             let interval = interval_scale.value().round() as u32;
-            summary.set_text(&format!("{source_name} · every {interval} s"));
+            summary.set_text(&if follows {
+                format!("{source_name} · on the beat")
+            } else {
+                format!("{source_name} · every {interval} s")
+            });
         }) as Rc<dyn Fn()>
     };
     update_summary();
+    {
+        let update = Rc::clone(&update_summary);
+        follow_switch.connect_active_notify(move |_| update());
+        let (songs, update) = (Rc::clone(&music), Rc::clone(&update_summary));
+        no_music.connect_clicked(move |_| {
+            songs.borrow_mut().clear();
+            update();
+        });
+        let (songs, update) = (Rc::clone(&music), Rc::clone(&update_summary));
+        let window = dialog.downgrade();
+        music_button.connect_clicked(move |_| {
+            let (songs, update) = (Rc::clone(&songs), Rc::clone(&update));
+            choose_songs(window.upgrade().as_ref(), move |chosen| {
+                songs.replace(chosen);
+                update();
+            });
+        });
+    }
     let summary_for_source = Rc::clone(&update_summary);
     source.connect_selected_notify(move |_| summary_for_source());
     let interval_value_for_change = interval_value.clone();
@@ -1197,8 +1391,13 @@ pub fn open(
             .downcast::<gtk::ToggleButton>()
             .unwrap();
         let notice = notice.clone();
+        let (no_music, follow_switch) = (no_music.clone(), follow_switch.clone());
+        let wave_switch = wave_switch.clone();
         reset.connect_clicked(move |_| {
             background_colour.set(None);
+            no_music.emit_clicked();
+            follow_switch.set_active(true);
+            wave_switch.set_active(false);
             default_style.emit_clicked();
             default_transition.emit_clicked();
             source.set_selected(0);
@@ -1251,12 +1450,22 @@ pub fn open(
             captions: captions_switch.is_active(),
             clock: clock_switch.is_active(),
             background_colour: background_colour.get(),
+            music: music.borrow().clone(),
+            follow_music: follow_switch.is_active(),
+            honeycomb_wave: wave_switch.is_active(),
+        };
+        let edge = {
+            let connection = connection.borrow();
+            (
+                crate::settings::honeycomb_border_width(&connection),
+                crate::settings::honeycomb_roundness(&connection),
+            )
         };
         let style = prefs.style.resolved();
-        if !style.uses_photos() {
+        if !style.uses_photos() && prefs.music.is_empty() {
             prefs.save(&connection.borrow(), terminal);
             if let Some(dialog) = dialog_for_start.upgrade() { dialog.close(); }
-            start_screensaver(&parent, Vec::new(), prefs, style);
+            start_screensaver(&parent, Vec::new(), prefs, style, edge, None);
             return;
         }
         // Off the GTK thread: about 0.5 s for 100,000 photos.
@@ -1268,19 +1477,32 @@ pub fn open(
                 return;
             }
         };
-        notice.set_visible(false);
+        notice.set_text("Listening to the music…");
+        notice.set_visible(!prefs.music.is_empty());
         button.set_sensitive(false);
         let photo_source = photo_source.clone();
         let (exclude_portraits, shuffled) = (prefs.exclude_portraits, prefs.shuffle);
+        let songs = prefs.music.clone();
         let (button, notice) = (button.downgrade(), notice.downgrade());
         let (parent, connection) = (parent.clone(), connection.clone());
         let dialog = dialog_for_start.clone();
         crate::background_job::run(
             move || {
                 let connection = db::open_existing(&database)?;
-                photo_source.slides(&connection, exclude_portraits, shuffled)
+                let slides = if style.uses_photos() {
+                    photo_source.slides(&connection, exclude_portraits, shuffled)?
+                } else {
+                    Vec::new()
+                };
+                // No photos is the problem to tell about first.
+                let music = if songs.is_empty() || (slides.is_empty() && style.uses_photos()) {
+                    None
+                } else {
+                    Some(Soundtrack::prepare(songs)?)
+                };
+                Ok((slides, music))
             },
-            move |slides| {
+            move |show| {
                 // Cancelled meanwhile: nothing starts and nothing is saved.
                 let (Some(dialog), Some(button), Some(notice)) =
                     (dialog.upgrade(), button.upgrade(), notice.upgrade())
@@ -1291,15 +1513,17 @@ pub fn open(
                     return;
                 }
                 button.set_sensitive(true);
-                let problem = match slides {
-                    Ok(slides) if !slides.is_empty() => {
+                let problem = match show {
+                    Ok((slides, music)) if !slides.is_empty() || !style.uses_photos() => {
                         prefs.save(&connection.borrow(), terminal);
                         dialog.close();
-                        start_screensaver(&parent, slides, prefs, style);
+                        start_screensaver(&parent, slides, prefs, style, edge, music);
                         return;
                     }
                     Ok(_) if exclude_portraits => "No landscape or square photos in this collection. Choose another source or turn off Exclude portrait photos.".to_owned(),
                     Ok(_) => "This collection has no photos. Choose another source.".to_owned(),
+                    // The music's own words name the song.
+                    Err(error) if error.starts_with("Could not play") => error,
                     Err(error) => format!("Could not load photos: {error}"),
                 };
                 notice.set_text(&problem);
@@ -1418,27 +1642,49 @@ fn start_decode_worker(
     style: Style,
     mosaic_tiles: usize,
     exclude_portraits: bool,
+    cut: Option<comb::Cut>,
+    local_workers: usize,
     requests: Receiver<usize>,
     results: mpsc::SyncSender<ImageResult>,
     cancelled: Arc<AtomicBool>,
 ) {
+    // How this style shows a decoded photo.
+    let prepare = move |pixels: Pixels| match cut {
+        Some(cut) => cut.cut(pixels),
+        None => Some(matrix::prepare(pixels, style)),
+    };
     let slides = Arc::new(slides);
     let (local_tx, local_rx) = mpsc::channel::<usize>();
     let (remote_tx, remote_rx) = mpsc::channel::<usize>();
 
-    for (receiver, is_remote) in [(local_rx, false), (remote_rx, true)] {
+    // A wave needs a screenful of photos at a time.
+    let local_rx = Arc::new(Mutex::new(local_rx));
+    let remote_rx = Arc::new(Mutex::new(remote_rx));
+    let mut receivers = vec![(Arc::clone(&local_rx), false); local_workers];
+    receivers.push((remote_rx, true));
+    for (receiver, is_remote) in receivers {
         let slides = Arc::clone(&slides);
         let results = results.clone();
         let cancelled = Arc::clone(&cancelled);
         std::thread::spawn(move || {
-            while let Ok(index) = receiver.recv() {
+            loop {
+                let next = receiver
+                    .lock()
+                    .unwrap_or_else(|lock| lock.into_inner())
+                    .recv();
+                let Ok(index) = next else {
+                    break;
+                };
                 if cancelled.load(Ordering::Relaxed) {
                     break;
                 }
                 let Some(photo) = slides.get(index) else {
                     continue;
                 };
-                let dimensions = style.spec().stage.decode_size(mosaic_tiles);
+                let dimensions = match cut {
+                    Some(cut) => cut.decode_size(),
+                    None => style.spec().stage.decode_size(mosaic_tiles),
+                };
                 let started = Instant::now();
                 // Only the original worker may probe a source. In particular,
                 // a local-looking path can itself be a stalled NFS mount.
@@ -1469,7 +1715,7 @@ fn start_decode_worker(
                         pixels: decoded
                             .ok()
                             .and_then(|pixels| accept_orientation(pixels, exclude_portraits))
-                            .map(|pixels| matrix::prepare(pixels, style)),
+                            .and_then(prepare),
                     })
                     .is_err()
                 {
@@ -1509,7 +1755,7 @@ fn start_decode_worker(
                         high_quality: false,
                         pixels: cached
                             .and_then(|pixels| accept_orientation(pixels, exclude_portraits))
-                            .map(|pixels| matrix::prepare(pixels, style)),
+                            .and_then(prepare),
                     })
                     .is_err()
                 {
@@ -1537,8 +1783,14 @@ struct Player {
     style: Style,
     count: usize,
     interval: Duration,
+    /// How long the photo on screen stays: `interval`, or what the music says.
+    hold: Duration,
+    /// The music on this frame; `None` while the clock changes the photos.
+    beat: Option<Moment>,
     movement_speed: f64,
     transition: Duration,
+    /// The user's, while the music sets `transition`.
+    chosen_transition: Option<Duration>,
     switched_at: Instant,
     started: bool,
     paused_at: Option<Instant>,
@@ -1547,6 +1799,12 @@ struct Player {
     previous: Option<usize>,
     slots: Vec<usize>,
     fading_slot: Option<(usize, usize)>,
+    /// When each slot turns in a wave, 0 to 1; empty: one slot at a time.
+    turns: Vec<f64>,
+    /// What every slot showed before the wave that runs now.
+    wave: Vec<usize>,
+    /// How long that wave takes to cross the screen.
+    sweep: Duration,
     changes: usize,
     shuffle_tiles: bool,
     tile_order: Vec<usize>,
@@ -1583,8 +1841,11 @@ impl Player {
             style,
             count,
             interval: Duration::from_secs(seconds as u64),
+            hold: Duration::from_secs(seconds as u64),
+            beat: None,
             movement_speed: 1.0,
             transition: Duration::from_millis(DEFAULT_TRANSITION_MS as u64),
+            chosen_transition: None,
             switched_at: Instant::now(),
             started: false,
             paused_at: None,
@@ -1597,6 +1858,9 @@ impl Player {
             previous: None,
             slots,
             fading_slot: None,
+            turns: Vec::new(),
+            wave: Vec::new(),
+            sweep: Duration::ZERO,
             changes: 0,
             shuffle_tiles,
             tile_order,
@@ -1700,10 +1964,24 @@ impl Player {
                     }
                 }
             }
-            for i in 0..PREFETCH {
+            // The next wave is a screenful: loaded first, it would stop the
+            // opening halfway.
+            if self.opening() {
+                return;
+            }
+            for i in 0..self.turns.len().max(PREFETCH) {
                 self.request((self.next + i) % self.count, tx);
             }
         }
+    }
+    /// Are hexagons that will move in waves still getting their first photo?
+    /// One that is slow to load does not hold up the first wave for ever.
+    fn opening(&self) -> bool {
+        !self.turns.is_empty()
+            && self.changes == 0
+            && self.elapsed() < self.interval
+            && (self.preload_cursor < self.slots.len()
+                || !self.slots.iter().all(|index| self.ready(*index)))
     }
     // Only explicit substitutes can replace an initial tile, and only
     // after that tile has failed both cache and original decoding.
@@ -1768,6 +2046,9 @@ impl Player {
             // must not displace the first 100 photos during mosaic startup.
             self.slots[blank_slot] = result.index;
             self.backfill_pending.remove(&result.index);
+            if result.index == self.next {
+                self.next = (self.next + 1) % self.count;
+            }
         }
         self.order.retain(|index| *index != result.index);
         self.order.push_back(result.index);
@@ -1777,7 +2058,8 @@ impl Player {
         } else if self.style.single_photo() {
             5
         } else {
-            self.slots.len() + PREFETCH + 2
+            // A wave: what was shown, what is, and what comes next.
+            self.slots.len() + 2 * self.turns.len() + PREFETCH + 2
         };
         while self.frames.len() > max_frames {
             let protected = |id: usize| {
@@ -1785,6 +2067,7 @@ impl Player {
                     || self.previous == Some(id)
                     || self.slots.contains(&id)
                     || self.fading_slot.is_some_and(|(_, old)| old == id)
+                    || self.wave.contains(&id)
             };
             let Some(pos) = self.order.iter().position(|id| !protected(*id)) else {
                 break;
@@ -1817,6 +2100,8 @@ impl Player {
         if self.progress() >= 1.0 {
             self.previous = None;
             self.fading_slot = None;
+            self.wave.clear();
+            self.sweep = Duration::ZERO;
         }
         self.prefetch(tx);
         if self.style.single_photo() && !self.started {
@@ -1842,7 +2127,16 @@ impl Player {
             self.switched_at = self.paused_at.unwrap_or_else(Instant::now);
             return;
         }
-        if self.paused_at.is_some() || self.count == 0 || self.elapsed() < self.interval {
+        let due = match self.beat {
+            // A beat that falls in a transition is passed over.
+            Some(beat) => beat.change && self.progress() >= 1.0,
+            None => self.elapsed() >= self.interval,
+        };
+        if self.paused_at.is_some() || self.count == 0 || !due {
+            return;
+        }
+        if !self.turns.is_empty() {
+            self.start_wave(tx);
             return;
         }
         // If every selected photo is already on screen, there is no new image
@@ -1862,8 +2156,7 @@ impl Player {
                     self.previous = Some(self.current);
                     self.current = index;
                     self.next = (index + 1) % self.count;
-                    self.switched_at = Instant::now();
-                    self.changes += 1;
+                    self.switched();
                     break;
                 }
                 if !self.failed.contains(&index) {
@@ -1890,8 +2183,7 @@ impl Player {
                     let former = std::mem::replace(&mut self.slots[slot], index);
                     self.fading_slot = Some((slot, former));
                     self.next = (index + 1) % self.count;
-                    self.switched_at = Instant::now();
-                    self.changes += 1;
+                    self.switched();
                     break;
                 }
                 if !self.failed.contains(&index) {
@@ -1902,6 +2194,73 @@ impl Player {
             }
         }
         self.prefetch(tx);
+    }
+    /// Give every slot its next photo, once all of them are loaded. With few
+    /// photos they move on through the comb.
+    fn start_wave(&mut self, tx: &Sender<usize>) {
+        if self.progress() < 1.0 || self.slots.is_empty() {
+            return;
+        }
+        // All on screen already: one place further, so every slot changes.
+        let from = if self.count - self.failed.len() <= self.slots.len() {
+            self.slots[0] + 1
+        } else {
+            self.next
+        };
+        let coming: Vec<usize> = (from..from + self.count)
+            .map(|index| index % self.count)
+            .filter(|index| !self.failed.contains(index))
+            .take(self.slots.len())
+            .collect();
+        if coming.is_empty() {
+            return;
+        }
+        for index in &coming {
+            self.request(*index, tx);
+        }
+        // A photo that does not come (a share that hangs) stops no wave.
+        let patient = self.elapsed() < self.interval + HQ_PATIENCE;
+        if patient && !coming.iter().all(|index| self.ready(*index)) {
+            return;
+        }
+        let mut changed = false;
+        let former = self.slots.clone();
+        for (slot, shown) in self.slots.iter_mut().enumerate() {
+            let index = coming[slot % coming.len()];
+            if index != *shown && self.frames.contains_key(&index) {
+                *shown = index;
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        self.wave = former;
+        self.next = (coming[coming.len() - 1] + 1) % self.count;
+        self.switched();
+        // Nearly until the next wave, so the comb hardly ever stands still.
+        let free = self.hold.saturating_sub(self.transition).as_secs_f64();
+        self.sweep = Duration::from_secs_f64((free * 0.8).clamp(0.6, 4.0));
+        self.prefetch(tx);
+    }
+    /// How far `slot` has turned in this wave.
+    fn turn(&self, slot: usize) -> f64 {
+        let wait = self.sweep.as_secs_f64() * self.turns.get(slot).copied().unwrap_or(0.0);
+        let turning = self.elapsed().as_secs_f64() - wait;
+        (turning / self.transition.as_secs_f64().max(0.2)).clamp(0.0, 1.0)
+    }
+    /// A photo has just changed.
+    fn switched(&mut self) {
+        self.switched_at = Instant::now();
+        self.changes += 1;
+        self.hold = self.interval;
+        if let Some(beat) = self.beat {
+            self.hold = Duration::from_secs_f64(beat.hold);
+            self.chosen_transition.get_or_insert(self.transition);
+            self.transition = Duration::from_secs_f64(beat.transition);
+        } else if let Some(chosen) = self.chosen_transition {
+            self.transition = chosen;
+        }
     }
     fn elapsed(&self) -> Duration {
         self.paused_at
@@ -1918,7 +2277,8 @@ impl Player {
         }
     }
     fn progress(&self) -> f64 {
-        (self.elapsed().as_secs_f64() / self.transition.as_secs_f64().max(0.2)).clamp(0.0, 1.0)
+        let whole = self.transition.as_secs_f64().max(0.2) + self.sweep.as_secs_f64();
+        (self.elapsed().as_secs_f64() / whole).clamp(0.0, 1.0)
     }
 }
 
@@ -1962,20 +2322,65 @@ fn start_screensaver(
     slides: Vec<Slide>,
     prefs: Preferences,
     style: Style,
+    // The gallery's Honeycomb border and roundness, from Settings.
+    (border, roundness): (u32, u32),
+    music: Option<Soundtrack>,
 ) {
     if slides.is_empty() && style.uses_photos() {
         return;
     }
-    let player = Rc::new(RefCell::new(Player::new(
+    // The monitor that contains PIC's main window.
+    let monitor = parent
+        .native()
+        .and_then(|native| native.surface())
+        .and_then(|surface| gtk::prelude::WidgetExt::display(parent).monitor_at_surface(&surface));
+    let comb = (style == Style::Honeycomb).then(|| {
+        let (width, height) = monitor.as_ref().map_or((1920, 1080), |monitor| {
+            (monitor.geometry().width(), monitor.geometry().height())
+        });
+        // Fewer, larger hexagons for a few photos: some must wait their turn,
+        // or nothing would change.
+        let tiles = prefs.mosaic_tiles.min((slides.len() * 2 / 3).max(1));
+        comb::Comb::fit(f64::from(width), f64::from(height), tiles)
+    });
+    let cut = comb.map(|comb| comb::Cut {
+        tile: comb.tile(),
+        scale: monitor.as_ref().map_or(1, |monitor| monitor.scale_factor()),
+        border,
+        roundness,
+    });
+    let transition = Duration::from_millis(prefs.transition_ms.clamp(200, 3000) as u64);
+    let mut player = Player::new(
         style,
         slides.len(),
         prefs.seconds,
         prefs.shuffle_tiles,
-        prefs.mosaic_tiles,
-    )));
-    player.borrow_mut().transition =
-        Duration::from_millis(prefs.transition_ms.clamp(200, 3000) as u64);
-    player.borrow_mut().movement_speed = prefs.movement_speed.clamp(0.25, 3.0);
+        comb.map_or(prefs.mosaic_tiles, |comb| comb.cells()),
+    );
+    player.transition = transition;
+    player.movement_speed = prefs.movement_speed.clamp(0.25, 3.0);
+    if let Some(comb) = comb {
+        player.tile_order.retain(|slot| comb.seen(*slot));
+        if prefs.honeycomb_wave {
+            player.turns = comb.wave();
+            player.turns.truncate(player.slots.len());
+        }
+    }
+    let conductor = music.as_ref().filter(|_| prefs.follow_music).map(|music| {
+        let to_come = slides.len().saturating_sub(player.slots.len());
+        let pace = if player.turns.is_empty() {
+            Pace::fit(!style.single_photo(), to_come, music.seconds)
+        } else {
+            Pace::waves()
+        };
+        player.interval = Duration::from_secs_f64(pace.typical);
+        player.hold = player.interval;
+        // A cut is there at once; any other change is seen halfway.
+        let halfway = style.single_photo() || prefs.picasa_transition != PicasaTransition::Cut;
+        RefCell::new(Conductor::new(pace, transition.as_secs_f64(), halfway))
+    });
+    let music = music.map(Rc::new);
+    let player = Rc::new(RefCell::new(player));
     // Captions use catalog metadata and path basenames, never original EXIF.
     let captions: Vec<String> = slides.iter().map(|slide| slide.caption.clone()).collect();
     let (request_tx, request_rx) = mpsc::channel::<usize>();
@@ -1992,6 +2397,12 @@ fn start_screensaver(
             style,
             active_mosaic_tiles,
             prefs.exclude_portraits,
+            cut,
+            if prefs.honeycomb_wave && comb.is_some() {
+                4
+            } else {
+                1
+            },
             request_rx,
             result_tx,
             Arc::clone(&cancelled),
@@ -2006,6 +2417,7 @@ fn start_screensaver(
         .decorated(false)
         .build();
     screen.set_application(parent.application().as_ref());
+    screen.set_cursor_from_name(Some("none"));
     gpu::install_css();
     let stage = Rc::new(RefCell::new(gpu::Stage::new(
         style,
@@ -2078,9 +2490,13 @@ fn start_screensaver(
     let keys = gtk::EventControllerKey::new();
     let close_for_keys = request_exit.clone();
     let play_for_keys = Rc::clone(&player);
+    let music_for_keys = music.clone();
     keys.connect_key_pressed(move |_, key, _, _| {
         if key == gtk::gdk::Key::space {
             let paused = play_for_keys.borrow_mut().pause_or_resume();
+            if let Some(music) = &music_for_keys {
+                music.set_paused(paused);
+            }
             if std::env::var_os("PIC_SCREENSAVER_TRACE").is_some() {
                 eprintln!("PIC_SCREEN playback paused={paused}");
             }
@@ -2100,7 +2516,13 @@ fn start_screensaver(
     let origin = Rc::new(RefCell::new(None::<(f64, f64)>));
     let first_frame = Instant::now();
     let close_for_motion = request_exit.clone();
+    let has_music = music.is_some();
     motion.connect_motion(move |_, x, y| {
+        // A show with music plays to people: a knock against the table must
+        // not end it. A key or a click does.
+        if has_music {
+            return;
+        }
         if first_frame.elapsed() < Duration::from_millis(850) {
             *origin.borrow_mut() = Some((x, y));
             return;
@@ -2123,6 +2545,28 @@ fn start_screensaver(
         cancel_on_close.store(true, Ordering::Relaxed);
         glib::Propagation::Proceed
     });
+    if let Some((music, application)) = music.as_ref().zip(parent.application()) {
+        // The display must not go dark in the middle of a song.
+        let awake = application.inhibit(
+            Some(&screen),
+            gtk::ApplicationInhibitFlags::IDLE,
+            Some("Playing photos with music"),
+        );
+        let (starts, ends) = (Rc::downgrade(music), Rc::downgrade(music));
+        screen.connect_map(move |_| {
+            if let Some(music) = starts.upgrade() {
+                music.set_paused(false);
+            }
+        });
+        screen.connect_unmap(move |_| {
+            if let Some(music) = ends.upgrade() {
+                music.stop();
+            }
+            if awake != 0 {
+                application.uninhibit(awake);
+            }
+        });
+    }
     let weak_screen = screen.downgrade();
     let caption_last = Cell::new(None::<usize>);
     let last_clock_minute = Cell::new(
@@ -2153,6 +2597,16 @@ fn start_screensaver(
                     Ok(result) => player.receive(result),
                     Err(_) => break,
                 }
+            }
+            if let Some((music, conductor)) = music.as_ref().zip(conductor.as_ref()) {
+                let mut conductor = conductor.borrow_mut();
+                while let Some((song, rhythm)) = music.heard() {
+                    conductor.learn(song, rhythm);
+                }
+                // Without music the clock goes on by itself.
+                player.beat = music
+                    .position()
+                    .and_then(|(song, at)| conductor.now(song, at, player.changes));
             }
             player.update(&request_tx);
             stage.borrow_mut().sync(&player, frame_clock.frame_time());
@@ -2188,14 +2642,10 @@ fn start_screensaver(
         }
         glib::ControlFlow::Continue
     });
-    // Fullscreen the same monitor that contains PIC's main window. Without
+    // Fullscreen that same monitor. Without
     // an explicit output, compositors may place the independent window on a
     // different monitor when multiple displays are connected.
-    if let Some(monitor) = parent
-        .native()
-        .and_then(|native| native.surface())
-        .and_then(|surface| gtk::prelude::WidgetExt::display(parent).monitor_at_surface(&surface))
-    {
+    if let Some(monitor) = monitor {
         screen.fullscreen_on_monitor(&monitor);
     } else {
         screen.fullscreen();
@@ -2313,6 +2763,9 @@ mod tests {
             clock: true,
             background_colour: None,
             exclude_portraits: true,
+            music: vec!["/music/1 Arrival.mp3".into(), "/music/2 Ave.flac".into()],
+            follow_music: false,
+            honeycomb_wave: true,
         };
         prefs.save(&connection, false);
         let restored = Preferences::load(&connection, false);
@@ -2328,6 +2781,9 @@ mod tests {
         assert!(restored.captions);
         assert!(restored.clock);
         assert!(restored.exclude_portraits);
+        assert_eq!(restored.music, prefs.music);
+        assert!(!restored.follow_music);
+        assert!(restored.honeycomb_wave);
         let another = Preferences {
             clock: false,
             style: Style::Fade,
@@ -2757,7 +3213,7 @@ mod tests {
     fn style_picker_shows_both_matrix_thumbnails_in_every_theme() {
         libadwaita::init().unwrap();
         let (picker, selected) = style_picker(Style::Mosaic, |_| {});
-        for (column, style) in [(2, Style::MatrixRain), (3, Style::MatrixKenBurns)] {
+        for (column, style) in [(1, Style::MatrixRain), (2, Style::MatrixKenBurns)] {
             let button = picker
                 .child_at(column, 2)
                 .unwrap()
@@ -3060,6 +3516,145 @@ mod tests {
         let progress = player.progress();
         assert!((0.45..0.55).contains(&progress));
         assert!(player.elapsed() < player.interval);
+    }
+
+    fn wave_player(count: usize) -> Player {
+        let mut player = Player::new(Style::Honeycomb, count, 3, false, 4);
+        player.turns = vec![1.0, 0.0, 1.0, 0.0];
+        player
+    }
+
+    #[test]
+    fn a_wave_waits_for_all_its_photos_and_then_changes_every_hexagon() {
+        let (tx, _rx) = mpsc::channel();
+        let mut player = wave_player(12);
+        for index in 0..7 {
+            load_cinema_test_frame(&mut player, index);
+        }
+        player.switched_at = Instant::now() - Duration::from_secs(4);
+        player.update(&tx);
+        assert_eq!(player.slots, [0, 1, 2, 3], "photo 7 is not loaded");
+        load_cinema_test_frame(&mut player, 7);
+        player.update(&tx);
+        assert_eq!(player.slots, [0, 1, 2, 3], "only its preview is");
+        player.receive(original(7, true));
+        player.update(&tx);
+        assert_eq!(player.slots, [4, 5, 6, 7]);
+        assert_eq!(player.wave, [0, 1, 2, 3]);
+        // The right side turns while the left still waits; then all is done.
+        player.switched_at = Instant::now() - Duration::from_millis(700);
+        assert!(player.turn(1) > 0.5 && player.turn(0) == 0.0);
+        player.switched_at = Instant::now() - Duration::from_millis(2900);
+        assert_eq!((player.turn(1), player.turn(0)), (1.0, 1.0));
+        player.update(&tx);
+        assert!(player.wave.is_empty());
+        assert_eq!(player.changes, 1);
+    }
+
+    #[test]
+    fn waves_go_on_when_bad_photos_leave_just_enough() {
+        let (tx, _rx) = mpsc::channel();
+        let mut player = wave_player(6);
+        for index in 0..4 {
+            load_cinema_test_frame(&mut player, index);
+        }
+        player.failed.extend([4, 5]);
+        for shown in [[1, 2, 3, 0], [2, 3, 0, 1], [3, 0, 1, 2]] {
+            player.switched_at = Instant::now() - Duration::from_secs(4);
+            player.update(&tx);
+            assert_eq!(player.slots, shown);
+        }
+    }
+
+    #[test]
+    fn the_opening_loads_before_the_first_wave() {
+        let (tx, rx) = mpsc::channel();
+        let mut player = Player::new(Style::Honeycomb, 200, 3, false, 60);
+        player.turns = vec![0.0; 60];
+        for _ in 0..4 {
+            player.update(&tx);
+        }
+        assert!(rx.try_iter().eq(0..60), "nothing of the next wave yet");
+        for index in (0..60).filter(|index| *index != 7) {
+            player.receive(original(index, true));
+        }
+        // A bad photo: its stand-in also comes before the next wave.
+        player.receive(original(7, false));
+        player.update(&tx);
+        assert!(rx.try_iter().eq([60]));
+        player.receive(original(60, true));
+        player.update(&tx);
+        assert_eq!(player.slots[7], 60);
+        assert!(rx.try_iter().eq(61..121));
+    }
+
+    fn original(index: usize, readable: bool) -> ImageResult {
+        ImageResult {
+            index,
+            high_quality: true,
+            pixels: readable.then(|| Pixels {
+                width: 1,
+                height: 1,
+                data: vec![255; 4],
+            }),
+        }
+    }
+
+    #[test]
+    fn a_wave_passes_over_bad_photos_and_moves_a_few_photos_on() {
+        let (tx, _rx) = mpsc::channel();
+        for (count, failed, shown) in [(12, Some(5), [4, 6, 7, 8]), (3, None, [1, 2, 0, 1])] {
+            let mut player = wave_player(count);
+            for index in (0..count).filter(|index| Some(*index) != failed) {
+                load_cinema_test_frame(&mut player, index);
+            }
+            player.failed.extend(failed);
+            player.switched_at = Instant::now() - Duration::from_secs(4);
+            player.update(&tx);
+            assert_eq!(player.slots, shown);
+        }
+    }
+
+    /// With music the clock does not change photos, the beat does; the photo
+    /// then stays and appears for as long as the music says.
+    #[test]
+    fn with_music_photos_change_on_the_beat_and_not_by_the_clock() {
+        let (tx, _rx) = mpsc::channel();
+        let mut player = Player::new(Style::IPhoto, 3, 3, false, 6);
+        for index in 0..3 {
+            load_cinema_test_frame(&mut player, index);
+        }
+        player.update(&tx);
+        player.switched_at = Instant::now() - Duration::from_secs(20);
+        let quiet = Moment {
+            change: false,
+            hold: 5.0,
+            transition: 0.5,
+            flow: 1.0,
+        };
+        player.beat = Some(quiet);
+        player.update(&tx);
+        assert_eq!(player.changes, 0);
+        player.beat = Some(Moment {
+            change: true,
+            ..quiet
+        });
+        player.update(&tx);
+        assert_eq!((player.changes, player.current), (1, 1));
+        assert_eq!(player.hold, Duration::from_secs(5));
+        assert_eq!(player.transition, Duration::from_millis(500));
+        // Another beat while that photo is still appearing.
+        player.update(&tx);
+        assert_eq!(player.changes, 1);
+        // The music is gone: the clock and the user's own transition again.
+        player.beat = None;
+        player.switched_at = Instant::now() - Duration::from_secs(4);
+        player.update(&tx);
+        assert_eq!((player.changes, player.hold), (2, player.interval));
+        assert_eq!(
+            player.transition,
+            Duration::from_millis(DEFAULT_TRANSITION_MS as u64)
+        );
     }
 
     #[test]

@@ -477,6 +477,12 @@ fn photo_aspect(player: &Player, index: usize) -> f64 {
 
 pub(super) struct Stage {
     pub root: gtk::Fixed,
+    /// Where the tiles are: the root itself, or for Honeycomb what is inside
+    /// `window`.
+    field: gtk::Fixed,
+    /// Hexagons run off the screen. A `GtkFixed` asks for room for all it
+    /// holds, which would make the full screen grow; this one never does.
+    window: Option<gtk::ScrolledWindow>,
     style: Style,
     transition: PicasaTransition,
     tiles: Vec<Tile>,
@@ -489,9 +495,13 @@ pub(super) struct Stage {
     traced_change: Option<usize>,
     traced_settle: Option<usize>,
     last_tick: Option<Instant>,
+    /// The last frame, and the time of everything that floats: it runs faster
+    /// and slower with the music.
+    flow_time: Option<(i64, i64)>,
     synced_revision: Option<u64>,
     synced_geometry: Option<(i32, i32, usize)>,
     active_tile: Option<usize>,
+    in_wave: bool,
     synced_change: Option<usize>,
 }
 impl Stage {
@@ -551,12 +561,28 @@ impl Stage {
         } else {
             count
         };
+        let window = (style == Style::Honeycomb).then(|| {
+            let window = gtk::ScrolledWindow::new();
+            window.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+            window.set_can_target(false);
+            window.set_child(Some(&gtk::Fixed::new()));
+            root.put(&window, 0.0, 0.0);
+            window
+        });
+        let field = window
+            .as_ref()
+            .and_then(|window| window.child())
+            .and_then(|viewport| viewport.first_child())
+            .and_downcast::<gtk::Fixed>()
+            .unwrap_or_else(|| root.clone());
         let trace = std::env::var("PIC_SCREENSAVER_TRACE").is_ok_and(|v| v == "1");
         if trace {
             eprintln!("PIC_SCREEN init style={style:?} transition={transition:?} count={count}");
         }
         Self {
             root,
+            field,
+            window,
             style,
             transition,
             tiles: Vec::new(),
@@ -569,9 +595,11 @@ impl Stage {
             traced_change: None,
             traced_settle: None,
             last_tick: None,
+            flow_time: None,
             synced_revision: None,
             synced_geometry: None,
             active_tile: None,
+            in_wave: false,
             synced_change: None,
         }
     }
@@ -581,8 +609,20 @@ impl Stage {
             return;
         }
         let tile = Tile::new(true);
-        self.root.put(&tile.frame, 0.0, 0.0);
+        if self.style == Style::Honeycomb {
+            tile.frame.add_css_class("screensaver-hexagon");
+        }
+        self.field.put(&tile.frame, 0.0, 0.0);
         self.tiles.push(tile);
+    }
+    fn flow(&mut self, player: &Player, frame_time: i64) -> i64 {
+        let speed = player.beat.map_or(1.0, |beat| beat.flow);
+        let flowing = match self.flow_time {
+            Some((last, flowing)) => flowing + ((frame_time - last) as f64 * speed) as i64,
+            None => frame_time,
+        };
+        self.flow_time = Some((frame_time, flowing));
+        flowing
     }
     pub fn sync(&mut self, player: &Player, frame_time: i64) {
         if self.trace {
@@ -622,12 +662,18 @@ impl Stage {
         if w < 2.0 || h < 2.0 {
             return;
         }
+        let flowing = self.flow(player, frame_time);
         if let Some(cinema) = self.cinema.as_mut() {
             cinema.sync(
                 player,
                 w,
                 h,
-                frame_time,
+                // The camera follows the photo's own time, the rain the flow.
+                if self.style == Style::MatrixRain {
+                    flowing
+                } else {
+                    frame_time
+                },
                 matches!(self.style, Style::IPhoto | Style::MatrixKenBurns),
             );
             return;
@@ -637,12 +683,15 @@ impl Stage {
             return;
         }
         if let Some(pile) = self.pile.as_mut() {
-            pile.sync(player, w, h, frame_time);
+            pile.sync(player, w, h, flowing);
             return;
         }
         if let Some(flying) = self.flying.as_mut() {
-            flying.sync(player, w, h, frame_time);
+            flying.sync(player, w, h, flowing);
             return;
+        }
+        if let Some(window) = &self.window {
+            window.set_size_request(w as i32, h as i32);
         }
         let pending = self.desired_tiles.saturating_sub(self.tiles.len());
         for _ in 0..pending.min(48) {
@@ -655,8 +704,16 @@ impl Stage {
             || self.synced_geometry != Some(geometry);
         let active_tile = player.fading_slot.map(|(slot, _)| slot);
         let previous_active = self.active_tile;
+        // In a wave every tile moves; one more pass afterwards settles them.
+        let wave = !player.wave.is_empty();
+        let in_wave = std::mem::replace(&mut self.in_wave, wave) || wave;
         let change_pending = self.synced_change != Some(player.changes);
-        if !full_refresh && !change_pending && active_tile.is_none() && previous_active.is_none() {
+        if !full_refresh
+            && !change_pending
+            && !in_wave
+            && active_tile.is_none()
+            && previous_active.is_none()
+        {
             return;
         }
         self.synced_revision = Some(player.next_revision);
@@ -673,15 +730,30 @@ impl Stage {
         } else {
             None
         };
+        // The player has exactly the comb's hexagons, so this is the same comb.
+        let comb = (full_refresh && self.style == Style::Honeycomb)
+            .then(|| comb::Comb::fit(w, h, tile_count));
         for (slot, tile) in self.tiles.iter_mut().enumerate() {
-            if !full_refresh && active_tile != Some(slot) && previous_active != Some(slot) {
+            if !full_refresh
+                && !in_wave
+                && active_tile != Some(slot)
+                && previous_active != Some(slot)
+            {
                 continue; // Only the changing tile needs an opacity update.
             }
             let Some(&new_id) = player.slots.get(slot) else {
                 continue;
             };
             if full_refresh {
-                let (x, y, tile_w, tile_h) = if let Some(grid) = square_grid {
+                let (x, y, tile_w, tile_h) = if let Some(comb) = comb {
+                    let place = comb.place(slot);
+                    tile.frame.set_visible(place.is_some());
+                    let Some((x, y)) = place else {
+                        continue;
+                    };
+                    let (width, height) = comb.tile();
+                    (x, y, f64::from(width), f64::from(height))
+                } else if let Some(grid) = square_grid {
                     let (x, y) = grid.position(slot, tile_count);
                     (x, y, grid.side, grid.side)
                 } else if let Some(grid) = changing_grid {
@@ -695,10 +767,21 @@ impl Stage {
                 if tile.frame.width_request() != iw || tile.frame.height_request() != ih {
                     tile.frame.set_size_request(iw, ih);
                 }
-                let (old_x, old_y) = self.root.child_position(&tile.frame);
+                let (old_x, old_y) = self.field.child_position(&tile.frame);
                 if (old_x - x).abs() > 0.25 || (old_y - y).abs() > 0.25 {
-                    self.root.move_(&tile.frame, x, y);
+                    self.field.move_(&tile.frame, x, y);
                 }
+            }
+            if let Some(&former) = player.wave.get(slot) {
+                match player.turn(slot) {
+                    turn if turn > 0.0 => {
+                        let fade = smootherstep(turn);
+                        tile.sync(new_id, Some(former), fade, player, self.transition);
+                    }
+                    // Its turn is still to come.
+                    _ => tile.sync(former, None, 1.0, player, self.transition),
+                }
+                continue;
             }
             let old = player
                 .fading_slot
@@ -716,6 +799,7 @@ pub(super) fn install_css() {
           .screensaver-stage { background-color: #090b10; }
           .screensaver-cinema-frame { background-color: #090b10; }
           .screensaver-card { background-color: #171b21; }
+          .screensaver-card.screensaver-hexagon { background-color: transparent; }
           .screensaver-caption {
             background-color: rgba(0,0,0,0.64);
             color: white;

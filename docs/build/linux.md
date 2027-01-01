@@ -192,7 +192,7 @@ If it needs a host library the script does not know, the script stops; add the
 Debian and Arch package names to `HOST_LIBRARIES` in the script.
 
 Libraries that are opened only at run time (libGL, libEGL, libGLESv2,
-libfontconfig) cannot be found that way and are listed in the script by hand,
+libfontconfig, libpulse-simple) cannot be found that way and are listed in the script by hand,
 as is `gsettings-desktop-schemas`, which GTK needs for the text size on
 Wayland.
 

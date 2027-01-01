@@ -36,6 +36,8 @@ turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake"] 
 walkdir = "2"
 gl = "0.14"
 libloading = "0.8"
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "alac", "isomp4", "flac", "ogg", "vorbis", "wav", "pcm", "aiff", "id3v2", "opt-simd-sse", "opt-simd-avx"] }
+rustfft = "6"
 
 [patch.crates-io]
 rawler = { path = "third-party/rawler" }

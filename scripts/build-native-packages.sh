@@ -134,16 +134,19 @@ libexpat.so.1 libexpat1 expat
 libgpg-error.so.0 libgpg-error0 libgpg-error
 libp11-kit.so.0 libp11-kit0 libp11-kit
 libasound.so.2 libasound2t64 alsa-lib
+libpulse-simple.so.0 libpulse0 libpulse
 "
 
 mapfile -d '' elf_files < <(find "$APPDIR/usr" -type f -print0)
 dynamic="$(readelf -dW "${elf_files[@]}" 2>/dev/null || true)"
 bundled="$(find "$APPDIR/usr/lib" -printf '%f\n')"
 # These are opened at run time and never appear as NEEDED. With libEGL but
-# without libGLESv2, PIC stops at startup.
+# without libGLESv2, PIC stops at startup. libpulse-simple plays the
+# screensaver's music.
 needed="$(
     { sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<<"$dynamic"
-      printf '%s\n' libGL.so.1 libEGL.so.1 libGLESv2.so.2 libfontconfig.so.1; } | sort -u |
+      printf '%s\n' libGL.so.1 libEGL.so.1 libGLESv2.so.2 libfontconfig.so.1 \
+          libpulse-simple.so.0; } | sort -u |
         grep -vxFf <(printf '%s\n' "$bundled")
 )"
 glibc="$({ readelf -VW "${elf_files[@]}" 2>/dev/null || true; } | grep -oE 'GLIBC_[0-9]+\.[0-9]+' |

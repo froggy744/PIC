@@ -499,6 +499,15 @@ Review: `mattpocock-skills:improve-codebase-architecture` on `src/collage/` (rep
 | 76 | Collage photo source: aspect and visual weight as plain values, computed once off the GTK thread | Worth exploring | merged 2026-12-11 (scope cut after measuring) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/editor.rs` |
 | 77 | One collage settings value; the draft is settings + arrangement, one serialiser, one `saved_photo_id` owner | Speculative | merged 2026-12-11 (narrowed) | `refactor/collage-architecture` | `src/collage/model.rs`, `src/collage/mod.rs`, `src/collage/editor.rs`, `src/db/history.rs` |
 
+## Screensaver music and Honeycomb, #332 (2027-01-01)
+
+- **Honeycomb** (`screensaver/comb.rs`): hexagons to the screen's edges, cut to pixels in the decode worker, so the ordinary tiles turn, fade or cut them. They are in a clipped `ScrolledWindow`: in a plain `GtkFixed` the ones past the edge made the full screen grow for ever.
+- **Flow from top right** (`Player::start_wave`, `Comb::wave`): all hexagons turn in a wave to the bottom left (owner: first right to left, then the corner). A wave waits until all its photos are loaded. `Pace::waves`: only the music sets the pace; spread over the song the first wave came after 7 s and the owner saw a still comb. The opening loads before the first wave (`Player::opening`), or it stops after 24 hexagons.
+- **Music** (`soundtrack.rs`, `rhythm.rs`): `symphonia` decodes (no Opus), `rustfft` finds the beat, `libpulse-simple` plays and is opened at run time, so PIC starts without it. If the sound goes away and does not come back, the clock changes the photos.
+- **With music** the mouse does not end the show (a key or click does) and the display stays awake. The pointer is hidden in every screensaver.
+- **Accepted limits:** captions and Shuffle tiles are off during waves; songs play in name order; the pace of single photos follows each song's own calm and lively parts, and its tempo only when the photos do not fit the length of the music.
+- **Checked:** full suite once (1,817 passed after one test was corrected), 117 screensaver tests after the review fixes, 8 of the 9 display tests (Cover Flow is a known failure), and the show on a private display with a private sound server, also with the sound cut off halfway. **Not checked:** sound in the AppImage and Flatpak, native packages with the new `libpulse-simple` dependency, 4K screens, and styles other than Honeycomb and Ken Burns with music.
+
 ## Mouse over photos (2026-12-30)
 
 On `main` as `8e4bb21f`, `bf1970de`, `3f71ec73` and the follow-up commit of the same day. Asked for by the owner step by step; no candidate number.

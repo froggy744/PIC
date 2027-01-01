@@ -13,7 +13,7 @@ use super::{DEFAULT_MOSAIC_TILES, FLY_MAX_SLOTS, MAX_WALL_TILES, PRINT_MAX_SLOTS
 /// The family of renderer a style plays on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
-    /// A wall of square tiles (Mosaic, Changing Grid).
+    /// A wall of tiles (Mosaic, Changing Grid, Honeycomb).
     Wall,
     /// Prints painted on one canvas (Picture Pile, Floating Prints, Photo Drift).
     Prints,
@@ -54,6 +54,7 @@ pub(super) struct StyleSpec {
 pub(super) enum Style {
     Mosaic,
     Grid,
+    Honeycomb,
     PicturePile,
     Floating,
     IPhoto,
@@ -67,9 +68,10 @@ pub(super) enum Style {
 }
 
 impl Style {
-    pub(super) const CHOICES: [Self; 12] = [
+    pub(super) const CHOICES: [Self; 13] = [
         Self::Mosaic,
         Self::Grid,
+        Self::Honeycomb,
         Self::PicturePile,
         Self::Floating,
         Self::IPhoto,
@@ -142,6 +144,7 @@ impl Style {
         let (key, label, subtitle, stage, default_tiles, background) = match self {
             Self::Mosaic => ("mosaic", "Mosaic", "Square photo tiles", Stage::Wall, DEFAULT_MOSAIC_TILES, DARK),
             Self::Grid => ("grid", "Changing Grid", "Full-screen tiled gallery", Stage::Wall, DEFAULT_MOSAIC_TILES, DARK),
+            Self::Honeycomb => ("honeycomb", "Honeycomb", "Hexagon photos, edge to edge", Stage::Wall, 24, DARK),
             Self::PicturePile => ("pile", "Picture Pile", "Layered scrapbook photographs", Stage::Prints, DEFAULT_MOSAIC_TILES, DARK),
             Self::Floating => ("floating", "Floating Prints", "Scattered framed pictures", Stage::Prints, 12, DARK),
             Self::IPhoto => ("iphoto", "Ken Burns", "Cinematic pan and zoom", Stage::Cinema, DEFAULT_MOSAIC_TILES, DARK),
@@ -239,6 +242,7 @@ mod tests {
     const SPECS: &[(Style, &str, &str, Stage, usize, Background, bool, bool)] = &[
         (Style::Mosaic, "mosaic", "Mosaic", Stage::Wall, 6, DEFAULT_BACKGROUND, true, false),
         (Style::Grid, "grid", "Changing Grid", Stage::Wall, 6, DEFAULT_BACKGROUND, true, false),
+        (Style::Honeycomb, "honeycomb", "Honeycomb", Stage::Wall, 24, DEFAULT_BACKGROUND, true, false),
         (Style::PicturePile, "pile", "Picture Pile", Stage::Prints, 6, DEFAULT_BACKGROUND, true, false),
         (Style::Floating, "floating", "Floating Prints", Stage::Prints, 12, DEFAULT_BACKGROUND, true, false),
         (Style::IPhoto, "iphoto", "Ken Burns", Stage::Cinema, 6, DEFAULT_BACKGROUND, true, false),

@@ -1557,6 +1557,7 @@ EOF_TEST_INSTALLER
     "--share=ipc",
     "--socket=wayland",
     "--socket=fallback-x11",
+    "--socket=pulseaudio",
     "--device=dri",
 "--share=network",
 "--filesystem=host",

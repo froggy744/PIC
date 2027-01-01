@@ -12,6 +12,9 @@ struct Photo {
     texture: gdk::Texture,
     upgrade: Option<(gdk::Texture, f64)>,
     born: f64,
+    /// Its own, as the music gives every photo another time.
+    duration: f64,
+    transition: f64,
 }
 
 #[derive(Default)]
@@ -21,7 +24,6 @@ struct Scene {
     outgoing: Option<Photo>,
     clock: f64,
     last_frame: Option<i64>,
-    duration: f64,
     transition: f64,
     ken: bool,
     matrix: bool,
@@ -99,7 +101,7 @@ fn paint(snapshot: &gtk::Snapshot, photo: &Photo, scene: &Scene, w: f64, h: f64)
     let (scale, x, y) = if scene.ken {
         cinematic_motion(
             photo.id,
-            camera_fraction(scene.clock - photo.born, scene.duration, scene.transition),
+            camera_fraction(scene.clock - photo.born, photo.duration, photo.transition),
         )
     } else {
         (1.0, 0.0, 0.0)
@@ -189,7 +191,6 @@ impl Scene {
         if player.paused_at.is_none() {
             self.clock += dt;
         }
-        self.duration = player.interval.as_secs_f64();
         self.transition = player.transition.as_secs_f64().max(0.2);
         self.ken = ken;
         self.matrix = player.style.matrix();
@@ -204,6 +205,8 @@ impl Scene {
                     texture: surface.texture.clone(),
                     upgrade: None,
                     born: clock,
+                    duration: player.hold.as_secs_f64(),
+                    transition: self.transition,
                 });
             } else if let Some(photo) = self.current.as_mut() {
                 if photo.revision != surface.revision {

@@ -26,6 +26,9 @@ Domain terms used in code, docs and reviews. Use these names exactly; code paths
 | **Frame watch** | A check that must see every frame for as long as its widget lives (toolbar fitting, resize, thumbnail repair), and rests while nothing moves. An animation that ends is not one. Code: `src/frame_watch.rs`. |
 | **Screensaver style spec** | Everything PIC knows about one screensaver style, in one row: saved key, label, subtitle, stage, default tiles, background, photo and Terminal-only flags. Code: `Style::spec` (`screensaver/style.rs`). |
 | **Screensaver stage** | The renderer family a style plays on (`Wall`, `Prints`, `Flying`, `CoverFlow`, `Cinema`); it sets the Settings tile limit, the player's slots and the decode size. Code: `Stage`. |
+| **Soundtrack** | The songs a screensaver plays in turn, over and over. It knows where the music is, as one hears it. Code: `Soundtrack` (`screensaver/soundtrack.rs`). |
+| **Rhythm** | What the screensaver hears in one song: its beats, and how lively it is at every moment against the rest of that song. Code: `Rhythm` (`screensaver/rhythm.rs`). |
+| **Conductor** | Turns where the music is into photo changes: on strong beats, more often in lively parts. A photo that is not loaded in time waits for the next beat. Without music, or in a song without a beat, the clock changes the photos. Code: `Conductor` (`screensaver/rhythm.rs`). |
 | **Recipe** | `EditRecipe`: the non-destructive edit description applied at display and export time. Originals are never modified. |
 | **Sidebar mode** | Which left navigation the user chose: the **full sidebar** inside the split view, or the **compact rail**. Persisted as `compact-sidebar-enabled`. Code: `SidebarMode`. |
 | **Compact rail** | The narrow icon navigation (44-300 px) beside the split view, in its own dock. Labels appear from 90 px. |

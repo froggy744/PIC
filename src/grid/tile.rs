@@ -83,6 +83,47 @@ pub(crate) fn hexagon_mask(
     })
 }
 
+/// A photo cut to such a hexagon for good, `scale` pixels to the logical one:
+/// the middle of the photo, with the gallery's `border` left out. For photos
+/// that move as a whole (the screensaver); any thread.
+pub(crate) fn cut_hexagon(
+    photo: &image::RgbaImage,
+    size: (u32, u32),
+    scale: u32,
+    border: u32,
+    roundness: u32,
+) -> Option<image::RgbaImage> {
+    let (width, height) = (size.0.checked_mul(scale)?, size.1.checked_mul(scale)?);
+    if width == 0 || height == 0 || photo.width() == 0 || photo.height() == 0 {
+        return None;
+    }
+    // The largest part of the photo with the hexagon's proportions.
+    let fit = (f64::from(photo.width()) / f64::from(width))
+        .min(f64::from(photo.height()) / f64::from(height));
+    let part = |edge: u32, whole: u32| ((f64::from(edge) * fit).round() as u32).clamp(1, whole);
+    let (w, h) = (part(width, photo.width()), part(height, photo.height()));
+    let (x, y) = ((photo.width() - w) / 2, (photo.height() - h) / 2);
+    let middle = image::imageops::crop_imm(photo, x, y, w, h).to_image();
+    let shown = image::imageops::resize(
+        &middle,
+        width,
+        height,
+        image::imageops::FilterType::CatmullRom,
+    );
+    honeycomb_raster::rasterize_hex_cover(
+        shown.as_raw(),
+        width,
+        height,
+        size.0,
+        size.1,
+        scale,
+        honeycomb::HexEdge {
+            separator: border,
+            roundness,
+        },
+    )
+}
+
 /// Whether the point is on such a photo.
 pub(crate) fn on_hexagon(size: (i32, i32), roundness: u32, x: f64, y: f64) -> bool {
     honeycomb::contains(f64::from(size.0), f64::from(size.1), roundness, x, y)

@@ -61,14 +61,21 @@ impl Package {
         }
     }
 
-    /// The release files this package is updated from.
-    fn files(self) -> &'static [&'static str] {
+    /// How the names end of the release files this package is updated from,
+    /// on the processor `arch`.
+    fn files(self, arch: &str) -> Vec<String> {
         match self {
-            Self::AppImage => &[".AppImage"],
-            Self::Flatpak => &[".flatpak"],
+            Self::AppImage => vec![format!("{arch}.AppImage")],
+            Self::Flatpak => vec![format!("{arch}.flatpak")],
+            // ARM64 has only a .deb (scripts/build-arm64-deb.sh).
+            Self::System if arch == "aarch64" => vec!["_arm64.deb".into()],
             // Uploaded together; PIC does not need to know which one it is.
-            Self::System => &[".deb", ".rpm", ".pkg.tar.zst"],
-            Self::Source => &[],
+            Self::System => vec![
+                "_amd64.deb".into(),
+                format!("{arch}.rpm"),
+                format!("{arch}.pkg.tar.zst"),
+            ],
+            Self::Source => Vec::new(),
         }
     }
 
@@ -137,6 +144,8 @@ impl Default for Saved {
 pub(crate) struct UpdateCheck {
     file: Option<PathBuf>,
     package: Package,
+    /// The processor this copy was built for, as Rust names it.
+    arch: &'static str,
     version: String,
     saved: Saved,
 }
@@ -153,6 +162,7 @@ impl UpdateCheck {
         Self {
             file,
             package,
+            arch: std::env::consts::ARCH,
             version: version.into(),
             saved,
         }
@@ -195,7 +205,7 @@ impl UpdateCheck {
         let version = release.tag.trim_start_matches(['v', 'V']).to_owned();
         let ready = self
             .package
-            .files()
+            .files(self.arch)
             .iter()
             .all(|ending| release.files.iter().any(|file| file.ends_with(ending)));
         if ready {
@@ -335,7 +345,10 @@ mod tests {
     }
 
     fn check(package: Package, version: &str) -> UpdateCheck {
-        UpdateCheck::open(None, package, version)
+        UpdateCheck {
+            arch: "x86_64",
+            ..UpdateCheck::open(None, package, version)
+        }
     }
 
     /// What an AppImage of `version` says when `tag` is the latest release.
@@ -391,6 +404,40 @@ mod tests {
         }
     }
 
+    /// The names as they are uploaded, with an ARM64 .deb beside them.
+    #[test]
+    fn a_file_for_another_processor_does_not_count() {
+        const INTEL: [&str; 5] = [
+            "PIC-1.11.0-15d935ea8c-x86_64.AppImage",
+            "PIC-1.11.0-15d935ea8c-x86_64.flatpak",
+            "pic-rs-1.11.0-1-x86_64.pkg.tar.zst",
+            "pic-rs-1.11.0-1.x86_64.rpm",
+            "pic-rs_1.11.0-1_amd64.deb",
+        ];
+        const ARM: &str = "pic-rs_1.11.0-1_arm64.deb";
+        let announced = |arch, package, files: &[&str]| {
+            let mut check = UpdateCheck {
+                arch,
+                ..check(package, "1.10.0")
+            };
+            check.record(NOW, release("v1.11.0", files));
+            matches!(check.status(), Status::Available { .. })
+        };
+        let both = [&INTEL[..], &[ARM]].concat();
+        let arm_first = [&INTEL[..4], &[ARM]].concat();
+
+        assert!(!announced("aarch64", Package::System, &INTEL));
+        assert!(announced("aarch64", Package::System, &both));
+        assert!(!announced("aarch64", Package::AppImage, &both));
+        assert!(!announced("aarch64", Package::Flatpak, &both));
+
+        assert!(!announced("x86_64", Package::System, &arm_first));
+        for package in [Package::System, Package::AppImage, Package::Flatpak] {
+            assert!(announced("x86_64", package, &INTEL), "{package:?}");
+            assert!(announced("x86_64", package, &both), "{package:?}");
+        }
+    }
+
     #[test]
     fn it_asks_once_a_day_and_never_when_turned_off_or_built_from_source() {
         let mut check = check(Package::Flatpak, "1.0.8");
@@ -411,7 +458,8 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("pic-update-check-{}", std::process::id()));
         let file = folder.join("updates.json");
         let open = |version| UpdateCheck::open(Some(file.clone()), Package::AppImage, version);
-        let files = ["PIC.AppImage"];
+        let file_name = format!("PIC-{}.AppImage", std::env::consts::ARCH);
+        let files = [file_name.as_str()];
 
         let mut first = open("1.0.8");
         assert!(first.automatic() && !first.unseen());

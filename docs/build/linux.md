@@ -258,8 +258,9 @@ loads the bundled library. Both are harmless.
 
 Cross-compiles the last commit on an x86_64 computer, in a throwaway Debian 13
 container (`podman`, no sudo). Unlike the amd64 package it uses the system's own
-GTK and libadwaita, so it needs Debian 13 or newer and does not install on
-Ubuntu 24.04. See #334.
+GTK and libadwaita, and is tested on Debian 13 only. Ubuntu 24.04 ARM64 has
+every library it asks for, so it should install there too; PIC has not been
+tried there. See #334.
 
 ## Other package tools
 

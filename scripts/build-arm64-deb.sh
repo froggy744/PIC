@@ -3,8 +3,8 @@
 # Cross-compiles the last commit in a throwaway Debian 13 container (rootless
 # podman); nothing is emulated and nothing is installed on this computer.
 # Unlike the amd64 .deb, which carries Ubuntu's GTK from the AppImage, this one
-# uses Debian 13's own GTK and libadwaita, so it is small but does not install
-# on Ubuntu 24.04.
+# uses the system's own GTK and libadwaita, so it is small. Tested on Debian 13
+# only.
 set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"

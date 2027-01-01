@@ -32,7 +32,7 @@ Network path: `network_picker` (UI) -> `network_shares` -> `smb_transport` / `pr
 | `src/network_picker.rs` | Direct-share import picker UI (Linux-only, `#[cfg(target_os = "linux")]`). **With:** `network_shares` |
 | `src/network_shares.rs` | Userspace SMB+NFS facade (`visit_scan`, `Entry`); no kernel/GIO mounts. (Linux-only.) **With:** `smb_transport`, `private_smb`, `private_nfs` |
 | `src/private_nfs.rs` | Rust side of the userspace NFS client (dlopen libnfs). (Linux-only.) **With:** `native/private_nfs.c`, `network_shares` |
-| `src/private_smb.rs` | Rust side of the userspace SMB client (dlopen libsmbclient). (Linux-only.) **With:** `native/private_smb.c`, `smb_transport` |
+| `src/private_smb.rs` | Rust side of the userspace SMB client (dlopen libsmbclient). (Linux-only.) One lock in `native/private_smb.c` is held during every libsmbclient call, the scan's too: two calls at once abort PIC. **With:** `native/private_smb.c`, `smb_transport` |
 | `src/csv_file.rs` | **CSV file**: `save(destination, header, fill)`, the one CSV writer (quoting, temporary file, rename). **With:** `db/metadata_csv`, `window/operation_report` |
 | `src/sd_import.rs` | Camera/SD-card import dialog (mount detect, preview, selection). **With:** `card_copy`, `window/activity` |
 | `src/card_copy.rs` | **Card copy** (candidate 123, no GTK): `CardCopy::run` copies files into the import folder and reports each; `CopyEnd` says how it ended and whether to add to the library. Tests inline. **With:** `edit::export_batch::publish_export`; called by `sd_import` |

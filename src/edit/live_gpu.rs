@@ -795,13 +795,6 @@ impl LiveGpuCanvas {
             gpu_timer_pending: false,
         }));
 
-        let error_state = state.clone();
-        area.connect_notify_local(Some("error"), move |area, _| {
-            if let Some(error) = area.error() {
-                fail(area, &error_state, error.to_string());
-            }
-        });
-
         // The after-paint handler sits on the window's frame clock, which
         // outlives this canvas: it is disconnected on unrealize, or it would
         // keep the canvas state (source pixels, the editor's callbacks)
@@ -869,6 +862,20 @@ impl LiveGpuCanvas {
         let render_state = state.clone();
         let paint_state = state.clone();
         area.connect_realize(move |area| {
+            // Without a usable context (no OpenGL 3.2) GTK stores the error
+            // and never emits `render`, and `error` is not a property that
+            // notifies. Reported from idle: showing the canvas realizes it
+            // while `install_source` still holds the state.
+            if let Some(error) = area.error() {
+                let area = area.downgrade();
+                let state = Rc::downgrade(&paint_state);
+                glib::idle_add_local_once(move || {
+                    if let (Some(area), Some(state)) = (area.upgrade(), state.upgrade()) {
+                        fail(&area, &state, error.to_string());
+                    }
+                });
+                return;
+            }
             if let Some(clock) = area.frame_clock() {
                 let state = paint_state.clone();
                 let handler = clock.connect_after_paint(move |_| {
@@ -5376,6 +5383,47 @@ mod tests {
             );
         }
         drop(state);
+        window.close();
+    }
+
+    /// Without an OpenGL 3.2 context GTK never emits `render`, so the canvas
+    /// has to notice by itself, or the editor keeps showing the unedited photo.
+    #[test]
+    #[ignore = "requires a display; turns OpenGL off for its process, so run it alone"]
+    fn canvas_without_opengl_hands_over_to_the_cpu() {
+        std::env::set_var("GDK_DISABLE", "gl");
+        gtk::init().expect("GTK initialization");
+        let renderer = LiveGpuCanvas::new_for_mode(EditRendererMode::Auto);
+        let handed_over = Rc::new(std::cell::Cell::new(false));
+        let seen = handed_over.clone();
+        renderer.set_failure_handler(move || seen.set(true));
+        let window = gtk::Window::new();
+        window.set_child(Some(&renderer.widget()));
+        window.present();
+        let context = glib::MainContext::default();
+        let settle = || {
+            let until = Instant::now() + std::time::Duration::from_millis(500);
+            while Instant::now() < until {
+                while context.pending() {
+                    context.iteration(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        // As in the editor: the window is up before the photo arrives.
+        settle();
+        renderer.set_source(
+            "test://no-opengl",
+            0,
+            &EditRecipe::default(),
+            4,
+            4,
+            glib::Bytes::from_owned(vec![128_u8; 4 * 4 * 4]),
+        );
+        settle();
+        assert!(handed_over.get(), "the editor is told to use the CPU");
+        assert!(!renderer.widget().is_visible(), "the empty canvas is hidden");
+        assert!(!auto_gpu_retry_allowed(), "the next editor starts on the CPU");
         window.close();
     }
 

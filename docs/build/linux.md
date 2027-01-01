@@ -44,6 +44,8 @@ temporary tree; dependency archives remain in `PIC_BUILD_CACHE`.
 Local mode keeps local changes. Approved downloads populate dependency caches;
 compilation and packaging run offline. Existing valid cache files are reused.
 Add `--appimage-only` or `--flatpak-only` to check/build only that target.
+`--arm64-deb-only` builds the [ARM64 .deb](#arm64-deb-for-debian-13) instead;
+"both" does not include it.
 
 If you prefer to install the basic host tools manually:
 
@@ -253,11 +255,21 @@ loads the bundled library. Both are harmless.
 ### ARM64 .deb for Debian 13
 
 ```sh
+./scripts/PIC-build-linux-one-script.sh local --arm64-deb-only
+```
+
+It is also choice 4 in the script's menu. It asks for the version, builds the
+checkout as it is, with uncommitted changes, and writes
+`dist/vX.Y.Z-packages/pic-rs_X.Y.Z-1_arm64.deb`. Use a higher version than the
+installed one, or `apt` will not update it; an existing file is never replaced.
+No tests run. To build the last commit instead, without uncommitted changes:
+
+```sh
 ./scripts/build-arm64-deb.sh --version 1.10.0.1
 ```
 
-Cross-compiles the last commit on an x86_64 computer, in a throwaway Debian 13
-container (`podman`, no sudo). Unlike the amd64 package it uses the system's own
+Both cross-compile on an x86_64 computer, in a throwaway Debian 13 container
+(`podman`, no sudo; it downloads what it needs). Unlike the amd64 package it uses the system's own
 GTK and libadwaita, and is tested on Debian 13 only. Ubuntu 24.04 ARM64 has
 every library it asks for, so it should install there too; PIC has not been
 tried there. See #334.

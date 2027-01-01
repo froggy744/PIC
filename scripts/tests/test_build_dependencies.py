@@ -206,6 +206,13 @@ class DependencyPreflightTests(unittest.TestCase):
         self.assertNotIn("pkg-config ", self.calls())
         self.assert_no_install()
 
+    def test_arm64_deb_only_needs_podman_and_git(self):
+        (self.bin / "podman").symlink_to(self.bin / "stub")
+        result = self.run_check(target="arm64-deb")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotRegex(self.calls(), r"(?m)^(cargo|pkg-config|flatpak) ")
+        self.assert_no_install()
+
     def test_bad_archive_checksum_stops_before_build(self):
         self.ready_host()
         self.env["TEST_CORRUPT"] = "1"

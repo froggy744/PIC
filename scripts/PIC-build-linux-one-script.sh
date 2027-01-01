@@ -80,6 +80,7 @@ Build targets:
   • Both AppImage + Flatpak (default)
   • AppImage only
   • Flatpak only
+  • ARM64 .deb only (Debian 13)
 
 Uninstall:
   "$SCRIPT_DIR/PIC-build-linux-one-script.sh" --uninstall-appimage /path/to/PIC.AppImage
@@ -99,6 +100,7 @@ Direct commands:
   "$SCRIPT_DIR/PIC-build-linux-one-script.sh" github --branch editing.phase1
   "$SCRIPT_DIR/PIC-build-linux-one-script.sh" local --appimage-only
   "$SCRIPT_DIR/PIC-build-linux-one-script.sh" local --flatpak-only
+  "$SCRIPT_DIR/PIC-build-linux-one-script.sh" local --arm64-deb-only
   "$SCRIPT_DIR/PIC-build-linux-one-script.sh" local --target appimage
 
 Options:
@@ -107,9 +109,11 @@ Options:
   --branch NAME       GitHub branch (default: main)
   --dist PATH         output folder (default: dist/ at checkout root or standalone script folder)
   --log-dir PATH      build log folder (default: build-logs/ at checkout root or standalone script folder)
-  --target TARGET     both, appimage, or flatpak (default: both)
+  --target TARGET     both, appimage, flatpak, or arm64-deb (default: both)
   --appimage-only     build only the AppImage
   --flatpak-only      build only the Flatpak bundle
+  --arm64-deb-only    build only the ARM64 .deb for Debian 13. Needs podman and
+                      an internet connection, and runs no tests
   --uninstall-appimage PATH  remove an AppImage and its matching desktop registration
   --strict-tests      accepted for compatibility; release tests are always fatal
   --skip-tests        do not run cargo test
@@ -129,7 +133,7 @@ Useful environment overrides:
   PIC_BUILD_CACHE=...          build cache location
   PIC_FLATPAK_STATE_DIR=...   Flatpak state and SDK Cargo cache (default: .flatpak-builder/)
   PIC_BUILD_LOG_DIR=...        build log folder
-  PIC_BUILD_TARGET=...         both, appimage, or flatpak
+  PIC_BUILD_TARGET=...         both, appimage, flatpak, or arm64-deb
   PIC_GNOME_INTEGRATE=0         skip host XDG desktop integration after AppImage build
 
 Dependency setup:
@@ -138,6 +142,7 @@ Dependency setup:
   Local mode keeps your checkout and only downloads dependencies after approval.
   Compilation and packaging then use the offline caches. With no input or a
   declined prompt, missing dependencies stop the build before compilation.
+  The ARM64 .deb is the exception: its container downloads what it needs.
 HELP
 }
 
@@ -167,7 +172,7 @@ while (($#)); do
             [[ $# -ge 2 ]] || die "--log-dir needs a path"
             LOG_DIR="$2"; shift 2 ;;
         --target)
-            [[ $# -ge 2 ]] || die "--target needs both, appimage, or flatpak"
+            [[ $# -ge 2 ]] || die "--target needs both, appimage, flatpak, or arm64-deb"
             [[ -z "$BUILD_TARGET" ]] || die "Build target specified more than once."
             BUILD_TARGET="$2"; shift 2 ;;
         --appimage-only)
@@ -176,6 +181,9 @@ while (($#)); do
         --flatpak-only)
             [[ -z "$BUILD_TARGET" ]] || die "Build target specified more than once."
             BUILD_TARGET=flatpak; shift ;;
+        --arm64-deb-only)
+            [[ -z "$BUILD_TARGET" ]] || die "Build target specified more than once."
+            BUILD_TARGET=arm64-deb; shift ;;
         --strict-tests)
             shift ;;
         --skip-tests)
@@ -301,12 +309,14 @@ interactive_menu() {
         printf '\nWhat do you want to build?\n'
         printf '  1) Both AppImage + Flatpak\n'
         printf '  2) AppImage only\n'
-        printf '  3) Flatpak only\n\n'
-        read -r -p 'Choose [1-3]: ' target_choice
+        printf '  3) Flatpak only\n'
+        printf '  4) ARM64 .deb only (Debian 13)\n\n'
+        read -r -p 'Choose [1-4]: ' target_choice
         case "$target_choice" in
             1|'') BUILD_TARGET=both ;;
             2) BUILD_TARGET=appimage ;;
             3) BUILD_TARGET=flatpak ;;
+            4) BUILD_TARGET=arm64-deb ;;
             *) die "Invalid build target." ;;
         esac
     fi
@@ -315,8 +325,10 @@ interactive_menu() {
 [[ -n "$MODE" ]] || interactive_menu
 [[ "$MODE" == local || "$MODE" == github ]] || die "Source mode must be local or github."
 BUILD_TARGET="${BUILD_TARGET:-both}"
-[[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == appimage || "$BUILD_TARGET" == flatpak ]] || \
-    die "Build target must be both, appimage, or flatpak."
+case "$BUILD_TARGET" in
+    both|appimage|flatpak|arm64-deb) ;;
+    *) die "Build target must be both, appimage, flatpak, or arm64-deb." ;;
+esac
 
 mkdir -p "$CACHE_ROOT" "$TOOLS_DIR" "$WORK_ROOT" "$DIST_DIR"
 
@@ -379,13 +391,19 @@ require_host_command() {
 }
 
 collect_host_dependencies() {
+    if [[ "$BUILD_TARGET" == arm64-deb ]]; then
+        # Everything else is installed inside the container.
+        require_host_command podman podman podman
+        require_host_command git git git
+        return 0
+    fi
     require_host_command cargo cargo cargo
     require_host_command tar tar tar
     require_host_command awk gawk gawk
     require_host_command sed sed sed
     require_host_command sha256sum coreutils coreutils
     [[ "$MODE" != github ]] || require_host_command git git git
-    if [[ "$BUILD_TARGET" != flatpak ]]; then
+    if [[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == appimage ]]; then
         require_host_command rustc rust rustc
         require_host_command pkg-config pkgconf-pkg-config pkg-config
         require_host_command cmake cmake cmake
@@ -420,7 +438,7 @@ collect_host_dependencies() {
         fi
         # SVG icon decoding differs by distro generation. Ubuntu 24.04 uses
         # the classic GdkPixbuf librsvg plugin; current Fedora uses glycin-svg.
-        if [[ "$BUILD_TARGET" != flatpak && -z "$(find_dconf_gio_module)" ]]; then
+        if [[ -z "$(find_dconf_gio_module)" ]]; then
             add_host_dependency "GSettings dconf backend (desktop settings in the AppImage)" \
                 dconf dconf-gsettings-backend
         fi
@@ -431,7 +449,7 @@ collect_host_dependencies() {
             add_host_dependency "GdkPixbuf loader cache tool" gdk-pixbuf2 libgdk-pixbuf2.0-bin
         fi
     fi
-    if [[ "$BUILD_TARGET" != appimage ]]; then
+    if [[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == flatpak ]]; then
         require_host_command flatpak flatpak flatpak
         require_host_command flatpak-builder flatpak-builder flatpak-builder
     fi
@@ -673,7 +691,7 @@ collect_dependencies() {
     collect_host_dependencies
 
     local arch entry name sha url ref diagnostic
-    if [[ "$BUILD_TARGET" != flatpak ]]; then
+    if [[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == appimage ]]; then
         arch="$(uname -m)"
         [[ "$arch" != amd64 ]] || arch=x86_64
         case "$arch" in i386|i486|i586|i686) arch=i386 ;; esac
@@ -682,7 +700,7 @@ collect_dependencies() {
             NEED_LINUXDEPLOY=1
         fi
     fi
-    if [[ "$BUILD_TARGET" != appimage ]]; then
+    if [[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == flatpak ]]; then
         for ref in "org.gnome.Platform//$GNOME_RUNTIME" "org.gnome.Sdk//$GNOME_RUNTIME" \
                    "org.freedesktop.Sdk.Extension.rust-stable//$FDO_RUST_RUNTIME"; do
             if ! have flatpak || ! flatpak info "$ref" >/dev/null 2>&1; then
@@ -706,7 +724,7 @@ collect_dependencies() {
     if ((NEED_LINUXDEPLOY || NEED_FLATPAK_SOURCES)) && ! have curl && ! have wget; then
         add_host_dependency "Downloader: curl or wget" curl curl
     fi
-    if [[ -n "${SOURCE_DIR:-}" ]]; then
+    if [[ -n "${SOURCE_DIR:-}" && "$BUILD_TARGET" != arm64-deb ]]; then
         diagnostic="$(mktemp "$WORK_ROOT/cargo-dependencies.XXXXXX")"
         if ! have cargo || ! (cd "$SOURCE_DIR" && cargo metadata --locked --offline \
             --format-version 1 > /dev/null 2> "$diagnostic"); then
@@ -775,7 +793,7 @@ dependency_preflight() {
             die "Dependency setup is incomplete; stopping before compilation."
         fi
     fi
-    if [[ "$BUILD_TARGET" != appimage ]]; then
+    if [[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == flatpak ]]; then
         verify_flatpak_sdk_compatibility
     fi
     ok "All build dependencies are ready."
@@ -1749,6 +1767,13 @@ fi
 
 if [[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == appimage ]]; then
     build_native
+fi
+
+if [[ "$BUILD_TARGET" == arm64-deb ]]; then
+    log "Building the ARM64 .deb in a Debian 13 container (downloads allowed, no tests)"
+    bash "$SCRIPT_DIR/build-arm64-deb.sh" --version "$VERSION" --source "$SOURCE_DIR" \
+        --dist "$DIST_DIR/v$VERSION-packages" || die "ARM64 .deb build failed."
+    exit 0
 fi
 
 appimage_ok=0

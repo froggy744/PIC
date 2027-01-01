@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build PIC's ARM64 .deb for Debian 13 (trixie) on an x86_64 computer (#334).
-# Cross-compiles the last commit in a throwaway Debian 13 container (rootless
+# Cross-compiles PIC in a throwaway Debian 13 container (rootless
 # podman); nothing is emulated and nothing is installed on this computer.
 # Unlike the amd64 .deb, which carries Ubuntu's GTK from the AppImage, this one
 # uses the system's own GTK and libadwaita, so it is small. Tested on Debian 13
@@ -11,17 +11,21 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 IMAGE=docker.io/library/debian:trixie
 VERSION=""
 DIST_DIR=""
+SOURCE=""
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-Usage: scripts/build-arm64-deb.sh --version X.Y.Z [--dist DIR]
+Usage: scripts/build-arm64-deb.sh --version X.Y.Z [--dist DIR] [--source DIR]
 
   --version X.Y.Z   package version, numbers and dots only; must be higher
                     than the installed one or apt will not update it
   --dist DIR        output folder (default: dist/vX.Y.Z-packages)
+  --source DIR      build this Git checkout as it is now, with its uncommitted
+                    changes (PIC-build-linux-one-script.sh uses this)
 
-Builds the last commit; uncommitted changes are left out. Needs podman and an
+Without --source it builds the last commit and leaves uncommitted changes out.
+Needs podman and an
 internet connection. Works in TMPDIR (default /tmp), which needs several GB
 free. Runs no tests.
 HELP
@@ -29,11 +33,12 @@ HELP
 
 while (($#)); do
     case "$1" in
-        --version|--dist)
+        --version|--dist|--source)
             (($# >= 2)) || die "$1 needs a value."
             case "$1" in
                 --version) VERSION="$2" ;;
                 --dist) DIST_DIR="$2" ;;
+                --source) SOURCE="$2" ;;
             esac
             shift 2 ;;
         -h|--help) usage; exit 0 ;;
@@ -50,8 +55,11 @@ DEB="pic-rs_$VERSION-1_arm64.deb"
 for tool in podman git; do
     command -v "$tool" >/dev/null || die "$tool not found."
 done
-[[ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]] || \
+if [[ -n "$SOURCE" ]]; then
+    SOURCE="$(git -C "$SOURCE" rev-parse --show-toplevel)" || die "--source needs a Git checkout."
+elif [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]]; then
     printf 'WARNING: uncommitted changes are NOT in this build.\n' >&2
+fi
 
 WORK="$(mktemp -d)"
 CONTAINER="pic-arm64-deb-$$"
@@ -63,7 +71,15 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 # Mount a private clone: :Z relabels what it mounts, so never mount the checkout.
-git clone -q "$ROOT" "$WORK/src"
+git clone -q "${SOURCE:-$ROOT}" "$WORK/src"
+if [[ -n "$SOURCE" ]]; then
+    # Bring the clone to the state of the checkout: changed, new, then deleted.
+    { git -C "$SOURCE" diff HEAD --name-only --no-renames --diff-filter=d -z
+      git -C "$SOURCE" ls-files --others --exclude-standard -z
+    } | tar -C "$SOURCE" --null --verbatim-files-from -T - -cf - | tar -C "$WORK/src" -xf -
+    git -C "$SOURCE" diff HEAD --name-only --no-renames --diff-filter=D -z |
+        (cd "$WORK/src" && xargs -0 -r rm -f --)
+fi
 mkdir "$WORK/out"
 printf 'Building %s\n' "$(git -C "$WORK/src" log --oneline -1)"
 

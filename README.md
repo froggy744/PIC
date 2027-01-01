@@ -15,7 +15,6 @@
 
 <p align="center">
   <a href="https://github.com/froggy744/PIC/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/froggy744/PIC?display_name=tag&amp;label=release&amp;labelColor=22252f&amp;color=263dff"></a>
-  <a href="https://github.com/froggy744/PIC/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/froggy744/PIC/total?label=downloads&amp;labelColor=22252f&amp;color=263dff"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-263dff?labelColor=22252f"></a>
 </p>
 

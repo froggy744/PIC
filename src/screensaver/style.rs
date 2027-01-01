@@ -123,6 +123,15 @@ impl Style {
         choices[super::random_seed() as usize % choices.len()]
     }
 
+    /// What plays: Fullscreen Fade where this computer cannot draw Cover Flow.
+    pub(super) fn playable(self, cover_flow_supported: impl FnOnce() -> bool) -> Self {
+        if self == Self::CoverFlow && !cover_flow_supported() {
+            Self::Fade
+        } else {
+            self
+        }
+    }
+
     /// One photo at a time (Cover Flow and the cinema styles).
     pub(super) fn single_photo(self) -> bool {
         matches!(self.spec().stage, Stage::Cinema | Stage::CoverFlow)

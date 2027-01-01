@@ -1253,7 +1253,13 @@ pub fn open(
         }
         preview_for_style.append(&style_preview(style, 520, 230));
         title_for_style.set_text(style.label());
-        subtitle_for_style.set_text(style.subtitle());
+        subtitle_for_style.set_text(
+            if style.playable(crate::coverflow::is_supported) == style {
+                style.subtitle()
+            } else {
+                "Needs OpenGL 3.2. This computer plays Fullscreen Fade instead."
+            },
+        );
         relayout_for_style(style);
     });
     let update_for_picker = Rc::clone(&update_style);
@@ -1461,7 +1467,10 @@ pub fn open(
                 crate::settings::honeycomb_roundness(&connection),
             )
         };
-        let style = prefs.style.resolved();
+        let style = prefs
+            .style
+            .resolved()
+            .playable(crate::coverflow::is_supported);
         if !style.uses_photos() && prefs.music.is_empty() {
             prefs.save(&connection.borrow(), terminal);
             if let Some(dialog) = dialog_for_start.upgrade() { dialog.close(); }
@@ -2706,6 +2715,14 @@ mod tests {
         let loaded = Preferences::load(&connection, false);
         assert_eq!(loaded.style, Style::CoverFlow);
         assert_eq!(loaded.source, "album:37");
+    }
+
+    #[test]
+    fn cover_flow_plays_as_a_fade_where_it_cannot_be_drawn() {
+        assert_eq!(Style::CoverFlow.playable(|| false), Style::Fade);
+        assert_eq!(Style::CoverFlow.playable(|| true), Style::CoverFlow);
+        // Every other style plays as chosen, and never asks about OpenGL.
+        assert_eq!(Style::Honeycomb.playable(|| unreachable!()), Style::Honeycomb);
     }
 
     #[test]

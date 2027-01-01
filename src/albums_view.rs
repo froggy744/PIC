@@ -2990,6 +2990,50 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    /// Without OpenGL 3.2 the page explains itself and shows the grid, and
+    /// the choice stays for a computer that can draw it.
+    #[test]
+    #[ignore = "requires a display; turns OpenGL off for its process, so run it alone"]
+    fn cover_flow_without_opengl_shows_the_grid_and_says_why() {
+        std::env::set_var("GDK_DISABLE", "gl");
+        adw::init().unwrap();
+        let path = std::env::temp_dir().join(format!("pic-no-opengl-{}.db", std::process::id()));
+        let connection = Rc::new(RefCell::new(db::open(&path).unwrap()));
+        db::create_album(&connection.borrow(), "Holiday").unwrap();
+        let albums = db::albums(&connection.borrow()).unwrap();
+        let view = build(
+            &albums,
+            connection.clone(),
+            136,
+            Rc::new(|_| {}),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+        );
+        let window = gtk::Window::builder().child(&view).build();
+        window.present();
+        settle_gtk_layout();
+        let part = |class: &str| find_descendant_with_css_class(view.upcast_ref(), class).unwrap();
+        assert!(!part("albums-coverflow-notice").is_visible());
+
+        let layout = part("albums-layout").downcast::<gtk::DropDown>().unwrap();
+        layout.set_selected(settings::AlbumLayout::CoverFlow.index());
+        settle_gtk_layout();
+        assert!(part("albums-coverflow-notice").is_visible());
+        assert!(part("albums-home-grid").is_visible());
+        assert!(!part("albums-coverflow-host").is_visible());
+        assert_eq!(layout.selected(), settings::AlbumLayout::CoverFlow.index());
+        assert_eq!(
+            settings::album_layout(&connection.borrow()),
+            settings::AlbumLayout::CoverFlow
+        );
+
+        layout.set_selected(settings::AlbumLayout::Grid.index());
+        settle_gtk_layout();
+        assert!(!part("albums-coverflow-notice").is_visible());
+        window.close();
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     fn album_layout_control_shows_coverflow_and_persists_it() {

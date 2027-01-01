@@ -141,6 +141,17 @@ fn build_inner(
     create.add_css_class("albums-create");
     header.append(&create);
     content.append(&header);
+    let notice = gtk::Label::new(Some(
+        "Cover Flow needs OpenGL 3.2, which this computer does not offer. Your albums are shown as a grid.",
+    ));
+    notice.set_xalign(0.0);
+    notice.set_wrap(true);
+    notice.set_margin_start(32);
+    notice.set_margin_end(32);
+    notice.set_visible(false);
+    notice.add_css_class("dim-label");
+    notice.add_css_class("albums-coverflow-notice");
+    content.append(&notice);
 
     let cards = gtk::FlowBox::new();
     cards.set_selection_mode(gtk::SelectionMode::None);
@@ -468,9 +479,24 @@ pub fn refresh(
     );
 }
 
+/// The layout to draw: the grid where this computer cannot draw Cover Flow.
+/// The saved one stays saved and selected.
+fn shown_album_layout(connection: &Connection) -> settings::AlbumLayout {
+    match settings::album_layout(connection) {
+        settings::AlbumLayout::CoverFlow if !crate::coverflow::is_supported() => {
+            settings::AlbumLayout::Grid
+        }
+        saved => saved,
+    }
+}
+
 pub fn refresh_presentation(scrolled: &gtk::ScrolledWindow, connection: &Connection) {
     let appearance = settings::album_appearance(connection);
-    let layout = settings::album_layout(connection);
+    let saved = settings::album_layout(connection);
+    let layout = shown_album_layout(connection);
+    if let Some(notice) = find_descendant_with_css_class(scrolled.upcast_ref(), "albums-coverflow-notice") {
+        notice.set_visible(layout != saved);
+    }
     if layout == settings::AlbumLayout::CoverFlow {
         scrolled.add_css_class("albums-coverflow-active");
     } else {
@@ -481,7 +507,7 @@ pub fn refresh_presentation(scrolled: &gtk::ScrolledWindow, connection: &Connect
     }
     if let Some(choice) = find_descendant_with_css_class(scrolled.upcast_ref(), "albums-layout")
         .and_then(|widget| widget.downcast::<gtk::DropDown>().ok()) {
-        if choice.selected() != layout.index() { choice.set_selected(layout.index()); }
+        if choice.selected() != saved.index() { choice.set_selected(saved.index()); }
     }
     for class in ["albums-size", "albums-size-label"] {
         if let Some(widget) = find_descendant_with_css_class(scrolled.upcast_ref(), class) {
@@ -584,7 +610,7 @@ fn populate(
 
 
     let appearance = settings::album_appearance(&connection.borrow());
-    let layout = settings::album_layout(&connection.borrow());
+    let layout = shown_album_layout(&connection.borrow());
     let bookshelf_cover_index = if layout == settings::AlbumLayout::Bookshelf {
         settings::bookshelf_cover_index(&connection.borrow())
     } else {

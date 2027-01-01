@@ -70,7 +70,7 @@ fn install_context_menu(
     click.set_propagation_phase(gtk::PropagationPhase::Bubble);
     let anchor = scrolled.clone();
     click.connect_pressed(move |_, _, x, y| {
-        if settings::album_layout(&connection.borrow()) == settings::AlbumLayout::CoverFlow {
+        if shown_album_layout(&connection.borrow()) == settings::AlbumLayout::CoverFlow {
             return;
         }
         show_context_menu(
@@ -299,7 +299,7 @@ fn show_context_menu(
     )));
 
     let menu = RightClickMenu::fill(&popover);
-    let current_layout = settings::album_layout(&connection.borrow());
+    let current_layout = shown_album_layout(&connection.borrow());
     for mut item in album_context_menu_items(appearance) {
         if current_layout == settings::AlbumLayout::Bookshelf
             && item.action == AlbumAppearanceAction::DisableAll

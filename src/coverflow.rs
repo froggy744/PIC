@@ -1,5 +1,5 @@
 //! OpenGL perspective Cover Flow shared by albums and the photo screensaver.
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CString};
 use std::rc::Rc;
@@ -279,6 +279,28 @@ struct GlResources {
     program: u32,
     vao: u32,
     textures: HashMap<usize, UploadedTexture>,
+}
+
+/// Whether this computer can draw Cover Flow (OpenGL 3.2). Asked once, when
+/// Cover Flow is first wanted: without it a `GLArea` shows only an error.
+pub(crate) fn is_supported() -> bool {
+    thread_local!(static SUPPORTED: OnceCell<bool> = const { OnceCell::new() });
+    SUPPORTED.with(|supported| {
+        *supported.get_or_init(|| {
+            let Some(display) = gdk::Display::default() else {
+                return false;
+            };
+            let context = display.create_gl_context().and_then(|context| {
+                context.set_allowed_apis(gdk::GLAPI::GL);
+                context.set_required_version(3, 2);
+                context.realize()
+            });
+            if let Err(error) = &context {
+                eprintln!("PIC Cover Flow is not available: {error}");
+            }
+            context.is_ok()
+        })
+    })
 }
 
 /// A GTK GLArea whose items are GSK scene nodes rasterized once to textures,

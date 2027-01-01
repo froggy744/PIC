@@ -250,6 +250,17 @@ The log may show an accessibility-bus warning (no such bus in the test) and,
 on Fedora, `libpcre2 ... no version information`: the launcher's own `grep`
 loads the bundled library. Both are harmless.
 
+### ARM64 .deb for Debian 13
+
+```sh
+./scripts/build-arm64-deb.sh --version 1.10.0.1
+```
+
+Cross-compiles the last commit on an x86_64 computer, in a throwaway Debian 13
+container (`podman`, no sudo). Unlike the amd64 package it uses the system's own
+GTK and libadwaita, so it needs Debian 13 or newer and does not install on
+Ubuntu 24.04. See #334.
+
 ## Other package tools
 
 For Windows, open PowerShell in the folder containing the executable and

@@ -112,7 +112,8 @@ env PIC_SCREENSHOT_TEST_DIR="$shot_dir" XDG_CONFIG_HOME="$shot_dir/config" \
 
 For a real Fedora GNOME Wayland check, use a test library and open
 **More photo actions > Take Screenshot...**. Try Now and the 3, 5 and 10 second
-timers. Confirm PIC disappears before the desktop picker opens. Try screen,
+timers. Confirm PIC disappears before the desktop picker opens, and stays with
+**Include PIC** ticked. Try screen,
 window and area selection, then Escape. Check that cancellation restores PIC
 silently and that success opens the captured PNG with Draw active. Check the
 dimensions on a scaled display, then close the editor and verify one library

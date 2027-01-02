@@ -114,7 +114,7 @@ Use **Edit** for a quick fix such as cropping a screenshot: **Save Copy** writes
 
 ![PIC v1.0.5 — InfoBar with Edit, Draw and Libraries](../../screenshots/v1.05/infobar-edit-draw-libraries.jpg)
 
-**Take Screenshot…** (since v1.0.7) in the InfoBar captures the desktop now or after 3, 5 or 10 seconds. PIC saves it in `Pictures/Screenshots`, adds it to the library and opens it in Draw.
+**Take Screenshot…** (since v1.0.7) in the InfoBar captures the desktop now or after 3, 5 or 10 seconds. PIC hides itself first; tick **Include PIC** to have PIC in the picture too. PIC saves it in `Pictures/Screenshots`, adds it to the library and opens it in Draw.
 
 **Take Webcam Photo…** below it opens a window with the live picture of your webcam. Press **Take Photo** or the space bar; the timer gives you 3 or 10 seconds. PIC saves the photos in `Pictures/Webcam` and adds them to the library. **Mirror** only changes what you see in the window, never the photo. With more than one webcam, choose one beside the timer. The webcam is on only while this window is open. In the Flatpak, your desktop asks once whether PIC may use it.
 

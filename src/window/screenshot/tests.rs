@@ -194,7 +194,7 @@ fn interactive_screenshot_window() {
     })
     .and_downcast::<gtk::Button>()
     .unwrap();
-    let take = |label: &str| {
+    let take = |label: &str, include: bool| {
         wait(|| more.is_mapped() && more.width() > 0);
         more.popup();
         wait(|| capture.is_mapped());
@@ -207,24 +207,37 @@ fn interactive_screenshot_window() {
             })
         };
         wait(|| choice().is_some());
+        let tick = find(root, &|w| {
+            w.downcast_ref::<gtk::CheckButton>()
+                .is_some_and(|b| b.label().as_deref() == Some("Include PIC"))
+        })
+        .and_downcast::<gtk::CheckButton>()
+        .unwrap();
+        tick.set_active(include);
+        let hidden = Rc::new(Cell::new(false));
+        let watch = window.connect_hide({
+            let hidden = hidden.clone();
+            move |_| hidden.set(true)
+        });
         choice()
             .and_downcast::<gtk::Button>()
             .unwrap()
             .emit_clicked();
-        wait(|| !window.is_visible());
-        assert!(!capture.is_sensitive());
+        wait(|| !capture.is_sensitive());
         wait(|| window.is_mapped() && capture.is_sensitive());
+        assert_eq!(hidden.get(), !include, "PIC hides unless it is included");
+        window.disconnect(watch);
         assert!(interactive.replace(false));
     };
-    take("Now");
+    take("Now", false);
     assert!(!pictures.join("Screenshots").exists());
     state.set(2);
     let started = std::time::Instant::now();
-    take("3 s");
+    take("3 s", true);
     assert!(started.elapsed() >= Duration::from_secs(3));
     assert!(!pictures.join("Screenshots").exists());
     state.set(0);
-    take("Now");
+    take("Now", false);
     wait(|| {
         find(root, &|w| {
             w.is_mapped() && w.has_css_class("pic-editor-draw-controls")

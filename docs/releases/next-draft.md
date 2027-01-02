@@ -19,6 +19,10 @@ More in the [Videos guide](../guides/videos.md).
 
 **Take Webcam Photo…** in the InfoBar menu takes photos with a webcam, with a timer if you like. They are saved in `Pictures/Webcam` and added to the library. ([#321](https://github.com/froggy744/PIC/issues/321))
 
+## Screenshots
+
+**Take Screenshot…** can have PIC itself in the picture: tick **Include PIC** under the timer. ([#338](https://github.com/froggy744/PIC/issues/338))
+
 ## Fixed
 
 - **Import all** from a camera card closed PIC before anything was copied (in v1.10.0). The card and the photos on it were not harmed.

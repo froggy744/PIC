@@ -6,6 +6,7 @@ use crate::{db, operation_outcome::FileOutcome};
 use anyhow::{Context, Result};
 use gtk4::{self as gtk, prelude::*};
 use std::{
+    cell::Cell,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -21,16 +22,19 @@ pub(super) fn install(
     let button = gtk::Button::from_icon_name("camera-photo-symbolic");
     button.set_tooltip_text(Some("Take Screenshot…"));
     context.info.append_menu_action(&button, "Take Screenshot…");
+    // Kept until PIC closes.
+    let include_pic = Rc::new(Cell::new(false));
     button.connect_clicked(move |button| {
         let anchor = context.info.action_anchor(button);
         let context = context.clone();
         let button = button.clone();
         let rebuild = rebuild_watches.clone();
         let open_draw = open_draw.clone();
+        let include_pic = include_pic.clone();
         // Let the More drawer release its grab before showing the timer.
         glib::idle_add_local_once(move || {
             if anchor.is_mapped() && button.is_sensitive() {
-                timer(&anchor, move |delay| {
+                timer(&anchor, include_pic.clone(), move |delay| {
                     if !button.is_sensitive() {
                         return;
                     }
@@ -39,8 +43,9 @@ pub(super) fn install(
                     let context = context.clone();
                     let rebuild = rebuild.clone();
                     let open_draw = open_draw.clone();
+                    let hide = !include_pic.get();
                     glib::spawn_future_local(async move {
-                        if let Err(error) = run(&context, delay, rebuild, open_draw).await {
+                        if let Err(error) = run(&context, delay, hide, rebuild, open_draw).await {
                             let activity = context.operation_progress.activity();
                             activity
                                 .begin(
@@ -58,7 +63,7 @@ pub(super) fn install(
     });
 }
 
-fn timer(anchor: &gtk::Widget, take: impl Fn(u64) + 'static) {
+fn timer(anchor: &gtk::Widget, include_pic: Rc<Cell<bool>>, take: impl Fn(u64) + 'static) {
     let picker = gtk::Popover::new();
     picker.set_parent(anchor);
     picker.set_position(gtk::PositionType::Top);
@@ -78,13 +83,21 @@ fn timer(anchor: &gtk::Widget, take: impl Fn(u64) + 'static) {
         });
         row.append(&choice);
     }
-    picker.set_child(Some(&row));
+    let include = gtk::CheckButton::with_label("Include PIC");
+    include.set_tooltip_text(Some("Keep PIC on the screen, so that it is in the picture"));
+    include.set_active(include_pic.get());
+    include.connect_toggled(move |include| include_pic.set(include.is_active()));
+    let choices = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    choices.append(&row);
+    choices.append(&include);
+    picker.set_child(Some(&choices));
     picker.popup();
 }
 
 async fn run(
     context: &PhotoActionContext,
     delay: u64,
+    hide: bool,
     rebuild: Rc<dyn Fn()>,
     open_draw: Rc<dyn Fn(i64)>,
 ) -> Result<()> {
@@ -92,11 +105,17 @@ async fn run(
         return Ok(());
     };
     let database = db::connection_path(&context.connection.borrow())?;
-    window.set_visible(false);
-    // Allow the compositor to remove the window even with no timer selected.
+    if hide {
+        window.set_visible(false);
+    }
+    // Allow the compositor to remove the window, or only the timer's popover,
+    // even with no timer selected.
     glib::timeout_future(Duration::from_millis((delay * 1000).max(200))).await;
     let capture = portal::capture().await;
-    window.present();
+    // A window that stayed may have been closed meanwhile.
+    if hide {
+        window.present();
+    }
     let Some(uri) = capture? else {
         return Ok(());
     };

@@ -374,6 +374,16 @@ fn navigation_step(current: usize, direction: i32, len: usize) -> usize {
     }
 }
 
+/// The nearest video before (-1) or after (1) `current`, past any photos.
+fn clip_beside(photos: &[PhotoObject], current: usize, direction: i32) -> Option<usize> {
+    let playable = |&place: &usize| photos[place].is_clip() && photos[place].original_readable();
+    if direction < 0 {
+        (0..current.min(photos.len())).rev().find(playable)
+    } else {
+        (current + 1..photos.len()).find(playable)
+    }
+}
+
 /// How many photos to load ahead on a computer with this many threads: one
 /// decode keeps a few of them busy, and the photo on its way comes first.
 fn photos_ahead(threads: usize) -> usize {

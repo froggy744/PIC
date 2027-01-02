@@ -85,7 +85,9 @@ impl Drop for Running {
 pub struct ClipPlayer {
     picture: gtk::Picture,
     controls: gtk::Revealer,
+    previous: gtk::Button,
     play: gtk::Button,
+    next: gtk::Button,
     position: gtk::Label,
     timeline: gtk::Scale,
     length: gtk::Label,
@@ -109,6 +111,10 @@ pub struct ClipPlayer {
     awake: Cell<Option<u32>>,
     /// Sets the viewer's zoom.
     frame: RefCell<Option<Box<dyn Fn(Option<Frame>)>>>,
+    /// Whether the viewer has a clip before (-1) or after (1) this one, and
+    /// the way there.
+    beside: RefCell<Option<Box<dyn Fn(i32) -> bool>>>,
+    step: RefCell<Option<Box<dyn Fn(i32)>>>,
     me: Weak<Self>,
 }
 
@@ -138,7 +144,9 @@ impl ClipPlayer {
             label.add_css_class("numeric");
             label
         };
+        let previous = button(icons::PREVIOUS, "Previous video");
         let play = button(icons::PLAY, "Play (Space)");
+        let next = button(icons::NEXT, "Next video");
         let (position, length) = (time(), time());
         let timeline = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.1);
         timeline.set_hexpand(true);
@@ -155,7 +163,11 @@ impl ClipPlayer {
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.add_css_class(CONTROLS_CLASS);
         bar.add_css_class("clip-bar");
-        bar.append(&play);
+        let transport = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        transport.append(&previous);
+        transport.append(&play);
+        transport.append(&next);
+        bar.append(&transport);
         bar.append(&position);
         bar.append(&timeline);
         bar.append(&length);
@@ -194,7 +206,9 @@ impl ClipPlayer {
         let this = Rc::new_cyclic(|me| Self {
             picture: picture.clone(),
             controls,
+            previous,
             play,
+            next,
             position,
             timeline,
             length,
@@ -214,6 +228,8 @@ impl ClipPlayer {
             moved: Cell::new(Instant::now()),
             awake: Cell::default(),
             frame: RefCell::default(),
+            beside: RefCell::default(),
+            step: RefCell::default(),
             me: me.clone(),
         });
         this.connect(root);
@@ -226,6 +242,16 @@ impl ClipPlayer {
             button.connect_clicked(move |_| {
                 if let Some(me) = me.upgrade() {
                     me.toggle();
+                }
+            });
+        }
+        for (button, direction) in [(&self.previous, -1), (&self.next, 1)] {
+            let me = self.me.clone();
+            button.connect_clicked(move |_| {
+                if let Some(me) = me.upgrade() {
+                    if let Some(step) = me.step.borrow().as_ref() {
+                        step(direction);
+                    }
                 }
             });
         }
@@ -300,6 +326,17 @@ impl ClipPlayer {
     /// `frame` shows the clip in the viewer at the chosen size.
     pub fn connect_frame(&self, frame: impl Fn(Option<Frame>) + 'static) {
         self.frame.replace(Some(Box::new(frame)));
+    }
+
+    /// `beside` tells whether there is a clip before (-1) or after (1) this
+    /// one; `step` shows and plays it.
+    pub fn connect_step(
+        &self,
+        beside: impl Fn(i32) -> bool + 'static,
+        step: impl Fn(i32) + 'static,
+    ) {
+        self.beside.replace(Some(Box::new(beside)));
+        self.step.replace(Some(Box::new(step)));
     }
 
     fn ask_frame(&self, frame: Option<Frame>) {
@@ -657,6 +694,12 @@ impl ClipPlayer {
         self.play.set_icon_name(icon);
         self.play.set_tooltip_text(Some(tip));
         self.timeline.set_sensitive(self.shows_frames());
+        if clip && started {
+            let beside = self.beside.borrow();
+            let beside = |direction| beside.as_ref().is_some_and(|ask| ask(direction));
+            self.previous.set_sensitive(beside(-1));
+            self.next.set_sensitive(beside(1));
+        }
         self.loops.set_active(LOOPS.get());
         self.apply_sound();
         self.keep_awake(phase == Phase::Playing);

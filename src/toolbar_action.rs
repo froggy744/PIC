@@ -28,6 +28,8 @@ pub(crate) mod icons {
     pub(crate) const VIDEO: &str = "camera-video-symbolic";
     pub(crate) const PLAY: &str = "media-playback-start-symbolic";
     pub(crate) const PAUSE: &str = "media-playback-pause-symbolic";
+    pub(crate) const PREVIOUS: &str = "media-skip-backward-symbolic";
+    pub(crate) const NEXT: &str = "media-skip-forward-symbolic";
     pub(crate) const LOOP: &str = "media-playlist-repeat-symbolic";
     pub(crate) const VIDEO_FIT: &str = "pic-video-fit-symbolic";
     pub(crate) const VIDEO_FILL: &str = "pic-video-fill-symbolic";

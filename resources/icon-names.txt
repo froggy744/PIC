@@ -48,6 +48,8 @@ media-playback-pause-symbolic
 media-playback-start-symbolic
 media-playlist-repeat-symbolic
 media-playlist-shuffle-symbolic
+media-skip-backward-symbolic
+media-skip-forward-symbolic
 network-transmit-receive-symbolic
 non-starred-symbolic
 object-flip-horizontal-symbolic

@@ -266,6 +266,30 @@ mod viewer_presentation_tests {
     }
 
     #[test]
+    fn the_next_video_lies_past_any_photos() {
+        let item = |video: bool, online: bool| {
+            let item: PhotoObject = gtk::glib::Object::new();
+            gtk::subclass::prelude::ObjectSubclassIsExt::imp(&item)
+                .clip_ms
+                .set(video.then_some(1000));
+            item.set_original_available(online);
+            item
+        };
+        let list = [
+            item(true, true),
+            item(false, true),
+            item(true, false),
+            item(true, true),
+            item(false, true),
+        ];
+        assert_eq!(clip_beside(&list, 0, 1), Some(3), "one is offline");
+        assert_eq!(clip_beside(&list, 3, -1), Some(0));
+        assert_eq!(clip_beside(&list, 0, -1), None);
+        assert_eq!(clip_beside(&list, 3, 1), None, "only a photo is left");
+        assert_eq!(clip_beside(&list, 9, 1), None);
+    }
+
+    #[test]
     fn a_new_list_keeps_the_photo_or_moves_to_the_nearest_one() {
         let old = [1, 2, 3, 4, 5];
         assert_eq!(surviving_position(&old, 2, &[5, 4, 3, 2, 1]), Some(2));

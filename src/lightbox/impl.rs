@@ -65,6 +65,26 @@ impl Lightbox {
         let close_prepare: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let close_ready: Rc<RefCell<Option<Rc<dyn Fn() -> bool>>>> = Rc::new(RefCell::new(None));
         let visit = Rc::new(ViewerVisit::default());
+        pane.clip.connect_step(
+            {
+                let pane = pane.clone();
+                move |direction| {
+                    clip_beside(&pane.photos.borrow(), pane.index.get(), direction).is_some()
+                }
+            },
+            {
+                let (steps, visit) = (steps.clone(), visit.clone());
+                move |direction| {
+                    let pane = &steps.pane;
+                    let next = clip_beside(&pane.photos.borrow(), pane.index.get(), direction);
+                    let open = pane.root.is_visible() && !visit.is_handing_over();
+                    if let Some(next) = next.filter(|_| open) {
+                        steps.keys_to(next);
+                        pane.clip.toggle();
+                    }
+                }
+            },
+        );
         let embedded_close: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let photo_ready: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let close_requested: Rc<dyn Fn()> = {

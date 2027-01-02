@@ -81,6 +81,8 @@
     <file alias="icons/scalable/actions/media-playback-start-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playback-start-symbolic.svg</file>
     <file alias="icons/scalable/actions/media-playlist-repeat-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playlist-repeat-symbolic.svg</file>
     <file alias="icons/scalable/actions/media-playlist-shuffle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playlist-shuffle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-skip-backward-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-skip-backward-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-skip-forward-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-skip-forward-symbolic.svg</file>
     <file alias="icons/scalable/actions/metadata-filter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/metadata-filter-symbolic.svg</file>
     <file alias="icons/scalable/actions/network-transmit-receive-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/network-transmit-receive-symbolic.svg</file>
     <file alias="icons/scalable/actions/non-starred-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/non-starred-symbolic.svg</file>

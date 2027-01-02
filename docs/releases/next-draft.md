@@ -9,6 +9,7 @@ PIC now shows and plays your videos, next to your photos. Switch them on in **Se
 - MP4, MOV, MKV, AVI, WebM, MPEG, 3GP and AVCHD, each with its own switch.
 - From local folders and from SMB and NFS shares without a password.
 - A camera and the length in the badge of each video.
+- Previous and next video, beside Play in the player. ([#337](https://github.com/froggy744/PIC/issues/337))
 - Loop, Fit (the whole video, as large as possible) and Fill (the whole window), beside the volume in the player.
 - A **Videos** row in the sidebar, and a **Photos or videos** filter that also works in Smart Albums.
 - Favourites, ratings, albums, tags, search, delete and card import work on videos.

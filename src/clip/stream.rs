@@ -14,6 +14,8 @@ use super::reader::{Input, ReadAt};
 /// memory. The player asks for a few bytes at a time, here and there.
 const PART: u64 = 512 * 1024;
 const PARTS_KEPT: usize = 16;
+/// More than any real index; only a damaged file asks for more at once.
+const LARGEST_ANSWER: usize = 64 * 1024 * 1024;
 
 /// Not the clip's fault: an input error, so the clip is not taken for a
 /// damaged one.
@@ -184,6 +186,17 @@ struct Feed {
 }
 
 impl Feed {
+    /// What the player asks for, in full: a film's index is several MB in one
+    /// piece. After a short answer an MP4 counts as incomplete, and of an AVI
+    /// the whole film is read instead.
+    fn answer(&mut self, length: u32) -> Result<Vec<u8>> {
+        self.next(match length {
+            // Any number of bytes.
+            u32::MAX => PART as usize,
+            length => (length as usize).min(LARGEST_ANSWER),
+        })
+    }
+
     /// The next `length` bytes; fewer only at the end of the file.
     fn next(&mut self, length: usize) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -228,7 +241,7 @@ fn feed_source(source: &gst_app::AppSrc, feed: std::sync::Arc<Mutex<Feed>>) {
             .need_data(move |source, length| {
                 let mut feed = feed.lock().unwrap();
                 let at = feed.at;
-                match feed.next((length as usize).min(4 * PART as usize)) {
+                match feed.answer(length) {
                     Ok(bytes) if bytes.is_empty() => {
                         let _ = source.end_of_stream();
                     }
@@ -330,5 +343,17 @@ mod tests {
         feed.at = 2_999_990;
         assert_eq!(feed.next(100).unwrap().len(), 10);
         assert!(feed.next(100).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_large_index_of_a_film_is_given_in_one_piece() {
+        let bytes: Vec<u8> = (0..6_000_000_u32).map(|at| (at / 7) as u8).collect();
+        let mut feed = Feed {
+            file: Box::new(bytes.clone()),
+            at: 24,
+            parts: Vec::new(),
+        };
+        assert!(feed.answer(4_116_240).unwrap() == bytes[24..4_116_264]);
+        assert_eq!(feed.answer(u32::MAX).unwrap().len(), PART as usize);
     }
 }

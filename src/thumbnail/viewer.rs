@@ -389,6 +389,8 @@ pub(crate) fn home_source(reference: &str, target: u32) -> Result<DynamicImage> 
                 .context("no embedded RAW preview")?;
             Ok((image, orientation))
         })?
+    } else if crate::clip::is_clip(reference) {
+        (DynamicImage::ImageRgb8(crate::clip::picture::still(reference)?), 1)
     } else {
         let bytes = crate::source::read(reference)?;
         if is_jpeg(reference) {
@@ -1796,7 +1798,10 @@ where
     let orientation_started = std::time::Instant::now();
     check_viewer_cancelled(&cancelled, "before_orientation_metadata")?;
     // HEIF container transforms are applied by heif-oxide during decode.
-    let mut orientation = if is_heif(reference) || is_svg(reference) {
+    let mut orientation = if is_heif(reference)
+        || is_svg(reference)
+        || crate::clip::is_clip(reference)
+    {
         1
     } else {
         exif_orientation(reference)
@@ -1947,6 +1952,21 @@ where
             &cancelled,
             &mut raw_fallback,
         )?
+    } else if crate::clip::is_clip(reference) {
+        check_viewer_cancelled(&cancelled, "before_clip_picture")?;
+        let image = crate::clip::picture::still(reference)?;
+        let (target_width, target_height) = viewer_target_dimensions(
+            image.width(),
+            image.height(),
+            orientation,
+            viewport_width,
+            viewport_height,
+        );
+        (
+            Arc::new(DynamicImage::ImageRgb8(image)),
+            target_width,
+            target_height,
+        )
     } else if is_jpeg(reference) {
         // A network read is synchronous and the SMB/NFS backends serialize
         // their sessions. Bail out before entering that lock when navigation

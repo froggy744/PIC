@@ -27,11 +27,17 @@ bundle     linked   libselinux.so.1                          minimal hosts such 
 bundle     linked   libnfs.so*                               direct PIC NFS
 bundle     linked   libsmbclient.so*                         direct PIC SMB
 bundle     always   usr/lib/gio/modules/libdconfsettings.so  the bundled GLib reads desktop settings (GNOME title-bar buttons) through it
+bundle     always   usr/lib/gstreamer-1.0/libgstlibav.so         plays videos (scripts/bundle-video.sh)
+bundle     always   usr/lib/gstreamer-1.0/libgstplayback.so      plays videos
+bundle     always   usr/lib/gstreamer-1.0/libgstvideo4linux2.so  the picture of a webcam
+bundle     always   usr/libexec/gst-plugin-scanner               lists the bundled GStreamer plugins
 bundle     release  usr/lib/libpixbufloader-svg.so           GdkPixbuf SVG loader for symbolic icons
 bundle     release  usr/libexec/pic-gdk-pixbuf-query-loaders builds the SVG loader cache at launch
 
 host       always   libmount.so*    an older libmount watches /run/mount/utab.lock, root-only on newer hosts (Fedora 44): GLib's mount monitor fails and mounted drives stay unavailable (e62b60d2)
 host       always   libblkid.so*    excluded with libmount, so the host libmount gets its own libblkid
+
+host       always   libpulse*.so*   the host's libpulse-simple (screensaver music) needs the libpulse of its own version
 
 no-export  always   jpeg_*          static TurboJPEG symbols must not override GTK's shared JPEG ABI
 

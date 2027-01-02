@@ -50,6 +50,8 @@ struct ViewerPane {
     /// Whether a RAW the user rests on is developed for Edit and 1:1. Not in
     /// Compare: its two photos would push each other's frame out.
     develops_ahead: Rc<Cell<bool>>,
+    /// Plays the shown photo when it is a video.
+    clip: Rc<crate::clip::player::ClipPlayer>,
 }
 
 impl ViewerPane {
@@ -92,7 +94,12 @@ impl ViewerPane {
         let zoom = Rc::new(Cell::new(ViewerZoom::Fit));
         let navigator = viewer_navigator(root, &picture, &picture_viewport, &photos, &index);
         let zoom_for_navigator = zoom.clone();
-        navigator.set_at_fit(move || zoom_for_navigator.get() == ViewerZoom::Fit);
+        navigator.set_at_fit(move || {
+            matches!(
+                zoom_for_navigator.get(),
+                ViewerZoom::Fit | ViewerZoom::Framed(_)
+            )
+        });
 
         let raw_loading_spinner = crate::photo_loading::build();
         raw_loading_spinner.set_widget_name("lightbox-raw-loading-spinner");
@@ -327,6 +334,7 @@ impl ViewerPane {
                 offline.show_provenance(&texture_provenance(picture.paintable().as_ref()));
             }
         });
+        let clip = crate::clip::player::ClipPlayer::new(root, &picture);
         Self {
             id: crate::thumbnail::ViewerPaneId::next(),
             root: root.clone(),
@@ -353,6 +361,7 @@ impl ViewerPane {
             resize_debounce: Rc::default(),
             decode_cancel,
             develops_ahead: Rc::new(Cell::new(true)),
+            clip,
         }
     }
 }

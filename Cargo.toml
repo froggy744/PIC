@@ -1,6 +1,6 @@
 [package]
 name = "pic-rs"
-version = "1.10.0"
+version = "1.10.9"
 edition = "2021"
 description = "A fast native GTK photo gallery"
 license = "MIT"
@@ -38,6 +38,10 @@ gl = "0.14"
 libloading = "0.8"
 symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "alac", "isomp4", "flac", "ogg", "vorbis", "wav", "pcm", "aiff", "id3v2", "opt-simd-sse", "opt-simd-avx"] }
 rustfft = "6"
+gstreamer = "0.24"
+gstreamer-app = "0.24"
+gstreamer-video = "0.24"
+gst-plugin-gtk4 = { version = "0.14", features = ["wayland", "x11egl"] }
 
 [patch.crates-io]
 rawler = { path = "third-party/rawler" }

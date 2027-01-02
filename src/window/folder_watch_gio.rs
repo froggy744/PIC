@@ -123,6 +123,16 @@ impl FolderWatcher {
         Some(root)
     }
 
+    /// Refresh these imported roots as soon as no scan runs.
+    pub(super) fn ask(&self, roots: Vec<String>) {
+        self.state.borrow_mut().ask(roots);
+    }
+
+    /// Stop: refresh none of the roots asked for.
+    pub(super) fn forget_asked(&self) {
+        self.state.borrow_mut().forget_asked();
+    }
+
     /// Drop every pending refresh (library maintenance cancelled the scans).
     pub(super) fn clear_pending(&self) {
         self.state.borrow_mut().clear_pending();

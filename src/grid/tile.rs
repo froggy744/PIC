@@ -1601,6 +1601,7 @@ impl SquareTile {
             edited,
             rating: rating.clamp(0, 5),
             favorite: self.imp().favorite_indicators_visible.get() && favorite,
+            clip_ms: photo.clip_ms(),
         };
         apply_status_marks(&frame, marks);
     }
@@ -2579,21 +2580,33 @@ struct StatusMarks {
     /// 0 (unrated) to 5.
     rating: i32,
     favorite: bool,
+    /// A video's length, 0 while unknown.
+    clip_ms: Option<i64>,
 }
 
 impl StatusMarks {
     fn any(self) -> bool {
-        self.edited || self.rating > 0 || self.favorite
+        self.clip_ms.is_some() || self.edited || self.rating > 0 || self.favorite
     }
 
     /// Which separators show: one between each pair of visible neighbours.
-    fn separators(self) -> (bool, bool) {
+    fn separators(self) -> (bool, bool, bool) {
         let rated = self.rating > 0;
-        (self.edited && (rated || self.favorite), rated && self.favorite)
+        (
+            self.clip_ms.is_some() && (self.edited || rated || self.favorite),
+            self.edited && (rated || self.favorite),
+            rated && self.favorite,
+        )
     }
 
     fn tooltip(self) -> String {
         let mut parts = Vec::new();
+        if let Some(ms) = self.clip_ms {
+            parts.push(match crate::clip::length_text(ms) {
+                Some(length) => format!("Video, {length}"),
+                None => "Video".to_owned(),
+            });
+        }
         if self.edited {
             parts.push("Edited".to_owned());
         }
@@ -2605,6 +2618,31 @@ impl StatusMarks {
         }
         parts.join(" \u{b7} ")
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_video_shares_the_badge_with_the_other_marks() {
+    let marks = |clip_ms, edited, rating, favorite| StatusMarks {
+        edited,
+        rating,
+        favorite,
+        clip_ms,
+    };
+    for (marks, separators, tooltip) in [
+        (marks(Some(83_000), false, 0, false), (false, false, false), "Video, 1:23"),
+        (marks(Some(0), false, 0, true), (true, false, false), "Video \u{b7} Favourite"),
+        (
+            marks(Some(83_000), false, 3, true),
+            (true, false, true),
+            "Video, 1:23 \u{b7} Rating: 3 of 5 \u{b7} Favourite",
+        ),
+        (marks(None, true, 0, true), (false, true, false), "Edited \u{b7} Favourite"),
+    ] {
+        assert!(marks.any());
+        assert_eq!((marks.separators(), marks.tooltip().as_str()), (separators, tooltip));
+    }
+    assert!(!marks(None, false, 0, false).any());
 }
 
 /// Show `marks` in the frame's status bar, building the bar on first use.
@@ -2619,10 +2657,23 @@ fn apply_status_marks(frame: &gtk::Overlay, marks: StatusMarks) {
         return;
     }
     let bar = ensure_status_bar(frame);
-    let (edited_sep, rating_sep) = marks.separators();
+    let (clip_sep, edited_sep, rating_sep) = marks.separators();
     let mut child = bar.first_child();
     while let Some(current) = child {
-        let visible = if current.has_css_class("thumb-status-edited") {
+        let visible = if current.has_css_class("thumb-status-clip") {
+            if let Some(length) = current.last_child().and_downcast::<gtk::Label>() {
+                let text = marks.clip_ms.and_then(crate::clip::length_text);
+                if length.is_visible() != text.is_some() {
+                    length.set_visible(text.is_some());
+                }
+                if let Some(text) = text.filter(|text| *text != length.text()) {
+                    length.set_text(&text);
+                }
+            }
+            marks.clip_ms.is_some()
+        } else if current.has_css_class("thumb-status-sep-clip") {
+            clip_sep
+        } else if current.has_css_class("thumb-status-edited") {
             marks.edited
         } else if current.has_css_class("thumb-status-sep-edited") {
             edited_sep
@@ -2677,12 +2728,24 @@ fn ensure_status_bar(frame: &gtk::Overlay) -> gtk::Widget {
     value.add_css_class("thumb-status-value");
     rating.append(&value);
 
+    let clip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    clip.add_css_class("thumb-status-clip");
+    clip.append(&icon(
+        crate::toolbar_action::icons::VIDEO,
+        "thumb-status-clip-icon",
+    ));
+    let length = gtk::Label::new(None);
+    length.add_css_class("thumb-status-value");
+    clip.append(&length);
+
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     bar.add_css_class(STATUS_BAR_CLASS);
     bar.set_halign(gtk::Align::End);
     bar.set_valign(gtk::Align::End);
     bar.set_margin_bottom(badge_edge_inset(frame));
     bar.set_margin_end(badge_edge_inset(frame));
+    bar.append(&clip);
+    bar.append(&separator("thumb-status-sep-clip"));
     bar.append(&icon("document-edit-symbolic", "thumb-status-edited"));
     bar.append(&separator("thumb-status-sep-edited"));
     bar.append(&rating);

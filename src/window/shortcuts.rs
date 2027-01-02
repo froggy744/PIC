@@ -69,6 +69,9 @@
             front: front_for_keys.current(),
             typing,
             editor_open: edit_escape_slot_for_keys.borrow().is_some(),
+            video: lightbox_for_keys
+                .current_photo()
+                .is_some_and(|photo| photo.is_clip()),
             context_menu_open: photo_context_menu_is_open(),
             immersive: immersive_active_for_keys.get(),
             search_suggestions_shown: search_popup_for_keys
@@ -253,6 +256,10 @@
             Command::ViewerToggleOneToOne => {
                 space_toggle_in_progress_for_keys.set(true);
                 one_to_one_for_keys.set_active(!one_to_one_for_keys.is_active());
+                glib::Propagation::Stop
+            }
+            Command::ViewerPlayPause => {
+                lightbox_for_keys.toggle_playback();
                 glib::Propagation::Stop
             }
             Command::OpenSelected => {

@@ -897,7 +897,8 @@ impl Track {
             .unwrap_or(0.0)
     }
 
-    /// Rating bottom left, favourite top right, edited top left.
+    /// Rating bottom left, favourite top right, edited top left, video bottom
+    /// right.
     fn draw_badges(&self, snapshot: &gtk::Snapshot, photo: &PhotoObject, frame: &graphene::Rect) {
         const SIZE: f32 = 14.0;
         const INSET: f32 = 2.0;
@@ -914,6 +915,9 @@ impl Track {
         let rating = photo.rating();
         if rating > 0 {
             self.draw_badge(snapshot, icons::RATED, left, bottom - SIZE, Some(rating));
+        }
+        if photo.is_clip() {
+            self.draw_badge(snapshot, icons::VIDEO, right - SIZE, bottom - SIZE, None);
         }
     }
 

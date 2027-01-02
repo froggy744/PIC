@@ -223,6 +223,12 @@ fn scan_root(
         !db::path_is_excluded(folder, &excluded)
             && !db::path_is_excluded(&crate::source::reference(file), &excluded)
     });
+    let mut indexed = db::photo_fingerprints(&connection)?;
+    let wanted = crate::clip::Wanted::read(&connection);
+    files.retain(|(file, info, _)| {
+        let path = crate::source::reference(file);
+        !wanted.ignores(&path, Some(info.size()), || indexed.contains_key(&path))
+    });
     discovered_folders.retain(|(path, _)| !db::path_is_excluded(path, &excluded));
     let raw_jpeg_pair_counts = raw_jpeg_pair_counts(&files, &discovered_folders);
     if control.is_cancelled() {
@@ -262,7 +268,6 @@ fn scan_root(
         .map(|(file, info, _)| (crate::source::reference(file), file_fingerprint(info)))
         .collect::<HashMap<_, _>>();
     let from_trash = missing_photos::files_found(&connection, &photos, started)?;
-    let mut indexed = db::photo_fingerprints(&connection)?;
     let mut outcome = {
         let folders = discovered_folders
             .iter()
@@ -469,6 +474,7 @@ fn scan_with_control(
 ) -> Result<Scanned> {
     let mut scanned = Scanned::default();
     scan_root(root, database, events, control, false, &mut scanned, None)?;
+    follow_video_switches(root, database, events, scanned.stopped)?;
     Ok(scanned)
 }
 
@@ -945,7 +951,25 @@ fn scan_in_turn(
         resume,
         scanned,
         Some(previews),
-    )
+    )?;
+    follow_video_switches(root, database, Some(events), scanned.stopped)
+}
+
+/// The switches may have changed while the scan ran.
+fn follow_video_switches(
+    root: &str,
+    database: &Path,
+    events: Option<&Sender<ScanEvent>>,
+    stopped: bool,
+) -> Result<()> {
+    let connection = db::open_existing(database)?;
+    if crate::clip::follow_switches(&connection)? {
+        send_library_counts(events, &connection);
+    }
+    if !stopped {
+        crate::clip::searched(&connection, root)?;
+    }
+    Ok(())
 }
 
 fn send(events: Option<&Sender<ScanEvent>>, event: ScanEvent) {
@@ -1286,6 +1310,56 @@ mod tests {
             );
         }
         drop(connection);
+        fs::remove_dir_all(workspace).unwrap();
+    }
+
+    /// The switch decides what a scan finds; a video it knows keeps its marks
+    /// while videos are off, and only a deleted file loses its row.
+    #[test]
+    fn a_scan_takes_videos_only_while_they_are_on_and_keeps_known_ones() {
+        let workspace =
+            std::env::temp_dir().join(format!("pic-scan-videos-{}", std::process::id()));
+        let root = workspace.join("photos");
+        fs::create_dir_all(&root).unwrap();
+        let clip = crate::clip::details::tests::small_mp4();
+        fs::write(root.join("first.mp4"), &clip).unwrap();
+        let database = workspace.join("catalog.db");
+        let c = Connection::open(&database).unwrap();
+        c.execute_batch(db::SCHEMA).unwrap();
+        let scan = || {
+            let control = ScanControl::default();
+            scan_with_control(root.to_str().unwrap(), &database, None, &control).unwrap();
+        };
+        let rows = || {
+            c.prepare("SELECT clip_ms, height, rating, trashed FROM photos ORDER BY path")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<(i64, i64, i64, i64)>>>()
+                .unwrap()
+        };
+        scan();
+        assert!(rows().is_empty(), "videos are off at first");
+        crate::clip::set_enabled(&c, true).unwrap();
+        scan();
+        assert_eq!(rows(), [(9771, 1920, 0, 0)]);
+
+        // Switched off while a scan runs: its end hides what is in the library.
+        c.execute("UPDATE photos SET rating = 4", []).unwrap();
+        db::set_setting(&c, "videos-enabled", "false").unwrap();
+        let root_path = root.to_str().unwrap().to_owned();
+        crate::clip::set_unsearched(&c, &[root_path, "/offline".into()]).unwrap();
+        fs::write(root.join("second.mp4"), &clip).unwrap();
+        scan();
+        assert_eq!(rows(), [(9771, 1920, 4, 1)], "hidden, kept, no new one");
+        assert_eq!(crate::clip::unsearched(&c), ["/offline"]);
+        crate::clip::set_enabled(&c, true).unwrap();
+        scan();
+        assert_eq!(rows(), [(9771, 1920, 4, 0), (9771, 1920, 0, 0)]);
+        fs::remove_file(root.join("second.mp4")).unwrap();
+        scan();
+        assert_eq!(rows(), [(9771, 1920, 4, 0)]);
+        drop(c);
         fs::remove_dir_all(workspace).unwrap();
     }
 

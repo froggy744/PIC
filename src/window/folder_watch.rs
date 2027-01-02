@@ -120,6 +120,8 @@ pub(super) struct FolderWatch {
     database: Option<PathBuf>,
     watched: HashSet<String>,
     pending: HashMap<String, Instant>,
+    /// Folders to refresh once, watched or not, before the pending ones.
+    asked: Vec<String>,
 }
 
 impl FolderWatch {
@@ -139,6 +141,7 @@ impl FolderWatch {
             // Another library: nothing it watches has been observed yet.
             self.watched.clear();
             self.pending.clear();
+            self.asked.clear();
             self.database = database;
         }
         plan.cancel = monitors
@@ -174,12 +177,31 @@ impl FolderWatch {
         self.pending.insert(root.to_string(), now);
     }
 
-    /// The next root to refresh, taken off the queue: one that has been
-    /// quiet for [`SETTLE`]. None while a scan runs (`busy`): a watch event
+    /// Refresh these roots as soon as no scan runs.
+    pub(super) fn ask(&mut self, roots: Vec<String>) {
+        for root in roots {
+            if !self.asked.contains(&root) {
+                self.asked.push(root);
+            }
+        }
+    }
+
+    /// Stop: the folders asked for are not refreshed either.
+    pub(super) fn forget_asked(&mut self) {
+        self.asked.clear();
+    }
+
+    /// The next root to refresh, taken off the queue: one asked for, else one
+    /// that has been quiet for [`SETTLE`]. None while a scan runs (`busy`): a watch event
     /// never interrupts a scan, the root just waits until it is idle.
     pub(super) fn due(&mut self, now: Instant, busy: bool) -> Option<String> {
         if busy {
             return None;
+        }
+        if !self.asked.is_empty() {
+            let root = self.asked.remove(0);
+            self.pending.remove(&root);
+            return Some(root);
         }
         // The root quiet the longest goes first, so one busy root cannot
         // starve the others.
@@ -197,6 +219,7 @@ impl FolderWatch {
     /// maintenance).
     pub(super) fn clear_pending(&mut self) {
         self.pending.clear();
+        self.asked.clear();
     }
 
     /// The number of watched folders being observed.
@@ -253,6 +276,26 @@ mod tests {
 
     fn library(name: &str) -> Option<PathBuf> {
         Some(PathBuf::from(name))
+    }
+
+    #[test]
+    fn folders_asked_for_are_refreshed_once_watched_or_not() {
+        let mut watch = FolderWatch::default();
+        let now = Instant::now();
+        watch.ask(vec!["/a".into(), "/b".into()]);
+        watch.ask(vec!["/a".into()]);
+        watch.changed("/a", now);
+        // A finished scan reconciles: nothing is watched here.
+        watch.reconcile(None, &set(&[]), &targets(&[], &[]), now);
+        assert_eq!(watch.due(now, true), None, "a scan is running");
+        assert_eq!(watch.due(now, false).as_deref(), Some("/a"));
+        assert_eq!(watch.due(now, false).as_deref(), Some("/b"));
+        assert_eq!(watch.due(now + SETTLE, false), None);
+
+        watch.ask(vec!["/a".into(), "/b".into()]);
+        assert_eq!(watch.due(now, false).as_deref(), Some("/a"));
+        watch.forget_asked();
+        assert_eq!(watch.due(now, false), None, "Stop ends the whole round");
     }
 
     #[test]

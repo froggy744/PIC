@@ -805,6 +805,7 @@ impl CompareWidgets {
         anchor: Option<PhotoId>,
         scroll: f64,
     ) -> Result<(), OpenRefused> {
+        let selection = &comparable(selection);
         let ids: Vec<PhotoId> = selection.iter().map(PhotoObject::id).collect();
         self.session.borrow_mut().open(&ids, anchor, scroll)?;
         self.show(selection);
@@ -819,6 +820,7 @@ impl CompareWidgets {
         anchor: PhotoId,
         scroll: f64,
     ) -> Result<(), OpenRefused> {
+        let view = &comparable(view);
         let ids: Vec<PhotoId> = view.iter().map(PhotoObject::id).collect();
         self.session
             .borrow_mut()
@@ -835,6 +837,7 @@ impl CompareWidgets {
         anchor: PhotoId,
         scroll: f64,
     ) -> Result<(), OpenRefused> {
+        let photos = &comparable(photos);
         let ids: Vec<PhotoId> = photos.iter().map(PhotoObject::id).collect();
         let mut session = self.session.borrow_mut();
         session.open_on_view(&ids, anchor, scroll)?;
@@ -1410,6 +1413,12 @@ impl CompareWidgets {
             self.fill_strip();
         }
     }
+}
+
+/// Compare is for photos: videos are left out.
+fn comparable(photos: &[PhotoObject]) -> Vec<PhotoObject> {
+    let photos = photos.iter().filter(|photo| !photo.is_clip());
+    photos.cloned().collect()
 }
 
 #[cfg(test)]

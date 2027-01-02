@@ -135,11 +135,15 @@ fn migrate_photo_schema(connection: &Connection) -> Result<()> {
             [],
         )?;
     }
-    for (name, kind) in [("hidden_by", "TEXT"), ("hidden_at", "INTEGER")] {
+    for (name, kind) in [("hidden_by", "TEXT"), ("hidden_at", "INTEGER"), ("clip_ms", "INTEGER")] {
         if !columns.iter().any(|column| column == name) {
             connection.execute(&format!("ALTER TABLE photos ADD COLUMN {name} {kind}"), [])?;
         }
     }
+    // Videos are few among many photos: counting them reads only these.
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS photos_clips ON photos(clip_ms, trashed) WHERE clip_ms IS NOT NULL",
+    )?;
     // Older direct SMB/NFS rows have ISO=0 because their scan read only stat
     // data. Clear that examined marker once so refresh indexes a bounded EXIF
     // header, then keep zero for sources with no readable EXIF.

@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS photos (
   trashed BOOLEAN DEFAULT 0,
   -- Why a photo with trashed = 1 is not shown; see db::Hidden.
   hidden_by TEXT,
-  hidden_at INTEGER
+  hidden_at INTEGER,
+  -- Length of a video in milliseconds, 0 while unknown; NULL for a photo.
+  clip_ms INTEGER
 );
 CREATE TABLE IF NOT EXISTS photo_metadata (
   photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
@@ -314,6 +316,8 @@ pub struct Photo {
     /// Last edit time (epoch millis) from `recently_edited`. 0 for ordinary
     /// library rows that have never been edited.
     pub edited_at: i64,
+    /// A video's length in milliseconds, 0 while unknown; `None` for a photo.
+    pub clip_ms: Option<i64>,
 }
 
 impl Photo {
@@ -345,6 +349,8 @@ pub struct PhotoMetadata {
     pub height: Option<i64>,
     pub size_bytes: Option<i64>,
     pub mtime: Option<i64>,
+    /// See [`Photo::clip_ms`].
+    pub clip_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -361,6 +367,7 @@ pub struct SidebarCounts {
     pub recently_added: i64,
     pub history: i64,
     pub collages: i64,
+    pub videos: i64,
     pub ratings: [i64; 5],
 }
 

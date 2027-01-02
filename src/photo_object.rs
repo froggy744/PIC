@@ -26,6 +26,8 @@ mod imp {
         pub section: Cell<Option<&'static str>>,
         #[property(get, set)]
         pub edited_at: Cell<i64>,
+        /// `Photo::clip_ms`. Not a GObject property either.
+        pub clip_ms: Cell<Option<i64>>,
         #[property(get, set)]
         pub taken_at: RefCell<Option<String>>,
         #[property(get, set)]
@@ -129,6 +131,15 @@ impl PhotoObject {
     /// Long edge of the original in pixels, 0 while unknown.
     pub fn long_edge(&self) -> u32 {
         self.width().max(self.height()).max(0) as u32
+    }
+
+    /// A video's length in milliseconds, 0 while unknown; `None` for a photo.
+    pub(crate) fn clip_ms(&self) -> Option<i64> {
+        self.imp().clip_ms.get()
+    }
+
+    pub(crate) fn is_clip(&self) -> bool {
+        self.clip_ms().is_some()
     }
 
     /// `id()` without the GObject property lookup, for walks over a whole
@@ -253,6 +264,7 @@ impl PhotoObject {
             && *imp.history_caption.borrow() == photo.history_caption
             && imp.section.get() == photo.section
             && imp.edited_at.get() == photo.edited_at
+            && imp.clip_ms.get() == photo.clip_ms
             && *imp.taken_at.borrow() == photo.taken_at
             && *imp.camera.borrow() == photo.camera
             && imp.aperture.get() == photo.aperture.unwrap_or_default()
@@ -406,6 +418,7 @@ impl PhotoObject {
         *imp.history_caption.borrow_mut() = photo.history_caption.clone();
         imp.section.set(photo.section);
         imp.edited_at.set(photo.edited_at);
+        imp.clip_ms.set(photo.clip_ms);
         *imp.taken_at.borrow_mut() = photo.taken_at.clone();
         *imp.camera.borrow_mut() = photo.camera.clone();
         imp.aperture.set(photo.aperture.unwrap_or_default());

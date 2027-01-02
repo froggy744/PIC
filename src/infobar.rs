@@ -1462,11 +1462,11 @@ impl InfoBar {
             .filter(|photo| photo.id() == id)
             // A photo opened from outside the library has no catalogue row
             // for the actions to write to.
-            .filter(|photo| PhotoKind::of(photo) == PhotoKind::Library)
+            .filter(|photo| PhotoKind::of(photo) != PhotoKind::Outside)
     }
 
     /// The photo the InfoBar shows, of any kind: what Edit, Draw, Export and
-    /// Print act on (each allowed for every kind, `PhotoKind::capabilities`).
+    /// Print act on (each asks `PhotoKind::capabilities`).
     /// An outside photo's editor saves a copy instead of a recipe.
     pub(crate) fn shown_photo(&self) -> Option<PhotoObject> {
         let id = self.presentation.borrow().target().photo?;
@@ -1496,8 +1496,6 @@ impl InfoBar {
     /// showing the same object again writes nothing.
     fn apply(&self, provided: Option<&PhotoObject>, rewrite_photo: bool) {
         let target = self.presentation.borrow().target();
-        self.compare
-            .set_sensitive(self.presentation.borrow().compare_enabled());
         let last = self.applied.borrow().clone();
         if last.as_ref().map(|last| last.collage) != Some(target.collage) {
             self.write_collage(&target);
@@ -1519,6 +1517,7 @@ impl InfoBar {
         let photo = target.photo.map(|id| self.photo_object(id, provided));
         // `Some(None)`: no object is known for the id; keep what is shown.
         if let Some(None) = photo {
+            self.write_picture_actions(&target);
             self.applied.replace(Some(target));
             return;
         }
@@ -1528,7 +1527,26 @@ impl InfoBar {
         if last.is_none() || rewrite_photo || changed {
             self.write_photo(photo.as_ref(), &target, last.is_none());
         }
+        self.write_picture_actions(&target);
         self.applied.replace(Some(target));
+    }
+
+    /// Compare, Export and Print leave videos out, so they need a photo among
+    /// what they act on: the selection, or the photo shown.
+    fn write_picture_actions(&self, target: &InfoBarTarget) {
+        let has_picture = match &target.mode {
+            InfoBarMode::Selection(sample) => {
+                sample.count > sample.ids.len()
+                    || (self.selection_photos.borrow().iter())
+                        .any(|photo| sample.ids.contains(&photo.id()) && !photo.is_clip())
+            }
+            InfoBarMode::Metadata => self.shown_photo().is_none_or(|photo| !photo.is_clip()),
+        };
+        self.compare
+            .set_sensitive(has_picture && self.presentation.borrow().compare_enabled());
+        let actions = has_picture && target.photo_actions_enabled();
+        self.export.set_sensitive(actions);
+        self.print.set_sensitive(actions);
     }
 
     /// The object for the target's photo id: the one the event carried,
@@ -1827,9 +1845,7 @@ impl InfoBar {
             self.draw.set_sensitive(target.edit_enabled());
             self.add_to_album.set_sensitive(false);
             self.rotate.set_sensitive(false);
-            self.export.set_sensitive(false);
             self.more.set_sensitive(true);
-            self.print.set_sensitive(false);
             self.favorite.remove_css_class("active");
             self.favorite.set_icon_name(icons::FAVOURITE);
             return;
@@ -1893,9 +1909,7 @@ impl InfoBar {
             self.draw.set_sensitive(edit);
             self.add_to_album.set_sensitive(actions && can.albums);
             self.rotate.set_sensitive(actions && can.rotate);
-            self.export.set_sensitive(actions && can.export);
             self.more.set_sensitive(true);
-            self.print.set_sensitive(actions && can.print);
         }
         self.written.replace(Some(WrittenPhoto {
             photo: photo.clone(),

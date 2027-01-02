@@ -390,3 +390,37 @@ int pic_smb_delete(const char *uri, char *error, size_t cap) {
     pthread_mutex_unlock(&lock);
     return result;
 }
+
+/* One file kept open for many reads. For the helper process that reads a
+ * video (src/clip/reader.rs): opening it again for every part is slow. */
+int pic_smb_open(const char *uri, uint64_t *size, char *error, size_t cap) {
+    pthread_mutex_lock(&lock);
+    if (init_smb(error,cap)) { pthread_mutex_unlock(&lock); return -1; }
+    int fd=smbc_open(uri,O_RDONLY,0);
+    if (fd < 0) fail(error,cap,"smbc_open");
+    struct stat st;
+    if (fd >= 0 && smbc_fstat(fd,&st) < 0) { fail(error,cap,"smbc_fstat"); smbc_close(fd); fd=-1; }
+    if (fd >= 0) *size=(uint64_t)st.st_size;
+    pthread_mutex_unlock(&lock);
+    return fd;
+}
+/* How many bytes were read into `bytes`; fewer than asked only at the end. */
+int64_t pic_smb_read_at(int fd, uint64_t offset, unsigned char *bytes, size_t requested,
+                        char *error, size_t cap) {
+    pthread_mutex_lock(&lock);
+    int64_t used=0;
+    if (smbc_lseek(fd,(off_t)offset,SEEK_SET) < 0) { fail(error,cap,"smbc_lseek"); used=-1; }
+    while (used >= 0 && (size_t)used < requested) {
+        ssize_t got=smbc_read(fd,bytes+used,requested-(size_t)used);
+        if (got < 0) { fail(error,cap,"smbc_read"); used=-1; }
+        if (got <= 0) break;
+        used+=got;
+    }
+    pthread_mutex_unlock(&lock);
+    return used;
+}
+void pic_smb_close(int fd) {
+    pthread_mutex_lock(&lock);
+    smbc_close(fd);
+    pthread_mutex_unlock(&lock);
+}

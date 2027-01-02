@@ -210,6 +210,7 @@ fn discover(
     let _session = DiscoverySession;
     let connection = scan_catalogue::open(database)?;
     let excluded = db::excluded_folders(&connection)?;
+    let wanted = crate::clip::Wanted::read(&connection);
     while let Some((path, parent)) = db::next_network_directory(&connection, root)? {
         if db::path_is_excluded(&path, &excluded) {
             db::skip_network_directory(&connection, root, &path)?;
@@ -227,6 +228,10 @@ fn discover(
         }
         let result = source.visit(&path, control, &mut |record| {
             if db::path_is_excluded(&record.path, &excluded) {
+                return true;
+            }
+            let known = || db::photo_is_known(&connection, &record.path).unwrap_or(true);
+            if !record.is_dir && wanted.ignores(&record.path, record.size, known) {
                 return true;
             }
             send_bounded(

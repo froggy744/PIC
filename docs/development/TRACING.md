@@ -37,6 +37,8 @@ A passing display test swallows `stderr`, so add `-- --nocapture` when a trace i
 
 Root availability under `PICASA_TRACE`: `root_probe library=N reachable=true|false elapsed_ms=N root=PATH` for each probe (off the GTK thread), `root_probe library=N stalled=true root=PATH` when one outlives the 4 s stall limit, and `availability_refresh version=N forced=true|false changed=N folders_changed=true|false offline_folders=N` each time the window reads the folder view (it rebuilds the sidebar and badges only when `forced`, `changed` > 0 or `folders_changed`). `PIC_STARTUP stage=folder_availability roots=N unavailable=N` counts roots not known reachable (unknown counts as unavailable) at each folder read.
 
+Videos under `PICASA_TRACE`: `PIC_VIDEO pause shown=N dropped=N` when a video is paused or left: the frames since it last started to play or jumped.
+
 Lightbox large images under `PICASA_TRACE`: `PIC_DECODE stage=full_decode_retain action=publish|skip_not_owner|skip_limit|take_native|release_navigation|release_close`, `stage=full_decode_reuse`, `stage=rgba_resize opaque=`, `stage=rgba_conversion source=rgba_moved`. `scripts/bench-lightbox-large-images.sh` counts cancellations from `decode_done ... outcome=error` and `display_discard` lines.
 
 Test-only variables (`PIC_TEST_*`, `PICASA_TEST_*`, `PIC_BENCH_*`) are read by `#[ignore]`d tests and benchmarks. Find each one's meaning at its read site with `grep -rn '"PIC_TEST_<NAME>"' src`.

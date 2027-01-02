@@ -61,6 +61,8 @@ pub enum SidebarFilter {
     History,
     /// Saved collages: a page of its own, no photo grid.
     Collages,
+    /// Every video.
+    Videos,
     Albums,
     Folder(i64),
     Album(i64),
@@ -99,6 +101,7 @@ pub const RATINGS_VISIBLE_SETTING_KEY: &str = "sidebar-ratings-visible";
 pub const RECENTLY_ADDED_VISIBLE_SETTING_KEY: &str = "sidebar-recently-added-visible";
 pub const HISTORY_VISIBLE_SETTING_KEY: &str = "sidebar-history-visible";
 pub const COLLAGES_VISIBLE_SETTING_KEY: &str = "sidebar-collages-visible";
+pub const VIDEOS_VISIBLE_SETTING_KEY: &str = "sidebar-videos-visible";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SidebarVisibility {
@@ -112,6 +115,7 @@ pub struct SidebarVisibility {
     pub recently_added: bool,
     pub history: bool,
     pub collages: bool,
+    pub videos: bool,
 }
 
 impl Default for SidebarVisibility {
@@ -127,6 +131,7 @@ impl Default for SidebarVisibility {
             recently_added: true,
             history: true,
             collages: true,
+            videos: true,
         }
     }
 }
@@ -152,6 +157,7 @@ impl SidebarVisibility {
             recently_added: visible(connection, RECENTLY_ADDED_VISIBLE_SETTING_KEY),
             history: visible(connection, HISTORY_VISIBLE_SETTING_KEY),
             collages: visible(connection, COLLAGES_VISIBLE_SETTING_KEY),
+            videos: visible(connection, VIDEOS_VISIBLE_SETTING_KEY),
         }
     }
 }
@@ -206,9 +212,10 @@ const FOLDER_REVEALER_KEY: &str = "picasa-sidebar-folder-revealer";
 const FOLDER_INDICATOR_KEY: &str = "picasa-sidebar-folder-indicator";
 const CURRENT_FILTER_KEY: &str = "picasa-sidebar-current-filter";
 const VISIBILITY_KEY: &str = "picasa-sidebar-visibility";
-/// Whether the library has a collage; without one the Collages row is hidden.
-const HAS_COLLAGES_KEY: &str = "pic-sidebar-has-collages";
-const HAS_COLLAGES_CHANGED_KEY: &str = "pic-sidebar-has-collages-changed";
+/// Whether the library has a collage and a video ([`LibraryHas`]); without
+/// one its row is hidden.
+const LIBRARY_HAS_KEY: &str = "pic-sidebar-library-has";
+const LIBRARY_HAS_CHANGED_KEY: &str = "pic-sidebar-library-has-changed";
 const SECTION_PANED_KEY: &str = "picasa-sidebar-section-paned";
 const FOLDER_SECTION_KEY: &str = "picasa-sidebar-folder-section";
 const SHARE_SECTION_KEY: &str = "picasa-sidebar-share-section";
@@ -1210,7 +1217,7 @@ pub fn refresh(
 /// progress calls this frequently, so preserving row identity avoids repeated
 /// layout, selection changes, and signal reconnection on the GTK thread.
 pub fn update_library_counts(scrolled: &gtk::ScrolledWindow, counts: SidebarCounts) {
-    if set_has_collages(scrolled, counts.collages > 0) {
+    if set_library_has(scrolled, LibraryHas::of(&counts)) {
         apply_library_visibility(scrolled, sidebar_visibility(scrolled));
         schedule_section_heights(scrolled);
     }
@@ -1224,6 +1231,7 @@ pub fn update_library_counts(scrolled: &gtk::ScrolledWindow, counts: SidebarCoun
         (SidebarFilter::Ratings, counts.ratings.iter().sum()),
         (SidebarFilter::History, counts.history),
         (SidebarFilter::Collages, counts.collages),
+        (SidebarFilter::Videos, counts.videos),
     ] {
         let Some(row) = row_for_filter(&list, filter) else {
             continue;
@@ -1496,7 +1504,8 @@ fn sync_filter_selection(scrolled: &gtk::ScrolledWindow, filter: SidebarFilter) 
         | SidebarFilter::Rating(_)
         | SidebarFilter::RecentlyAdded
         | SidebarFilter::History
-        | SidebarFilter::Collages => {
+        | SidebarFilter::Collages
+        | SidebarFilter::Videos => {
             select_matching_row(scrolled, LIBRARY_LIST_KEY, filter);
         }
         SidebarFilter::Library | SidebarFilter::Albums => {}
@@ -1529,32 +1538,48 @@ fn sidebar_state(scrolled: &gtk::ScrolledWindow) -> Option<Rc<RefCell<SidebarSta
     }
 }
 
-fn has_collages(scrolled: &gtk::ScrolledWindow) -> bool {
-    unsafe {
-        scrolled
-            .data::<bool>(HAS_COLLAGES_KEY)
-            .is_some_and(|has| *has.as_ref())
+/// Which rows that need something to show have it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct LibraryHas {
+    collages: bool,
+    videos: bool,
+}
+
+impl LibraryHas {
+    fn of(counts: &SidebarCounts) -> Self {
+        Self {
+            collages: counts.collages > 0,
+            videos: counts.videos > 0,
+        }
     }
 }
 
-/// `changed` runs when the library gets its first collage or loses its last,
-/// for the compact rail, which shows the same destinations.
-pub(crate) fn connect_has_collages_changed(
+fn library_has(scrolled: &gtk::ScrolledWindow) -> LibraryHas {
+    unsafe {
+        scrolled
+            .data::<LibraryHas>(LIBRARY_HAS_KEY)
+            .map_or_else(LibraryHas::default, |has| *has.as_ref())
+    }
+}
+
+/// `changed` runs when the library gets its first collage or video or loses
+/// its last, for the compact rail, which shows the same destinations.
+pub(crate) fn connect_library_has_changed(
     scrolled: &gtk::ScrolledWindow,
     changed: Rc<dyn Fn()>,
 ) {
-    unsafe { scrolled.set_data(HAS_COLLAGES_CHANGED_KEY, changed) };
+    unsafe { scrolled.set_data(LIBRARY_HAS_CHANGED_KEY, changed) };
 }
 
-/// Remember whether there are collages. True when that is news.
-fn set_has_collages(scrolled: &gtk::ScrolledWindow, has: bool) -> bool {
-    let before = has_collages(scrolled);
-    unsafe { scrolled.set_data(HAS_COLLAGES_KEY, has) };
+/// Remember what there is. True when that is news.
+fn set_library_has(scrolled: &gtk::ScrolledWindow, has: LibraryHas) -> bool {
+    let before = library_has(scrolled);
+    unsafe { scrolled.set_data(LIBRARY_HAS_KEY, has) };
     if before == has {
         return false;
     }
     let changed = unsafe {
-        (scrolled.data::<Rc<dyn Fn()>>(HAS_COLLAGES_CHANGED_KEY))
+        (scrolled.data::<Rc<dyn Fn()>>(LIBRARY_HAS_CHANGED_KEY))
             .map(|changed| changed.as_ref().clone())
     };
     if let Some(changed) = changed {
@@ -1817,7 +1842,8 @@ fn apply_library_visibility(scrolled: &gtk::ScrolledWindow, visibility: SidebarV
             }
             SidebarFilter::RecentlyAdded => visibility.recently_added,
             SidebarFilter::History => visibility.history,
-            SidebarFilter::Collages => visibility.collages && has_collages(scrolled),
+            SidebarFilter::Collages => visibility.collages && library_has(scrolled).collages,
+            SidebarFilter::Videos => visibility.videos && library_has(scrolled).videos,
             _ => true,
         };
         row.set_visible(visible);
@@ -1831,7 +1857,7 @@ fn populate_library(
     on_clear_history: &Rc<dyn Fn()>,
     scrolled: &gtk::ScrolledWindow,
 ) {
-    set_has_collages(scrolled, counts.collages > 0);
+    set_library_has(scrolled, LibraryHas::of(&counts));
     append_filter(
         list,
         "image-x-generic-symbolic",
@@ -1881,6 +1907,16 @@ fn populate_library(
         None,
         Some(counts.collages),
         SidebarFilter::Collages,
+        false,
+        on_unavailable,
+    );
+    append_filter(
+        list,
+        crate::toolbar_action::icons::VIDEO,
+        "Videos",
+        None,
+        Some(counts.videos),
+        SidebarFilter::Videos,
         false,
         on_unavailable,
     );

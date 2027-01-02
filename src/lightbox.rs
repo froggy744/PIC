@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
+use crate::clip::player::Frame;
 use crate::photo_object::PhotoObject;
 
 mod opening_transition;

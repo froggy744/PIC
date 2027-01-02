@@ -10,6 +10,7 @@ type DecodedHandler = Rc<dyn Fn(bool)>;
 impl ViewerPane {
     /// The next photo starts clean: at Fit, without the last one's 1:1.
     fn leave_photo(&self) {
+        self.clip.show(self.current_photo());
         self.reset_zoom();
         self.textures.drop_native();
         // A pending zoom render belongs to the photo that just left. It
@@ -39,6 +40,7 @@ impl ViewerPane {
     /// The viewer goes away or keeps its last frame: nothing that is still
     /// running for this pane may change what it shows.
     fn stop_work(&self) {
+        self.clip.stop();
         self.opening.skip();
         cancel_lightbox_prefetch();
         // Not stopped here: the editor may be taking this photo over. It

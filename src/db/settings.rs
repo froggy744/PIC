@@ -155,6 +155,11 @@ pub fn sidebar_counts(connection: &Connection) -> Result<SidebarCounts> {
         recently_added: photos.min(recently_added_limit(connection) as i64),
         history: connection.query_row("SELECT COUNT(*) FROM recently_edited h JOIN photos p ON p.id = h.photo_id WHERE p.trashed = 0", [], |row| row.get::<_, i64>(0))? + history_draft_count(connection)?,
         collages: collage_count(connection)?,
+        videos: connection.query_row(
+            "SELECT COUNT(*) FROM photos WHERE trashed = 0 AND clip_ms IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?,
         ratings,
     })
 }

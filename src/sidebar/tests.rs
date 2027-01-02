@@ -173,6 +173,7 @@ fn expansion_test_sidebar(with_shares: bool) -> gtk::ScrolledWindow {
             ratings: [0; 5],
             history: 0,
             collages: 0,
+            videos: 0,
         },
         |_| {},
         noop.clone(),
@@ -1453,6 +1454,7 @@ fn progressive_count_update_preserves_sidebar_rows() {
             ratings: [1, 2, 3, 4, 5],
             history: 0,
             collages: 0,
+            videos: 0,
         },
         &no_args,
         &no_args,
@@ -1469,6 +1471,7 @@ fn progressive_count_update_preserves_sidebar_rows() {
             ratings: [10, 20, 30, 40, 50],
             history: 0,
             collages: 0,
+            videos: 0,
         },
     );
 
@@ -1510,6 +1513,7 @@ fn rating_rows_are_independent_sidebar_destinations() {
             ratings: [1, 2, 3, 4, 5],
             history: 0,
             collages: 0,
+            videos: 0,
         },
         &noop,
         &noop,
@@ -1572,6 +1576,7 @@ fn rating_rows_are_independent_sidebar_destinations() {
             ratings: [10, 20, 30, 40, 50],
             history: 0,
             collages: 0,
+            videos: 0,
         },
     );
     let count = unsafe { row_five.data::<gtk::Label>(FILTER_COUNT_LABEL_KEY).unwrap() };
@@ -1596,31 +1601,37 @@ fn rating_rows_are_independent_sidebar_destinations() {
     assert!(row_five.is_visible());
 }
 
-/// The Collages row needs both a collage and its Settings switch.
+/// The Collages and the Videos row need something to show and their Settings
+/// switch, each on its own.
 #[test]
 #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-fn the_collages_row_shows_once_there_is_a_collage_and_follows_its_switch() {
+fn the_collages_and_videos_rows_show_once_they_have_something_and_follow_their_switch() {
     gtk::init().unwrap();
     let sidebar = expansion_test_sidebar(true);
     let list = stored_widget::<gtk::ListBox>(&sidebar, LIBRARY_LIST_KEY).unwrap();
     let shown = || {
-        row_for_filter(&list, SidebarFilter::Collages)
-            .unwrap()
-            .is_visible()
+        let visible = |filter| row_for_filter(&list, filter).unwrap().is_visible();
+        assert_eq!(
+            visible(SidebarFilter::Collages),
+            visible(SidebarFilter::Videos)
+        );
+        visible(SidebarFilter::Videos)
     };
     let heard = Rc::new(Cell::new(0));
     let changed = heard.clone();
-    connect_has_collages_changed(&sidebar, Rc::new(move || changed.set(changed.get() + 1)));
-    let have = |collages| {
+    connect_library_has_changed(&sidebar, Rc::new(move || changed.set(changed.get() + 1)));
+    let have = |number| {
         let counts = SidebarCounts {
-            collages,
+            collages: number,
+            videos: number,
             ..SidebarCounts::default()
         };
         update_library_counts(&sidebar, counts);
     };
-    let switch = |collages| {
+    let switch = |on| {
         let visibility = SidebarVisibility {
-            collages,
+            collages: on,
+            videos: on,
             ..SidebarVisibility::default()
         };
         apply_visibility(&sidebar, visibility);
@@ -1628,9 +1639,9 @@ fn the_collages_row_shows_once_there_is_a_collage_and_follows_its_switch() {
 
     have(0);
     switch(true);
-    assert!(!shown(), "no collage yet");
+    assert!(!shown(), "none yet");
     have(1);
-    assert!(shown(), "the first collage");
+    assert!(shown(), "the first one");
     switch(false);
     assert!(!shown(), "switched off in Settings");
     have(2);
@@ -1707,6 +1718,7 @@ fn saved_network_shares_populate_at_startup_and_use_the_remaining_height() {
             ratings: [0; 5],
             history: 0,
             collages: 0,
+            videos: 0,
         },
         |_| {},
         no_args.clone(),
@@ -1810,6 +1822,7 @@ fn saved_network_shares_populate_at_startup_and_use_the_remaining_height() {
             recently_added: false,
             history: false,
             collages: false,
+            videos: false,
         },
     );
     assert!(!stored_widget::<gtk::Box>(&sidebar, LIBRARY_HEADING_KEY)
@@ -1834,6 +1847,7 @@ fn saved_network_shares_populate_at_startup_and_use_the_remaining_height() {
             recently_added: false,
             history: false,
             collages: false,
+            videos: false,
             ..SidebarVisibility::default()
         },
     );

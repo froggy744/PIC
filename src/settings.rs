@@ -498,15 +498,39 @@ fn formats_page(
 ) -> gtk::ScrolledWindow {
     let content = page_content(
         "File formats",
-        "Choose which indexed image formats are visible in the library.",
+        "Choose which photo and video file types PIC shows.",
     );
     let standard = settings_list();
     let raw = settings_list();
+    let videos = settings_list();
+    // One switch for all videos, above a switch per type.
+    let show_videos = gtk::Switch::new();
+    show_videos.set_valign(gtk::Align::Center);
+    show_videos.set_active(crate::clip::enabled(&connection.borrow()));
+    {
+        let connection = connection.clone();
+        let formats_changed = formats_changed.clone();
+        show_videos.connect_active_notify(move |toggle| {
+            if let Err(error) =
+                crate::clip::set_enabled(&connection.borrow(), toggle.is_active())
+            {
+                eprintln!("Could not save the Videos switch: {error}");
+                return;
+            }
+            formats_changed();
+        });
+    }
+    append_row(
+        &videos,
+        "Show videos",
+        Some("Finds the videos in your folders and shows them among your photos. Off keeps their ratings and albums."),
+        Some(show_videos.upcast_ref()),
+    );
     for format in crate::image_format::all() {
-        let list = if format.decoder == crate::image_format::DecoderKind::Raw {
-            &raw
-        } else {
-            &standard
+        let list = match format.decoder {
+            crate::image_format::DecoderKind::Raw => &raw,
+            crate::image_format::DecoderKind::Video => &videos,
+            _ => &standard,
         };
         let extensions = format
             .extensions
@@ -517,8 +541,14 @@ fn formats_page(
         let toggle = gtk::Switch::new();
         toggle.set_valign(gtk::Align::Center);
         toggle.set_active(
-            crate::image_format::is_enabled(&connection.borrow(), format).unwrap_or(true),
+            crate::image_format::is_chosen(&connection.borrow(), format).unwrap_or(true),
         );
+        if format.decoder == crate::image_format::DecoderKind::Video {
+            show_videos
+                .bind_property("active", &toggle, "sensitive")
+                .sync_create()
+                .build();
+        }
         let connection = connection.clone();
         let formats_changed = formats_changed.clone();
         toggle.connect_active_notify(move |toggle| {
@@ -527,6 +557,11 @@ fn formats_page(
             {
                 eprintln!("Could not save {} visibility: {error}", format.name);
                 return;
+            }
+            if format.decoder == crate::image_format::DecoderKind::Video {
+                if let Err(error) = crate::clip::follow_switches(&connection.borrow()) {
+                    eprintln!("Could not apply {} visibility: {error}", format.name);
+                }
             }
             formats_changed();
         });
@@ -537,7 +572,11 @@ fn formats_page(
             Some(toggle.upcast_ref()),
         );
     }
-    for (title, list) in [("Standard images", &standard), ("RAW formats", &raw)] {
+    for (title, list) in [
+        ("Videos", &videos),
+        ("Standard images", &standard),
+        ("RAW formats", &raw),
+    ] {
         let heading = gtk::Label::new(Some(title));
         heading.set_halign(gtk::Align::Start);
         heading.add_css_class("settings-section-title");
@@ -676,6 +715,12 @@ fn sidebar_page(
             "Collages",
             "Show Collages in the Library section once there is a collage.",
             crate::sidebar::COLLAGES_VISIBLE_SETTING_KEY,
+        ),
+        (
+            crate::toolbar_action::icons::VIDEO,
+            "Videos",
+            "Show Videos in the Library section once there is a video.",
+            crate::sidebar::VIDEOS_VISIBLE_SETTING_KEY,
         ),
     ];
     for (heading, rows) in [

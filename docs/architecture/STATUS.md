@@ -26,7 +26,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 ## State (2027-01-01)
 
 - **v1.10.0 released 2027-01-01** (tag on `15d935ea`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. v1.0.9 was released 2026-12-24 (tag on `a906108f`), v1.0.8 on 2026-12-20 (tag on `61e52df2`).
-- **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (video and plugins, a request for later).
+- **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (videos: built on the branch `video-support` 2027-01-02, not merged), #321 (webcam: on the same branch), #337 (previous / next with the mouse, no arrow buttons, for later).
 - **Released in v1.0.9:** all the work after v1.0.8. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.
@@ -98,6 +98,7 @@ Ideas and open checks after Find Similar Photos and Duplicates. None is started;
 
 ## Open follow-ups (not release blockers)
 
+- **Tiles too small for their columns (seen 2027-01-02, also in a build of `47d6563d`).** Start PIC, open a folder, then All Photos: some tiles can be narrower than their column. Cause not looked into.
 - **Native package dependencies (2026-12-24):** `scripts/build-native-packages.sh` now adds `gsettings-desktop-schemas`, `libegl1` and `libgles2` (and their Fedora and Arch equivalents); the published v1.0.9 packages lack them. Mention it in the next release notes. Without the schemas, on Wayland, `gtk-xft-dpi` is -1, libadwaita's `sp` widths become 0 and restoring the compact sidebar divides 0 by 0 (`attempt to allocate AdwBin ... with width -2147482283`). With `libegl1` but no `libgles2`, PIC stops at startup (`Couldn't open libGLESv2.so.2`). Not tested: a full Ubuntu desktop.
 - **Tone sliders on JPEGs, extreme settings** (2026-12-28, calculated on grey, not reported by the owner): Shadows +1, Blacks +1 and Whites -1 can still make a lighter tone 3-4 levels (of 255) darker than its neighbour (1-2 levels for Highlights -1 with Shadows +1). Negative Highlights and Fill Light are fixed and tested.
 - **High quality thumbnails of edited RAWs** still take about 2.6 s each with RAW Noise Reduction (0.9 s at the normal size, 2026-12-28).

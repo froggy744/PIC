@@ -222,6 +222,7 @@ fn start_bulk_recipe_update(
     plan: BulkRecipePlan,
     ids: Vec<i64>,
 ) {
+    let ids = db::without_videos(&context.connection.borrow(), ids);
     if ids.is_empty() {
         return;
     }
@@ -724,7 +725,9 @@ fn show_photo_context_menu(
     }
     let collage_ids = selection_ids.clone();
     let collage = add_action("Create Collage…");
-    collage.set_sensitive(collage_ids.len() >= 2);
+    collage.set_sensitive(
+        db::without_videos(&context.connection.borrow(), collage_ids.clone()).len() >= 2,
+    );
     let collage_context = context.clone();
     let dismiss_menu_for_collage = dismiss_menu.clone();
     collage.connect_clicked(move |_| {
@@ -904,6 +907,7 @@ fn show_photo_context_menu(
     let hero_ids: Vec<i64> = std::iter::once(photo.id())
         .chain(selection_ids.iter().copied().filter(|id| *id != photo.id()))
         .collect();
+    let hero_ids = db::without_videos(&context.connection.borrow(), hero_ids);
     let add_to_hero = add_action("Add to Library Hero");
     {
         let context = context.clone();
@@ -1011,12 +1015,10 @@ fn show_photo_context_menu(
     });
 
     #[cfg(target_os = "linux")]
-    if crate::network_shares::private(&photo.path()) {
+    if crate::network_shares::private(&photo.path()) && !photo.is_clip() {
         open_with.set_sensitive(false);
         open_with.set_tooltip_text(Some("Save locally to open in another app"));
     }
-    // No `gio::File` for a direct share (see `source::filename`): its photos
-    // reach neither handler.
     let open_with_path = photo.path();
     let open_with_window = context.window.clone();
     let dismiss_menu_for_open_with = dismiss_menu.clone();
@@ -1026,7 +1028,7 @@ fn show_photo_context_menu(
         // that point and AdwAlertDialog can fall back to a corner placement.
         dismiss_menu_for_open_with();
         if let Some(window) = open_with_window.upgrade() {
-            show_open_with_dialog(window.upcast_ref(), &crate::source::file(&open_with_path));
+            show_open_with_dialog(window.upcast_ref(), &open_with_path);
         }
     });
 
@@ -1208,10 +1210,13 @@ fn show_photo_context_menu(
         // Tags are stored against the catalogue row.
         (Some(&add_tag), can.albums),
         // Versions are looked up from the photo's own catalogue row.
-        (Some(&find_similar), can.albums),
+        (Some(&find_similar), can.collage),
         // The hero needs a catalogue photo of this library.
-        (Some(&add_to_hero), can.albums),
-        (Some(&hero), can.albums),
+        (Some(&add_to_hero), can.collage),
+        (Some(&hero), can.collage),
+        // These two take the picture itself.
+        (Some(&copy), can.export),
+        (Some(&wallpaper), can.export),
         (Some(&collage), can.collage),
         (Some(&copy_action), can.recipe),
         (Some(&paste_action), can.recipe),
@@ -1389,6 +1394,7 @@ fn show_photo_context_menu(
 fn photo_print_requests(connection: &Connection, ids: &[i64]) -> Vec<PhotoPrintRequest> {
     ids.iter()
         .filter_map(|id| db::photo(connection, *id).ok().flatten())
+        .filter(|record| record.clip_ms.is_none())
         .map(|record| PhotoPrintRequest {
             job_name: record
                 .path
@@ -1429,6 +1435,7 @@ fn anchored_export_jobs(
     selected_ids
         .iter()
         .filter_map(|id| known.get(id))
+        .filter(|photo| !photo.is_clip())
         .map(export_job_for_object)
         .collect()
 }
@@ -1662,17 +1669,32 @@ fn apply_wallpaper(path: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn show_open_with_dialog(parent: &gtk::Widget, file: &gio::File) {
+/// The address of a file for another app. Of a direct share as text, with no
+/// `gio::File` (see `source::filename`). Names in it are stored escaped; only
+/// the imported folder of an NFS share can be written as it is.
+fn address_for_apps(reference: &str) -> String {
+    let nfs = reference
+        .strip_prefix("nfs://")
+        .and_then(|rest| rest.split_once('/'));
+    if let Some((host, path)) = nfs {
+        return format!("nfs://{host}/{}", glib::Uri::escape_string(path, Some("/%"), true));
+    }
+    if reference.starts_with("smb://") {
+        return reference.to_owned();
+    }
+    crate::source::file(reference).uri().to_string()
+}
+
+fn show_open_with_dialog(parent: &gtk::Widget, reference: &str) {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
     content.set_margin_top(6);
     content.set_margin_bottom(6);
     content.set_margin_start(6);
     content.set_margin_end(6);
 
-    let path = file
-        .path()
-        .unwrap_or_else(|| std::path::PathBuf::from(file.uri().as_str()));
-    let (content_type, _) = gio::content_type_guess(Some(&path), None::<&[u8]>);
+    let address = address_for_apps(reference);
+    let name = crate::source::filename(reference);
+    let (content_type, _) = gio::content_type_guess(Some(name.as_str()), None::<&[u8]>);
     let apps = gio::AppInfo::all_for_type(content_type.as_str());
     let mut app_buttons = Vec::new();
     let dialog = if apps.is_empty() {
@@ -1697,12 +1719,12 @@ fn show_open_with_dialog(parent: &gtk::Widget, file: &gio::File) {
             .build();
         for (button, app) in app_buttons {
             let app_for_launch = app.clone();
-            let file_for_launch = file.clone();
+            let address = address.clone();
             let dialog_for_launch = dialog.downgrade();
             button.connect_clicked(move |_| {
-                let _ = app_for_launch.launch(
-                    std::slice::from_ref(&file_for_launch),
-                    None::<&gio::AppLaunchContext>,
+                let _ = app_for_launch.launch_uris(
+                    &[address.as_str()],
+                    Some(&crate::platform::host_launch_context()),
                 );
                 if let Some(dialog) = dialog_for_launch.upgrade() {
                     dialog.close();
@@ -1906,9 +1928,9 @@ fn delete_question(
     let (heading, mut body, button) = match (trash, erase) {
         (_, 0) => {
             let body = if trash == 1 {
-                "The photo will be removed from the library and moved to the system Trash."
+                "It will be removed from the library and moved to the system Trash."
             } else {
-                "The photos will be removed from the library and moved to the system Trash."
+                "They will be removed from the library and moved to the system Trash."
             };
             (
                 format!("Move {what} to Trash?"),
@@ -3448,6 +3470,17 @@ mod photo_print_request_tests {
     }
 
     #[test]
+    fn another_app_gets_the_address_of_a_file_on_a_share_escaped_once() {
+        for (stored, address) in [
+            ("nfs://nas/My Films/a%20b.mp4", "nfs://nas/My%20Films/a%20b.mp4"),
+            ("smb://nas/My%20Films/a%20b.mp4", "smb://nas/My%20Films/a%20b.mp4"),
+            ("/home/a b.mp4", "file:///home/a%20b.mp4"),
+        ] {
+            assert_eq!(address_for_apps(stored), address);
+        }
+    }
+
+    #[test]
     fn export_targets_the_selection_or_the_anchor_even_outside_the_gallery_list() {
         let a = library_object(1, "/p/a.jpg");
         let b = library_object(2, "/p/b.jpg");
@@ -3455,6 +3488,15 @@ mod photo_print_request_tests {
         // The selection containing the anchor, in selection order.
         assert_eq!(
             paths(&anchored_export_jobs(&a, &[2, 1], gallery())),
+            ["/p/b.jpg", "/p/a.jpg"]
+        );
+        // A video among them is left out, also as the anchor.
+        let video = library_object(3, "/p/v.mp4");
+        gtk::subclass::prelude::ObjectSubclassIsExt::imp(&video)
+            .clip_ms
+            .set(Some(7000));
+        assert_eq!(
+            paths(&anchored_export_jobs(&video, &[2, 3, 1], gallery())),
             ["/p/b.jpg", "/p/a.jpg"]
         );
         // The anchor is not in the gallery's list (the viewer shows another

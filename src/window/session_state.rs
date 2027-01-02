@@ -230,6 +230,7 @@ impl SessionState {
             "recently-added" => SidebarFilter::RecentlyAdded,
             "history" => SidebarFilter::History,
             "collages" => SidebarFilter::Collages,
+            "videos" => SidebarFilter::Videos,
             value if value.starts_with("rating:") => value[7..]
                 .parse::<u8>()
                 .ok()
@@ -362,6 +363,7 @@ fn view_setting(filter: SidebarFilter) -> String {
         SidebarFilter::RecentlyAdded => "recently-added".into(),
         SidebarFilter::History => "history".into(),
         SidebarFilter::Collages => "collages".into(),
+        SidebarFilter::Videos => "videos".into(),
         SidebarFilter::Albums => "albums".into(),
         SidebarFilter::Folder(id) => format!("folder:{id}"),
         SidebarFilter::Album(id) => format!("album:{id}"),
@@ -745,6 +747,7 @@ mod tests {
             (SidebarFilter::RecentlyAdded, "recently-added"),
             (SidebarFilter::History, "history"),
             (SidebarFilter::Collages, "collages"),
+            (SidebarFilter::Videos, "videos"),
             (SidebarFilter::Albums, "albums"),
             (SidebarFilter::Folder(42), "folder:42"),
             (SidebarFilter::Album(17), "album:17"),

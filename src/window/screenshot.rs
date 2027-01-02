@@ -1,14 +1,13 @@
 //! Capture through the desktop, then open a catalogued photo in Draw.
 mod portal;
 
-use super::{activity::OperationKind, Front, PhotoActionContext};
+use super::{activity::OperationKind, captured_photo, Front, PhotoActionContext};
 use crate::{db, operation_outcome::FileOutcome};
 use anyhow::{Context, Result};
 use gtk4::{self as gtk, prelude::*};
 use std::{
     fs,
     io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -106,27 +105,23 @@ async fn run(
         "Importing screenshot",
         Some(1),
     );
-    let target = database.clone();
-    let result = gio::spawn_blocking(move || {
-        let pictures = dirs::picture_dir()
-            .or_else(|| dirs::home_dir().map(|p| p.join("Pictures")))
-            .context("Could not locate Pictures")?;
-        let path = save(
+    let saved = gio::spawn_blocking(move || {
+        save(
             &uri,
-            &pictures.join("Screenshots"),
-            &chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string(),
-        )?;
-        let id = crate::scanner::index_saved_photo(&target, &path)
-            .with_context(|| format!("Saved {} but could not import it", path.display()))?;
-        // Read the library-wide counts off the main thread.
-        let sidebar = db::open_existing(&target)
-            .and_then(|db| Ok((db::folders(&db)?, db::sidebar_counts(&db)?)));
-        Ok::<_, anyhow::Error>((path, id, sidebar))
+            &captured_photo::folder("Screenshots")?,
+            &captured_photo::timestamp(),
+        )
     })
     .await
     .unwrap_or_else(|_| Err(anyhow::anyhow!("Screenshot worker stopped")));
-    let (path, id, sidebar) = match result {
-        Ok(saved) => saved,
+    let added = match saved {
+        Ok(path) => captured_photo::add_to_library(context, &rebuild, database, path.clone())
+            .await
+            .map(|id| (path, id)),
+        Err(error) => Err(error),
+    };
+    let (path, id) = match added {
+        Ok(added) => added,
         Err(error) => {
             operation.finish(&format!("Screenshot failed: {error:#}"));
             return Ok(());
@@ -134,30 +129,9 @@ async fn run(
     };
     operation.file(path, FileOutcome::Imported, String::new());
     operation.finish("Screenshot imported");
-    if db::connection_path(&context.connection.borrow())? != database {
+    let Some(id) = id else {
         return Ok(());
-    }
-    match sidebar {
-        Ok((folders, counts)) => {
-            if let Some(sidebar) = context.sidebar.borrow().as_ref() {
-                crate::sidebar::refresh(sidebar, &folders, counts, context.on_unavailable.clone());
-            }
-            if folders.iter().any(|folder| folder.watched) {
-                rebuild();
-            }
-        }
-        Err(error) => eprintln!("Could not refresh screenshot folder: {error:#}"),
-    }
-    super::refresh_smart_album_counts(context);
-    if let Some(gallery) = context.gallery.borrow().upgrade() {
-        super::refresh_grid_preserving_folder_viewport(
-            &context.connection,
-            context.filter.get(),
-            &context.search.borrow(),
-            context.sort.get(),
-            &gallery,
-        );
-    }
+    };
     // A long scan may have let the user start another edit meanwhile.
     if context
         .front
@@ -176,45 +150,15 @@ fn save(uri: &str, directory: &Path, timestamp: &str) -> Result<PathBuf> {
     let bytes = fs::read(source)?;
     let format = image::guess_format(&bytes)?;
     let decoded = image::load_from_memory_with_format(&bytes, format)?;
-    fs::create_dir_all(directory)?;
-    // Only publish a complete PNG. A watcher must never read a partial file.
-    let temp = directory.join(format!(".pic-{}.tmp", glib::uuid_string_random()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    let result = (|| -> Result<PathBuf> {
+    let name = format!("Screenshot {timestamp}");
+    captured_photo::publish(directory, &name, "png", |file| {
         if format == image::ImageFormat::Png {
             file.write_all(&bytes)?; // Preserve the desktop's colour profile.
         } else {
-            decoded.write_to(&mut file, image::ImageFormat::Png)?;
+            decoded.write_to(file, image::ImageFormat::Png)?;
         }
-        file.sync_all()?;
-        for n in 0.. {
-            let suffix = if n == 0 {
-                String::new()
-            } else {
-                format!(" ({n})")
-            };
-            let path = directory.join(format!("Screenshot {timestamp}{suffix}.png"));
-            match crate::edit::export_batch::publish_export(&temp, &path, false) {
-                Ok(()) => return Ok(path),
-                Err(e)
-                    if e.downcast_ref::<std::io::Error>()
-                        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-                {
-                    continue
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        unreachable!()
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+        Ok(())
+    })
 }
 
 #[cfg(test)]

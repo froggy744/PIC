@@ -47,6 +47,7 @@ fn refresh(context: &PhotoActionContext, updates: &[(i64, String)], more_coming:
 }
 
 pub(super) fn start(context: &PhotoActionContext, mut ids: Vec<i64>) {
+    ids = db::without_videos(&context.connection.borrow(), ids);
     if ids.is_empty() || context.raw_auto.running.replace(true) {
         return;
     }

@@ -173,6 +173,8 @@ pub enum Destination {
     /// One folder and its subfolders.
     Folder(i64),
     Favorites,
+    /// Every video.
+    Videos,
     /// A manual or Smart Album (through [`album_membership`]).
     Album(i64),
     /// Photos in the edit history.
@@ -323,6 +325,7 @@ impl BrowseScope {
                 )
             }
             Destination::Favorites => "p.favorite = 1".to_owned(),
+            Destination::Videos => "p.clip_ms IS NOT NULL".to_owned(),
             Destination::Album(album_id) => {
                 let (sql, mut args) = album_membership(connection, album_id, params.len() + 1)?;
                 params.append(&mut args);

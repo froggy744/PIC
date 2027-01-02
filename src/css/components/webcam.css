@@ -1,0 +1,17 @@
+/* The window that takes photos with a webcam. */
+.webcam-picture {
+  background-color: #000;
+  border-radius: 12px;
+}
+
+.webcam-flash {
+  background-color: #fff;
+  border-radius: 12px;
+}
+
+.webcam-count {
+  color: #fff;
+  font-size: 96px;
+  font-weight: 700;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}

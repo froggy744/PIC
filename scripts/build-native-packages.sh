@@ -135,6 +135,7 @@ libgpg-error.so.0 libgpg-error0 libgpg-error
 libp11-kit.so.0 libp11-kit0 libp11-kit
 libasound.so.2 libasound2t64 alsa-lib
 libpulse-simple.so.0 libpulse0 libpulse
+libpulse.so.0 libpulse0 libpulse
 "
 
 mapfile -d '' elf_files < <(find "$APPDIR/usr" -type f -print0)

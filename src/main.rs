@@ -3,6 +3,7 @@ mod app_paths;
 mod background_compute;
 mod background_job;
 mod card_copy;
+mod clip;
 mod closed_popover;
 mod collage;
 mod collages_view;
@@ -156,6 +157,10 @@ fn return_large_buffers_on_free() {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if clip::reader::serve_if_asked() {
+        return;
+    }
     return_large_buffers_on_free();
     startup_trace::start();
     #[cfg(target_os = "linux")]

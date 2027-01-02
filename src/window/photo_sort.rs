@@ -101,6 +101,7 @@ pub(super) fn group_by_applies(filter: SidebarFilter) -> bool {
             | SidebarFilter::Rating(_)
             | SidebarFilter::RecentlyAdded
             | SidebarFilter::History
+            | SidebarFilter::Videos
     )
 }
 

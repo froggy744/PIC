@@ -87,6 +87,17 @@ pub fn suspend_network_import(connection: &Connection, root: &str) -> Result<()>
     Ok(())
 }
 
+/// An import that was cut short lists its folders again when it continues:
+/// what PIC looks for has changed since.
+pub fn forget_unfinished_listings(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "DELETE FROM network_import_dirs WHERE root IN
+           (SELECT root FROM network_import_jobs WHERE status IN ('waiting','paused'))",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Everything the job had to do is done. A pause that came first stands.
 pub fn complete_network_import(connection: &Connection, root: &str) -> Result<()> {
     connection.execute(
@@ -350,10 +361,10 @@ pub fn catalog_network_photo(
         });
     let legacy_ready = unchanged && existing.as_ref().is_some_and(|(_, _, _, ready)| *ready);
     connection.execute(
-        "INSERT INTO photos(path,folder_id,mtime,size_bytes,taken_at,added_at)
-         VALUES (?1,?2,?3,?4,CASE WHEN ?3 IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%SZ',?3,'unixepoch') END,CAST(strftime('%s','now') AS INTEGER))
+        "INSERT INTO photos(path,folder_id,mtime,size_bytes,taken_at,clip_ms,added_at)
+         VALUES (?1,?2,?3,?4,CASE WHEN ?3 IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%SZ',?3,'unixepoch') END,?5,CAST(strftime('%s','now') AS INTEGER))
          ON CONFLICT(path) DO UPDATE SET folder_id=?2,mtime=?3,size_bytes=?4",
-        params![path,folder_id,mtime,size],
+        params![path,folder_id,mtime,size,crate::clip::is_clip(path).then_some(0)],
     )?;
     connection.execute(
         "INSERT INTO network_photo_work(path,root,generation,mtime,size,metadata_state,thumbnail_state)
@@ -457,7 +468,7 @@ pub fn finish_network_work(
     if let Some(metadata) = metadata {
         connection.execute(
             "UPDATE photos SET taken_at=?2,camera=?3,aperture=?4,lens=?5,shutter_speed=?6,iso=?7,
-             focal_length=?8,exposure_bias=?9,width=?10,height=?11 WHERE id=?1",
+             focal_length=?8,exposure_bias=?9,width=?10,height=?11,clip_ms=?12 WHERE id=?1",
             params![
                 id,
                 metadata.taken_at,
@@ -469,7 +480,8 @@ pub fn finish_network_work(
                 metadata.focal_length.unwrap_or_default(),
                 metadata.exposure_bias,
                 metadata.width,
-                metadata.height
+                metadata.height,
+                metadata.clip_ms
             ],
         )?;
     }

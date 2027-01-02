@@ -348,7 +348,7 @@ fn uri_host(uri: &str) -> Option<(&str, std::ops::Range<usize>)> {
     Some((host, authority_start..authority_start + host.len()))
 }
 
-fn resolved_uri(uri: &str) -> String {
+pub(crate) fn resolved_uri(uri: &str) -> String {
     let Some((host, range)) = uri_host(uri) else {
         return uri.to_owned();
     };

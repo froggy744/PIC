@@ -37,6 +37,8 @@ pub(super) struct KeyContext {
     /// The photo editor's session is open (its Escape and Space handlers
     /// are installed).
     pub(super) editor_open: bool,
+    /// The viewer shows a video.
+    pub(super) video: bool,
     pub(super) context_menu_open: bool,
     pub(super) immersive: bool,
     /// The search field's suggestion list is shown.
@@ -134,6 +136,8 @@ pub(super) enum KeyCommand {
     /// The editor's Space (Fit / 1:1).
     EditorSpace,
     ViewerToggleOneToOne,
+    /// Play or pause the viewer's video.
+    ViewerPlayPause,
     OpenSelected,
     /// A gallery browse key (arrows, Page Up/Down, Home/End, with Ctrl for
     /// Home/End/Up/Down); passes the key on when the gallery cannot move.
@@ -324,6 +328,8 @@ pub(super) fn key_command(key: Key, mods: ModifierType, context: &KeyContext) ->
         }
         return if context.editor_open && context.front == Front::Editor {
             EditorSpace
+        } else if viewer && context.video {
+            ViewerPlayPause
         } else if viewer || compare || context.front == Front::Collage {
             ViewerToggleOneToOne
         } else {
@@ -438,6 +444,7 @@ mod tests {
             front,
             typing: Typing::No,
             editor_open: false,
+            video: false,
             context_menu_open: false,
             immersive: false,
             search_suggestions_shown: false,
@@ -1114,6 +1121,16 @@ mod tests {
                 NONE,
                 viewer,
                 ViewerToggleOneToOne,
+            ),
+            (
+                "Space plays a video",
+                Key::space,
+                NONE,
+                KeyContext {
+                    video: true,
+                    ..viewer
+                },
+                ViewerPlayPause,
             ),
             ("Ctrl+Space is not Space", Key::space, CTRL, viewer, Pass),
             ("rating in the viewer", Key::_4, NONE, viewer, SetRating(4)),

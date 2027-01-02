@@ -406,6 +406,8 @@ fn create_uncached_with_max(path: &str, destination: &PathBuf, max_edge: u32) ->
         image
     } else if is_raw(path) {
         decode_raw_thumbnail_with_max(path, max_edge)?.image
+    } else if crate::clip::is_clip(path) {
+        crate::clip::picture::still(path)?
     } else {
         let bytes = crate::source::read(path)?;
         if is_jpeg(path) {
@@ -432,7 +434,7 @@ fn create_uncached_with_max(path: &str, destination: &PathBuf, max_edge: u32) ->
     // part of decoding, so its pixels already have display orientation. Do
     // not apply an EXIF orientation a second time; some HEIC files contain
     // both forms of orientation metadata.
-    let orientation = if is_heif(path) || is_svg(path) {
+    let orientation = if is_heif(path) || is_svg(path) || crate::clip::is_clip(path) {
         1
     } else {
         remote_source_orientation.unwrap_or_else(|| exif_orientation(path))

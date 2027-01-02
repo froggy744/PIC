@@ -7,11 +7,14 @@ use gtk4 as gtk;
 /// Variables the AppImage/.deb/.rpm launcher (`usr/bin/pic-rs`) sets so PIC
 /// loads its bundled GTK stack. A host program started with them loads those
 /// libraries instead of its own and fails (#306).
-const BUNDLED_LOADER_VARIABLES: [&str; 4] = [
+const BUNDLED_LOADER_VARIABLES: [&str; 7] = [
     "LD_LIBRARY_PATH",
     "GIO_EXTRA_MODULES",
     "GDK_PIXBUF_MODULE_FILE",
     "G_RESOURCE_OVERLAYS",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+    "GST_PLUGIN_SCANNER_1_0",
+    "GST_REGISTRY_1_0",
 ];
 
 /// Reveal through GTK: the FileManager1 D-Bus service (any desktop's file
@@ -42,7 +45,7 @@ pub(super) fn reveal_file(file: &gio::File) -> bool {
 }
 
 /// A launch context whose children get the host's libraries, not PIC's.
-fn host_launch_context() -> gio::AppLaunchContext {
+pub(super) fn host_launch_context() -> gio::AppLaunchContext {
     let context = gio::AppLaunchContext::new();
     if std::env::var_os("APPDIR").is_some() {
         for variable in BUNDLED_LOADER_VARIABLES {

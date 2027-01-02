@@ -436,6 +436,22 @@ collect_host_dependencies() {
         if ! have pkg-config || ! pkg-config --exists libnfs; then
             add_host_dependency "NFS development files" libnfs-devel libnfs-dev
         fi
+        # Videos: PIC links GStreamer; scripts/bundle-video.sh puts its plugins
+        # into the AppImage.
+        if ! have pkg-config || ! pkg-config --exists gstreamer-gl-1.0 gstreamer-app-1.0; then
+            add_host_dependency "GStreamer development files" gstreamer1-plugins-base-devel \
+                libgstreamer-plugins-base1.0-dev
+        fi
+        local plugin_dir
+        plugin_dir="$(pkg-config --variable=pluginsdir gstreamer-1.0 2>/dev/null)" || plugin_dir=""
+        [[ -f "$plugin_dir/libgstopengl.so" ]] || \
+            add_host_dependency "GStreamer plugins (OpenGL)" gstreamer1-plugins-base gstreamer1.0-gl
+        [[ -f "$plugin_dir/libgstisomp4.so" ]] || \
+            add_host_dependency "GStreamer plugins (good)" gstreamer1-plugins-good gstreamer1.0-plugins-good
+        [[ -f "$plugin_dir/libgstvideoparsersbad.so" ]] || \
+            add_host_dependency "GStreamer plugins (bad)" gstreamer1-plugins-bad-free gstreamer1.0-plugins-bad
+        [[ -f "$plugin_dir/libgstlibav.so" ]] || \
+            add_host_dependency "GStreamer FFmpeg plugin" gstreamer1-plugin-libav gstreamer1.0-libav
         # SVG icon decoding differs by distro generation. Ubuntu 24.04 uses
         # the classic GdkPixbuf librsvg plugin; current Fedora uses glycin-svg.
         if [[ -z "$(find_dconf_gio_module)" ]]; then
@@ -632,6 +648,19 @@ linuxdeploy_path() {
     printf '%s\n' "$tool"
 }
 
+# The FFmpeg source that scripts/bundle-video.sh compiles for this computer's
+# GStreamer, from the cache or, when allowed, downloaded once.
+video_source_path() {
+    local name sha url row
+    row="$("$SOURCE_DIR/scripts/bundle-video.sh" --source-for-host)" || return 1
+    IFS='|' read -r name sha url <<<"$row"
+    if [[ ! -f "$TOOLS_DIR/$name" ]] || ! verify_sha256 "$TOOLS_DIR/$name" "$sha"; then
+        ((ONLINE)) || return 1
+        download_file "$url" "$TOOLS_DIR/$name" "$sha" >&2 || return 1
+    fi
+    printf '%s\n' "$TOOLS_DIR/$name"
+}
+
 ensure_flatpak_runtime() {
     local refs=(
         "org.gnome.Platform//$GNOME_RUNTIME"
@@ -682,6 +711,7 @@ collect_dependencies() {
     MISSING_DEPENDENCIES=()
     HOST_PACKAGES=()
     NEED_LINUXDEPLOY=0
+    NEED_VIDEO_SOURCE=0
     NEED_FLATPAK_SOURCES=0
     NEED_FLATPAK_RUNTIME=0
     NEED_RUST_CRATES=0
@@ -698,6 +728,10 @@ collect_dependencies() {
         if [[ ! -x "$TOOLS_DIR/linuxdeploy-$arch.AppImage" ]] && ! have linuxdeploy; then
             MISSING_DEPENDENCIES+=("AppImage tool: linuxdeploy ($arch)")
             NEED_LINUXDEPLOY=1
+        fi
+        if [[ -n "${SOURCE_DIR:-}" ]] && ! (ONLINE=0; video_source_path) >/dev/null 2>&1; then
+            MISSING_DEPENDENCIES+=("FFmpeg source archive (video decoders in the AppImage)")
+            NEED_VIDEO_SOURCE=1
         fi
     fi
     if [[ "$BUILD_TARGET" == both || "$BUILD_TARGET" == flatpak ]]; then
@@ -721,7 +755,7 @@ collect_dependencies() {
             NEED_FLATPAK_SOURCES=1
         done
     fi
-    if ((NEED_LINUXDEPLOY || NEED_FLATPAK_SOURCES)) && ! have curl && ! have wget; then
+    if ((NEED_LINUXDEPLOY || NEED_VIDEO_SOURCE || NEED_FLATPAK_SOURCES)) && ! have curl && ! have wget; then
         add_host_dependency "Downloader: curl or wget" curl curl
     fi
     if [[ -n "${SOURCE_DIR:-}" && "$BUILD_TARGET" != arm64-deb ]]; then
@@ -775,6 +809,9 @@ dependency_preflight() {
         if ((NEED_LINUXDEPLOY)); then
             tool="$(linuxdeploy_path)" || die "Could not install linuxdeploy."
             [[ -x "$tool" ]] || die "Downloaded linuxdeploy is not executable."
+        fi
+        if ((NEED_VIDEO_SOURCE)); then
+            video_source_path >/dev/null || die "Could not download the FFmpeg source."
         fi
         if ((NEED_FLATPAK_RUNTIME)); then
             ensure_flatpak_runtime || die "Could not install compatible Flatpak runtimes/SDKs."
@@ -979,6 +1016,15 @@ if [ -n "\${APPDIR:-}" ] && [ -d "\$APPDIR/usr/share/$BIN_NAME" ]; then
     # The bundled GLib reads the desktop's settings (GNOME's title-bar button
     # layout among them) through the dconf backend shipped beside it.
     export GIO_EXTRA_MODULES="\$PREFIX/lib/gio/modules\${GIO_EXTRA_MODULES:+:\$GIO_EXTRA_MODULES}"
+
+    # Videos play through the bundled GStreamer and its own plugins only: the
+    # host's are made for the host's version.
+    if [ -d "\$PREFIX/lib/gstreamer-1.0" ]; then
+        unset GST_PLUGIN_PATH GST_PLUGIN_PATH_1_0 GST_PLUGIN_SYSTEM_PATH
+        export GST_PLUGIN_SYSTEM_PATH_1_0="\$PREFIX/lib/gstreamer-1.0"
+        export GST_PLUGIN_SCANNER_1_0="\$PREFIX/libexec/gst-plugin-scanner"
+        export GST_REGISTRY_1_0="\${XDG_CACHE_HOME:-\${HOME:-/tmp}/.cache}/pic-rs/gstreamer-plugins.bin"
+    fi
 
     # Only there when the bundled GTK draws coloured shadows too strong; see
     # scripts/fix-bundled-gtk-shadows.sh.
@@ -1330,6 +1376,13 @@ build_appimage() {
         "${host_only_libraries[@]}" \
         --deploy-deps-only "$appdir/usr/lib/gio/modules/libdconfsettings.so"
     ok "Bundled GLib dconf settings backend: $dconf_module"
+
+    local video_source
+    video_source="$(video_source_path)" || \
+        die "The FFmpeg source is not cached. Run '$0 local --check-dependencies' to approve downloading it."
+    log "Bundling video playback"
+    bash "$SOURCE_DIR/scripts/bundle-video.sh" "$appdir" "$linuxdeploy" "$video_source" \
+        "$app_work/video" "${host_only_libraries[@]}" || die "Could not bundle video playback."
 
     resource_root="$appdir/usr/share/$BIN_NAME"
     copy_runtime_resources "$resource_root"

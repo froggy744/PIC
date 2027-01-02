@@ -11,6 +11,8 @@ pub enum DecoderKind {
     Heif,
     Raw,
     Svg,
+    /// A video: see `clip`.
+    Video,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +138,54 @@ pub const FORMATS: &[ImageFormat] = &[
         extensions: &["raw"],
         decoder: DecoderKind::Raw,
     },
+    ImageFormat {
+        id: "mp4",
+        name: "MP4",
+        extensions: &["mp4", "m4v", "f4v"],
+        decoder: DecoderKind::Video,
+    },
+    ImageFormat {
+        id: "mov",
+        name: "QuickTime",
+        extensions: &["mov"],
+        decoder: DecoderKind::Video,
+    },
+    ImageFormat {
+        id: "3gp",
+        name: "3GP",
+        extensions: &["3gp", "3g2"],
+        decoder: DecoderKind::Video,
+    },
+    ImageFormat {
+        id: "mkv",
+        name: "Matroska",
+        extensions: &["mkv"],
+        decoder: DecoderKind::Video,
+    },
+    ImageFormat {
+        id: "webm",
+        name: "WebM",
+        extensions: &["webm"],
+        decoder: DecoderKind::Video,
+    },
+    ImageFormat {
+        id: "avi",
+        name: "AVI",
+        extensions: &["avi"],
+        decoder: DecoderKind::Video,
+    },
+    ImageFormat {
+        id: "mpeg",
+        name: "MPEG",
+        extensions: &["mpg", "mpeg", "vob"],
+        decoder: DecoderKind::Video,
+    },
+    ImageFormat {
+        id: "avchd",
+        name: "AVCHD",
+        extensions: &["mts", "m2ts"],
+        decoder: DecoderKind::Video,
+    },
 ];
 
 pub fn all() -> &'static [ImageFormat] {
@@ -171,7 +221,15 @@ pub fn setting_key(format: &ImageFormat) -> String {
     format!("format-enabled-{}", format.id)
 }
 
+/// Whether photos of this format are shown. A video format also needs the
+/// Videos switch, which is off until the user turns it on.
 pub fn is_enabled(connection: &Connection, format: &ImageFormat) -> Result<bool> {
+    Ok(is_chosen(connection, format)?
+        && (format.decoder != DecoderKind::Video || crate::clip::enabled(connection)))
+}
+
+/// The format's own switch in Settings, whatever the Videos switch says.
+pub fn is_chosen(connection: &Connection, format: &ImageFormat) -> Result<bool> {
     Ok(crate::db::setting(connection, &setting_key(format))?.as_deref() != Some("false"))
 }
 

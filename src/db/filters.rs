@@ -33,6 +33,8 @@ pub enum Field {
     /// Time of day the photo was taken, whatever the date.
     CaptureTime,
     FileType,
+    /// Photos or videos.
+    Kind,
     Rating,
     Files,
     Flash,
@@ -68,7 +70,7 @@ pub enum Field {
     MonthAlbums,
 }
 impl Field {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Camera,
         Self::CameraMake,
         Self::Lens,
@@ -80,6 +82,7 @@ impl Field {
         Self::CaptureDate,
         Self::CaptureTime,
         Self::FileType,
+        Self::Kind,
         Self::Rating,
         Self::Files,
         Self::Flash,
@@ -108,6 +111,7 @@ impl Field {
             Self::CaptureDate => "Capture date",
             Self::CaptureTime => "Capture time",
             Self::FileType => "File type",
+            Self::Kind => "Photos or videos",
             Self::Rating => "Rating",
             Self::Files => "Files",
             Self::Flash => "Flash used",
@@ -167,6 +171,7 @@ impl Field {
                 " AS d))"
             ),
             Self::FileType => "m.file_type",
+            Self::Kind => "CASE WHEN mp.clip_ms IS NULL THEN 'photo' ELSE 'video' END",
             Self::Rating => "mp.rating",
             Self::Files => "NULL",
             Self::Flash => "m.flash",
@@ -221,6 +226,9 @@ impl Field {
                 "Missing / unknown"
             }
             .into();
+        }
+        if self == Self::Kind {
+            return if value == "video" { "Videos" } else { "Photos" }.into();
         }
         if self == Self::Rating {
             return match value {
@@ -959,6 +967,30 @@ mod tests {
                 ("Photos 2019-12 December".into(), 2)
             ]
         );
+    }
+
+    #[test]
+    fn videos_are_a_destination_a_filter_and_a_smart_album() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO photos(id,path,clip_ms,trashed) VALUES
+                (1,'/a.jpg',NULL,0),(2,'/b.mp4',0,0),(3,'/c.mov',9000,0),(4,'/d.mov',9000,1);",
+        )
+        .unwrap();
+        let mut rules = AlbumRules::default();
+        let chosen = rules.categories.entry(Field::Kind).or_default();
+        chosen.values.push("video".into());
+        let saved = AlbumRules::parse(&rules.to_json().unwrap()).unwrap();
+        assert_eq!(count_matching(&c, &saved.to_scope()).unwrap(), 2);
+        assert_eq!(crate::db::sidebar_counts(&c).unwrap().videos, 2);
+        let values: Vec<_> = facets(&c, &BrowseScope::default(), Field::Kind)
+            .unwrap()
+            .iter()
+            .map(|facet| (Field::Kind.display(&facet.value), facet.count))
+            .collect();
+        assert_eq!(values, [("Photos".to_owned(), 1), ("Videos".to_owned(), 2)]);
+        assert_eq!(crate::db::without_videos(&c, vec![3, 1, 2]), [1]);
     }
 
     #[test]

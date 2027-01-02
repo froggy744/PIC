@@ -98,7 +98,8 @@ dpkg --add-architecture arm64
     build-essential gcc-$triple g++-$triple mold cmake nasm pkg-config \
     curl git ca-certificates python3 dpkg-dev libglib2.0-dev-bin libglib2.0-bin \
     libc6-dev:arm64 libgtk-4-dev:arm64 libadwaita-1-dev:arm64 \
-    libsmbclient-dev:arm64 libnfs-dev:arm64
+    libsmbclient-dev:arm64 libnfs-dev:arm64 \
+    libgstreamer1.0-dev:arm64 libgstreamer-plugins-base1.0-dev:arm64
 } >/tmp/apt.log 2>&1 || { tail -30 /tmp/apt.log; exit 1; }
 
 # Debian 13's Rust (1.85) is older than third-party/rawler needs.
@@ -180,7 +181,9 @@ linked="$(cd /tmp/deps && DEB_HOST_ARCH=arm64 dpkg-shlibdeps -O "$prefix/libexec
 [[ -n "$linked" ]] || { echo "Could not read the linked libraries."; exit 1; }
 runtime="libgl1, libegl1, libgles2, libfontconfig1, libpulse0, librsvg2-common, \
 adwaita-icon-theme, dconf-gsettings-backend, gsettings-desktop-schemas, \
-shared-mime-info, hicolor-icon-theme"
+shared-mime-info, hicolor-icon-theme, gstreamer1.0-plugins-base, \
+gstreamer1.0-gl, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, \
+gstreamer1.0-libav"
 
 chmod -R u+rwX,go+rX,go-w "$pkg"
 install -d "$pkg/DEBIAN"

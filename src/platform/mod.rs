@@ -28,6 +28,15 @@ pub(crate) fn reveal_file(file: &gio::File) {
     }
 }
 
+/// A launch context whose children get the host's libraries, not the ones PIC
+/// brought along: a video player would otherwise load PIC's FFmpeg.
+pub(crate) fn host_launch_context() -> gio::AppLaunchContext {
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    return imp::host_launch_context();
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    gio::AppLaunchContext::new()
+}
+
 /// Install platform-only mount-change notifications and retain any native
 /// monitor object on the window for the lifetime of the application.
 pub(crate) fn install_native_mount_monitor(

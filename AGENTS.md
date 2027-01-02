@@ -54,6 +54,7 @@ Opt-in environment variables read at runtime. Never remove them. `PICASA_TRACE` 
 - Packaging entry point: `./scripts/PIC-build-linux-one-script.sh local` (add `--appimage-only` or `--flatpak-only`). Only run when packaging is actually the task.
 - `.deb`/`.rpm`/Arch packages: follow `docs/build/linux.md`, ".deb, .rpm and Arch packages".
 - Automatic package test: `./scripts/test-native-packages.sh --packages dist/vX.Y.Z-packages --distro ubuntu` (throwaway container, temporary `HOME`; omit `--distro` for all three; screenshots in `reports/package-tests/`).
+- ARM64 `.deb`: to connect to the owner's M1 Mac and its Debian 13 VM, install a build there or test it, follow `docs/build/arm64-vm-test.md`.
 - Trying the `.deb` by hand on Ubuntu 24.04: use the owner's `pic-ubuntu` toolbox, from the repo root. It shares the real home folder, so PIC there can open the **real library**: close any other PIC first, and agents must not start it without the owner's OK.
   - Create it if missing: `toolbox create --distro ubuntu --release 24.04 pic-ubuntu`
   - Install: `toolbox run -c pic-ubuntu sudo apt-get update`, then `toolbox run -c pic-ubuntu sudo apt-get install -y ./dist/vX.Y.Z-packages/pic-rs_X.Y.Z-1_amd64.deb`

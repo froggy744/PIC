@@ -53,7 +53,7 @@ pub fn library_home_data_for_album(
 ) -> Result<LibraryHomeData> {
     let added = {
         let mut query = connection.prepare(
-            "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+            "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms
              FROM photos p LEFT JOIN folders f ON f.id=p.folder_id
              WHERE p.trashed=0 ORDER BY p.added_at DESC,p.id DESC LIMIT ?1",
         )?;
@@ -262,10 +262,10 @@ fn hero_album_sample(connection: &Connection, album_id: i64, seed: u64) -> Resul
         )
     };
     let mut query = connection.prepare(&format!(
-        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms
          FROM album_photos ap JOIN photos p ON p.id=ap.photo_id
          LEFT JOIN folders f ON f.id=p.folder_id
-         WHERE ap.album_id=?1 AND p.trashed=0 ORDER BY {order} LIMIT ?2"
+         WHERE ap.album_id=?1 AND p.trashed=0 AND p.clip_ms IS NULL ORDER BY {order} LIMIT ?2"
     ))?;
     let rows = query.query_map(params![album_id, HERO_ALBUM_SAMPLE], photo_from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

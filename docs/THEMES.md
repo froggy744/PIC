@@ -293,9 +293,34 @@ immersive overlay have no decoration.
 - `themes/standard/theme.css` is the shortest real example: it resets the
   dark base back to the stock libadwaita look.
 - `themes/teal/theme.css` shows a recolored appearance palette.
-- A rule for `window` also styles the small windows (Import, Webcam, Missing
-  Photos); the main window alone is `window.pic-main-window`. The test
-  `small_windows_are_readable_in_every_theme` checks their text.
+- **White (or dark) text in one theme.** A rule for `window` also styles the
+  small windows (Webcam, network shares, Import, Missing Photos); the main
+  window alone is `window.pic-main-window`. A theme with dark small windows
+  and light pages, such as PIC Default, needs both (#336):
+
+  ```css
+  /* Small windows: white text on the dark surface. */
+  window { background: #2b343d; color: #ffffff; }
+  /* The main window keeps dark text on its light pages. */
+  window.pic-main-window { color: #22272b; }
+  ```
+
+  Do not use `window:not(.pic-main-window)`: it is stronger than
+  `.settings-window` and turns the text of the light Settings window white.
+- A theme that colours `button image` changes the icons of every button. The
+  video player's bar is dark in all themes and keeps its icons white itself, in
+  `src/css/components/clip_player.css`:
+
+  ```css
+  .clip-bar button image,
+  button.clip-start image { color: inherit; }
+  ```
+
+- After changing these, run `small_windows_are_readable_in_every_theme` and
+  `the_video_bar_is_white_on_dark_in_every_theme` (see "Ignored Rust tests" in
+  `scripts/README-gui-tests.md`). They name the theme and the part that is hard
+  to read; `PIC_THEME_WINDOW_SHOTS` and `PIC_THEME_BAR_SHOTS`, each set to an
+  existing folder, save a picture per theme.
 - Always style the scroll-follow folder marker
   (`.navigation-sidebar row.sidebar-scroll-location`) and the segmented
   toggles (`.crop-aspect-button:checked`, `.crop-orientation-row button:checked`,

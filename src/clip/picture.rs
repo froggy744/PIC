@@ -296,7 +296,9 @@ mod tests {
                     failed.push((name, shared));
                     continue;
                 };
-                assert!((2900..3600).contains(&found.length_ms), "{name} {found:?}");
+                // GStreamer only estimates the length of such a file.
+                let most = if name == "d.mpg" { 3800 } else { 3600 };
+                assert!((2900..most).contains(&found.length_ms), "{name} {found:?}");
                 assert_eq!((found.width, found.height), (640, 360), "{name}");
                 for (stripe, colour) in colours.iter().enumerate() {
                     let seen = picture.get_pixel(stripe as u32 * 160 + 80, 180).0;

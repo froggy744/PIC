@@ -37,7 +37,9 @@ pub fn start() -> Result<()> {
 /// even decoded.
 pub fn player(video_sink: &gst::Element, sound: bool) -> Result<gst::Element> {
     start()?;
-    let player = gst::ElementFactory::make("playbin3")
+    // Not playbin3: with GStreamer 1.26 (Debian 13) about 1 start in 200 never
+    // ends, whatever the file type.
+    let player = gst::ElementFactory::make("playbin")
         .property("video-sink", video_sink)
         .build()
         .map_err(|_| not_available("GStreamer's playback plugin is missing"))?;

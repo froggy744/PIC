@@ -9,7 +9,11 @@ use gstreamer as gst;
 use gtk4::{gdk, glib};
 use std::{
     cell::RefCell,
-    os::fd::{AsRawFd, OwnedFd},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::net::UnixStream,
+    },
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
@@ -78,6 +82,9 @@ impl Finder {
                 None => {
                     let list = gst::DeviceMonitor::new();
                     list.add_filter(Some(WEBCAM), None);
+                    // GStreamer hides V4L2's own webcams once its PipeWire plugin
+                    // is installed, also when PipeWire does not run.
+                    list.set_show_all_devices(!pipewire_answers(&pipewire_folders()));
                     // Without any way to look for devices there is no webcam.
                     let _ = list.start();
                     List::Computer(list)
@@ -205,6 +212,24 @@ async fn ask_desktop() -> Result<Option<OwnedFd>> {
     let place = reply.child_value(0).get::<glib::variant::Handle>();
     let handles = handles.context("The desktop handed no webcam over")?;
     Ok(Some(handles.get(place.map_or(0, |handle| handle.0))?))
+}
+
+/// Where PipeWire's socket can be, as its own library looks for it.
+fn pipewire_folders() -> Vec<PathBuf> {
+    ["PIPEWIRE_RUNTIME_DIR", "XDG_RUNTIME_DIR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .chain([PathBuf::from("/run/pipewire")])
+        .collect()
+}
+
+fn pipewire_answers(folders: &[PathBuf]) -> bool {
+    let name = std::env::var_os("PIPEWIRE_REMOTE").filter(|name| !name.is_empty());
+    let name = name.unwrap_or_else(|| "pipewire-0".into());
+    folders
+        .iter()
+        .any(|folder| UnixStream::connect(folder.join(Path::new(&name))).is_ok())
 }
 
 /// The largest picture a webcam sends smoothly. A webcam names many sizes, and
@@ -383,6 +408,19 @@ fn explain(error: &glib::Error) -> String {
 mod tests {
     use super::*;
     use std::str::FromStr;
+
+    #[test]
+    fn pipewire_counts_only_while_it_answers() {
+        let folder = std::env::temp_dir().join(glib::uuid_string_random());
+        std::fs::create_dir(&folder).unwrap();
+        let folders = [folder.join("missing"), folder.clone()];
+        assert!(!pipewire_answers(&folders), "nothing there");
+        let running = std::os::unix::net::UnixListener::bind(folder.join("pipewire-0")).unwrap();
+        assert!(pipewire_answers(&folders));
+        drop(running);
+        assert!(!pipewire_answers(&folders), "only its old socket is left");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_webcam_is_asked_for_its_largest_smooth_picture() {

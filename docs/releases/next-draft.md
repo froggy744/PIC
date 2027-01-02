@@ -17,7 +17,7 @@ More in the [Videos guide](../guides/videos.md).
 
 ## Webcam
 
-**Take Webcam Photo…** in the InfoBar menu takes photos with a webcam, with a timer if you like. They are saved in `Pictures/Webcam` and added to the library. ([#321](https://github.com/froggy744/PIC/issues/321))
+**Take Webcam Photo…** in the InfoBar menu takes photos with a webcam, with a timer if you like. They are saved in `Pictures/Webcam` and added to the library. It works with and without PipeWire. ([#321](https://github.com/froggy744/PIC/issues/321))
 
 ## Screenshots
 

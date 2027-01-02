@@ -26,7 +26,7 @@ For a new review round, run `mattpocock-skills:improve-codebase-architecture` an
 ## State (2027-01-01)
 
 - **v1.10.0 released 2027-01-01** (tag on `15d935ea`), with AppImage, Flatpak, .deb, .rpm and Arch packages; the website points to it. v1.0.9 was released 2026-12-24 (tag on `a906108f`), v1.0.8 on 2026-12-20 (tag on `61e52df2`).
-- **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (videos: built on the branch `video-support` 2027-01-02, not merged), #321 (webcam: on the same branch), #337 (previous / next with the mouse, no arrow buttons, for later).
+- **GitHub issues (2026-12-22):** #309 to #316 are closed; #313 (slider colours) by decision, the sliders keep their thin strokes, no code change. Open: #240 (videos) and #321 (webcam; not tried with a real one), both merged into `main` 2027-01-02, and #337 (previous / next with the mouse, no arrow buttons, for later).
 - **Released in v1.0.9:** all the work after v1.0.8. Write-ups in [`STATUS-completed.md`](STATUS-completed.md): `grep -n "after v1.0.8\|Edit Tools round"`. The Edit Tools commits say candidates 98 to 101, numbers other work already had: refer to that round by name.
 - **Phase (owner, 2026-12-09): release stability.** Confirmed problems only; keep all architecture decisions; no speculative abstractions, unneeded refactoring or UI redesign. Start a review round or a candidate only when the owner asks for it by number.
 - **Freeze (owner, 2026-12-13):** RAW engine and performance work, except confirmed bugs, image-quality defects, significant user-facing regressions and what the owner asks for. Lifted once for the new RAW Auto; back in force since its merge.

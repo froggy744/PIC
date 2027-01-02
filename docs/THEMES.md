@@ -87,7 +87,7 @@ Display providers use the following priorities relative to GTK's
 | Offset | Providers |
 | --- | --- |
 | -1 | Named-colour defaults: quick filters (`pic_filter_*`), toolbar actions (`pic_toolbar_*`), thumbnail marks (`pic_thumb_*`) |
-| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_panel_*` (surface, text and accent of the sidebar, tools panel and Properties), `pic_sidebar_divider`, `pic_sidebar_divider_hover`, `pic_photostrip_edge`, `pic_compare_bg`, `pic_page_light` (define it, in any colour, to have the window's own background painted behind the viewer and Compare, and leave those clear), `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, `pic_photo_pointed` and `pic_photo_pointed_line` (round the photo or album cover under the pointer: the sidebar's row highlight, five times as strong, and the page's colour for the thin line inside; default halfway from `theme_bg_color` to `theme_fg_color`), listed in `src/css/base.css`; `pic_row_highlight`, the highlight under the pointer in the sidebar and right-click menus, has no default: without it the highlight is a tint of the text colour); the discovered base theme, installed afterwards |
+| 0 | Embedded base, with named defaults for colours drawn by single rules or code (`pic_page_fill`, `pic_panel_*` (surface, text and accent of the sidebar, tools panel and Properties), `pic_sidebar_divider`, `pic_sidebar_divider_hover`, `pic_photostrip_edge`, `pic_player_*` (the video player), `pic_compare_bg`, `pic_page_light` (define it, in any colour, to have the window's own background painted behind the viewer and Compare, and leave those clear), `pic_choice`, `pic_drop_target`, `pic_overlay_frame`, `pic_dashed_frame`, `pic_frame_edge`, `pic_loading_dot`, `pic_editor_button_*`, `pic_format_button_edge`, `pic_selected_focus`, `pic_slider_handle`, `pic_auto`, `pic_photo_pointed` and `pic_photo_pointed_line` (round the photo or album cover under the pointer: the sidebar's row highlight, five times as strong, and the page's colour for the thin line inside; default halfway from `theme_bg_color` to `theme_fg_color`), listed in `src/css/base.css`; `pic_row_highlight`, the highlight under the pointer in the sidebar and right-click menus, has no default: without it the highlight is a tint of the text colour); the discovered base theme, installed afterwards |
 | +1 | Most selected theme overlays |
 | +2 | Metadata layout, edit mode and bookshelf background |
 | +3 | Themes with `layer: above-editor` (PIC Default, PIC Dark, Terminal, Monochrome Studio, Windows Old Screen, iDark, Darkroom, Studio, Studio Colours); album components |
@@ -214,6 +214,30 @@ on the bar buttons; use the colours above. Image-level rules (for example
 are not toolbar actions and stay theme/native owned. Check a theme with
 `scripts/test-toolbar-actions.sh [SCREENSHOT_DIR] [THEME…]`.
 
+### Video player
+
+The player lies on the picture, just above the InfoBar, and has the InfoBar's
+colours. Its provider, `clip_player.css`, reads these named colours:
+
+| Name | Default | Used for |
+| --- | --- | --- |
+| `pic_player_bg` | `@window_bg_color` | the bar, the big Play button and messages (drawn slightly see-through, so name a solid colour) |
+| `pic_player_fg` | `@theme_fg_color` | icons, times and the empty part of the lines |
+| `pic_player_accent` | `@accent_bg_color` | the played part and the volume |
+| `pic_player_edge` | `alpha(@pic_player_fg, 0.22)` | the outline |
+
+Set them in `theme.css` when the InfoBar has another colour than the window, or
+when the accent is hard to see on it:
+
+```css
+@define-color pic_player_bg @pic_bar_color;
+@define-color pic_player_fg @pic_bar_text;
+@define-color pic_player_accent #6AA3E8;
+```
+
+Do not set them in iDark: it is the base layer below every other theme, so its
+values would replace the defaults everywhere.
+
 ## Shipped themes
 
 Theme folder names are stable saved ids. The current shipped folders are
@@ -307,18 +331,11 @@ immersive overlay have no decoration.
 
   Do not use `window:not(.pic-main-window)`: it is stronger than
   `.settings-window` and turns the text of the light Settings window white.
-- A theme that colours `button image` changes the icons of every button. The
-  video player keeps its own colours in `src/css/components/clip_player.css`:
-  one pair for themes with `dark: true`, one for the light ones. Everything in
-  its bar takes the bar's colour, so these are the only places to change:
-
-  ```css
-  .clip-bar { background-color: rgba(44, 44, 49, 0.84); color: #ffffff; }
-  .clip-bar.clip-light { background-color: rgba(250, 250, 251, 0.92); color: #2b2b30; }
-  ```
+- A theme that colours `button image` changes the icons of every button, except
+  in the video player, which has colours of its own (see "Video player").
 
 - After changing these, run `small_windows_are_readable_in_every_theme` and
-  `the_video_bar_follows_light_and_dark_themes` (see "Ignored Rust tests" in
+  `the_video_bar_has_the_colours_of_every_theme` (see "Ignored Rust tests" in
   `scripts/README-gui-tests.md`). They name the theme and the part that is hard
   to read; `PIC_THEME_WINDOW_SHOTS` and `PIC_THEME_BAR_SHOTS`, each set to an
   existing folder, save a picture per theme.

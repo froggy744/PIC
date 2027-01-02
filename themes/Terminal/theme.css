@@ -11,6 +11,10 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @pic_bar_color;
+@define-color pic_player_fg @pic_bar_text;
+
 /* Terminal: phosphor-green text on near-black panels, monospace labels,
    square controls, and crisp one-pixel dividers. */
 

@@ -11,6 +11,11 @@
    picker-order: 2
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @pic_bar_color;
+@define-color pic_player_fg @pic_bar_text;
+@define-color pic_player_accent #6EB0F0;
+
 /* PIC Pro Dark: deep charcoal chrome, near-black content surfaces,
    single restrained steel accent. Depth from soft luminosity and
    precise hairlines rather than saturation. */

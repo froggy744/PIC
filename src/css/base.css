@@ -115,6 +115,13 @@ paned.sidebar-section-paned > separator:hover {
 @define-color pic_sidebar_divider alpha(@theme_fg_color, 0.22); /* Edge of the narrow sidebar */
 @define-color pic_sidebar_divider_hover alpha(@theme_fg_color, 0.45);
 @define-color pic_compare_bg @window_bg_color; /* Behind the two photos of Compare */
+/* The video player lies on the picture, just above the InfoBar, in that bar's
+ * colours. A theme whose InfoBar has another surface than its windows names
+ * its colours here. */
+@define-color pic_player_bg @window_bg_color;
+@define-color pic_player_fg @theme_fg_color;
+@define-color pic_player_accent @accent_bg_color; /* The played part and the volume */
+@define-color pic_player_edge alpha(@pic_player_fg, 0.22); /* Sets it off from a page of the same colour */
 @define-color pic_photostrip_edge alpha(currentColor, 0.18); /* Line above the photostrip */
 @define-color pic_photo_pointed mix(@theme_bg_color, @theme_fg_color, 0.5); /* Round the photo under the pointer: the grey of a sidebar row under the pointer, but five times as strong. As faint as there (0.11) a line is lost on the page. A theme whose sidebar has other colours than its page mixes those */
 @define-color pic_photo_pointed_line @theme_bg_color; /* The thin line inside it, which parts it from the photo */

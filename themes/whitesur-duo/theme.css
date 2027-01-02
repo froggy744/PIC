@@ -11,6 +11,10 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @ws_bar;
+@define-color pic_player_fg @ws_ink;
+
 /* ==========================================================================
    WhiteSur Duo: WhiteSur Dark and WhiteSur Light in one window.
    The sidebar and its header wear the dark half; photo pages, toolbars and

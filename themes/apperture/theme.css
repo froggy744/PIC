@@ -9,6 +9,11 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg #383838;
+@define-color pic_player_fg @theme_fg_color;
+@define-color pic_player_accent @accent_color;
+
 /* ==========================================================================
    Aperture — charcoal-grey pro-photo UI in the style of Apple Aperture 3.
    Brushed dark-metal toolbars with a top-edge highlight, near-black viewer,

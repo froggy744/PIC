@@ -9,6 +9,9 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg #F3F7FB;
+
 /* ==========================================================================
    APPLE LIQUID GLASS — GTK4 approximation
    GTK CSS cannot reproduce browser backdrop-filter/SVG displacement/refraction,

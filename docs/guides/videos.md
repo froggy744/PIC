@@ -32,7 +32,7 @@ Open a video and it plays. When you reach it with the arrow keys or the wheel, i
 | Sound on or off | The speaker button |
 | Another player | Right-click > **Open With…** |
 
-The controls fade while the video plays; move the pointer to see them. They are light in light themes and dark in dark ones.
+The controls fade while the video plays; move the pointer to see them. They have the colours of your theme.
 
 Videos on SMB and NFS shares play without being copied first, for shares that need no password.
 

@@ -8,6 +8,9 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @headerbar_bg_color;
+
 /* ==========================================================================
    TRON Cinematic — welcome to the Grid.
    Cold blue-black voids, ice-cyan light lines (Sam), and CLU's orange for

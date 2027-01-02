@@ -12,6 +12,10 @@
    picker-order: 2
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @pic_bar_color;
+@define-color pic_player_fg @pic_bar_text;
+
 /* Christmas Frost: premium winter packaging. Midnight-blue velvet chrome
    (#2B4C7E to #0F1F38) with a static garland of cool white lights, frosted
    silver (#CFE0F2) separators, icons and selection, midnight panels, menus

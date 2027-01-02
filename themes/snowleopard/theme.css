@@ -10,6 +10,9 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg #CACACA;
+
 /* ==========================================================================
    SNOW LEOPARD — classic Mac OS X Aqua look for PIC
    Colours and gradients are taken straight from the stylesheet of the

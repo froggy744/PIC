@@ -9,6 +9,11 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg #EDEDED;
+@define-color pic_player_fg #3E3E3E;
+@define-color pic_player_accent @accent_color;
+
 /* Picasa 3's light Windows-era chrome: soft gray toolbars, blue focus and
  * selection, compact controls, and restrained raised edges. */
 @define-color accent_bg_color #4A90D9;

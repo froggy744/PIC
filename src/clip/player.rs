@@ -10,7 +10,6 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
-use libadwaita as adw;
 
 use super::{clock_text, length_text, reader, stream};
 use crate::photo_object::PhotoObject;
@@ -272,25 +271,6 @@ impl ClipPlayer {
         message.set_can_target(false);
         message.set_visible(false);
         root.add_overlay(&message);
-
-        // Light or dark, by the theme or by the desktop.
-        let parts: [gtk::Widget; 3] = [
-            bar.clone().upcast(),
-            start.clone().upcast(),
-            message.clone().upcast(),
-        ];
-        let follow_mode = move |manager: &adw::StyleManager| {
-            for part in &parts {
-                if manager.is_dark() {
-                    part.remove_css_class("clip-light");
-                } else {
-                    part.add_css_class("clip-light");
-                }
-            }
-        };
-        let manager = adw::StyleManager::default();
-        follow_mode(&manager);
-        manager.connect_dark_notify(follow_mode);
 
         let this = Rc::new_cyclic(|me| Self {
             picture: picture.clone(),

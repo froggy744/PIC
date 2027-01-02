@@ -11,6 +11,10 @@
    picker-group: main
    picker-order: 3
 */
+
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg #FFF7E9;
+@define-color pic_player_fg #40352F;
 /*
  * PIC Scrapbook: a functional paper-and-polaroid skin for the existing
  * navigation, photo browser, albums, editor, and Library dashboard.

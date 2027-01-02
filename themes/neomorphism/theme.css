@@ -9,6 +9,9 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_accent @theme_fg_color;
+
 /* ==========================================================================
    NEUMORPHISM / SOFT UI
    Inspired by the Superdesign neumorphism recipe:

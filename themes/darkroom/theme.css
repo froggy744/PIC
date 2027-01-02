@@ -12,6 +12,11 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @dr_bar;
+@define-color pic_player_fg @dr_text;
+@define-color pic_player_accent @accent_color;
+
 /* ==========================================================================
    Darkroom: neutral charcoal surfaces lit by a deep red safelight.
    Every surface grey has equal red, green and blue, so nothing around a

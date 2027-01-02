@@ -8,6 +8,9 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg #1E1E1E;
+
 @define-color theme_fg_color #D8D8D8;
 @define-color headerbar_bg_color #232323;
 @define-color accent_bg_color #5B9BD5;

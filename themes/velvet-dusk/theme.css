@@ -8,6 +8,9 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @headerbar_bg_color;
+
 /* ==========================================================================
    Velvet Dusk — a muted plum-and-lavender dark theme.
    Deep aubergine surfaces keep the photographs in charge; soft violet

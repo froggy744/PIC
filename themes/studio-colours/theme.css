@@ -13,6 +13,11 @@
    corner-style: rounded
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @panel_bg;
+@define-color pic_player_fg @panel_fg;
+@define-color pic_player_accent @panel_fg;
+
 /* Studio with floating panels, in the user's own two colours (surfaces: user). PIC works out
    every colour in this first block from the picked panel and background colour
    (src/css/surfaces.rs) and redefines it above the theme; the values here are

@@ -822,11 +822,24 @@ mod tests {
         main_loop.run();
     }
 
-    /// The player lies on the picture: white on dark grey in every dark theme,
-    /// dark on white in every light one.
+    /// How far apart two colours are for the eye: 1 (the same) to 21.
+    fn contrast(one: [f32; 3], other: [f32; 3]) -> f32 {
+        let light = |[red, green, blue]: [f32; 3]| {
+            let linear = |part: f32| match part {
+                part if part <= 0.04045 => part / 12.92,
+                part => ((part + 0.055) / 1.055).powf(2.4),
+            };
+            0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        };
+        let (one, other) = (light(one), light(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
+    /// The player lies on the picture, just above the InfoBar: in the colours
+    /// of that bar, and easy to see.
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
-    fn the_video_bar_follows_light_and_dark_themes() {
+    fn the_video_bar_has_the_colours_of_every_theme() {
         adw::init().unwrap();
         let display = gdk::Display::default().unwrap();
         crate::css::install_foundation(&display);
@@ -867,7 +880,15 @@ mod tests {
             part.is::<gtk::Image>() || part.is::<gtk::Label>() || part.is::<gtk::Scale>()
         });
         assert!(inks.len() >= 9, "buttons, times and sliders");
-        let window = gtk::Window::builder().child(&root).build();
+        let info = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        info.add_css_class("photo-info-bar");
+        let words = gtk::Label::new(Some("MOV06044.MPG"));
+        words.set_margin_start(60);
+        info.append(&words);
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        page.append(&root);
+        page.append(&info);
+        let window = gtk::Window::builder().child(&page).build();
         window.add_css_class("pic-main-window");
         window.present();
         let mut wrong = Vec::new();
@@ -895,24 +916,58 @@ mod tests {
             let stride = shot.width() as usize * 4;
             let mut pixels = vec![0_u8; stride * shot.height() as usize];
             shot.download(&mut pixels, stride);
-            // Just inside the left end of the bar.
-            let place = bar.compute_bounds(&window).unwrap();
-            let (x, y) = (place.x() + 4.0, place.y() + place.height() / 2.0);
-            let behind = pixels[y as usize * stride + x as usize * 4 + 1];
-            let dark = engine.active_is_dark();
-            let expected = if dark { 30..=100 } else { 225..=255 };
-            if !expected.contains(&behind) {
-                wrong.push(format!("{}: bar {behind}", theme.id));
-            }
+            let pixel = |part: &gtk::Widget, inside: f32| {
+                let place = part.compute_bounds(&window).unwrap();
+                let (x, y) = (place.x() + inside, place.y() + place.height() / 2.0);
+                let at = y as usize * stride + x as usize * 4;
+                [2, 1, 0].map(|part| f32::from(pixels[at + part]) / 255.0)
+            };
+            let behind = pixel(bar, 4.0);
+            let below = pixel(info.upcast_ref(), 30.0);
+            let hex = |colour: [f32; 3]| {
+                colour
+                    .map(|part| format!("{:02x}", (part * 255.0).round() as u8))
+                    .concat()
+            };
+            let on = |ink: gdk::RGBA, behind: [f32; 3]| -> [f32; 3] {
+                std::array::from_fn(|part| {
+                    let colour = [ink.red(), ink.green(), ink.blue()][part];
+                    colour * ink.alpha() + behind[part] * (1.0 - ink.alpha())
+                })
+            };
+            let mut seen = String::new();
             for part in &inks {
-                let ink = part.color();
-                let (least, most) = (
-                    ink.red().min(ink.green()).min(ink.blue()),
-                    ink.red().max(ink.green()).max(ink.blue()),
-                );
-                if (dark && least < 0.95) || (!dark && most > 0.25) {
-                    wrong.push(format!("{} {}: {ink}", theme.id, part.type_()));
+                let ink = on(part.color(), behind);
+                // Two sliders and the rest; 4.5 is the norm for small text.
+                let slider = part.is::<gtk::Scale>();
+                let needed = if slider { 3.0 } else { 4.5 };
+                let found = contrast(ink, behind);
+                seen = format!("{seen} {}{found:.1}", if slider { "slider " } else { "" });
+                if found < needed {
+                    wrong.push(format!(
+                        "{} {}: {} on {}, {found:.1}",
+                        theme.id,
+                        part.type_(),
+                        hex(ink),
+                        hex(behind)
+                    ));
                 }
+            }
+            println!(
+                "{}: player {} info {} words {}{seen}",
+                theme.id,
+                hex(behind),
+                hex(below),
+                hex(on(words.color(), below)),
+            );
+            let apart = (0..3).map(|part| (behind[part] - below[part]).abs());
+            if apart.fold(0.0, f32::max) > 0.08 {
+                wrong.push(format!(
+                    "{}: bar {} is not the InfoBar's {}",
+                    theme.id,
+                    hex(behind),
+                    hex(below)
+                ));
             }
         }
         window.close();
@@ -964,13 +1019,6 @@ mod tests {
         }
         window.set_child(Some(&page));
         window.present();
-        let light = |[red, green, blue]: [f32; 3]| {
-            let linear = |part: f32| match part {
-                part if part <= 0.04045 => part / 12.92,
-                part => ((part + 0.055) / 1.055).powf(2.4),
-            };
-            0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-        };
         let mut poor = Vec::new();
         for theme in engine.themes() {
             engine.activate(&theme);
@@ -1007,8 +1055,7 @@ mod tests {
                     let colour = [ink.red(), ink.green(), ink.blue()][part];
                     colour * ink.alpha() + behind[part] * (1.0 - ink.alpha())
                 });
-                let (one, other) = (light(seen), light(behind));
-                let contrast = (one.max(other) + 0.05) / (one.min(other) + 0.05);
+                let contrast = contrast(seen, behind);
                 if contrast < 3.0 {
                     poor.push(format!("{} {name}: {contrast:.1}", theme.id));
                 }

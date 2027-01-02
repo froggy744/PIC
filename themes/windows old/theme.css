@@ -9,6 +9,10 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @win95_face;
+@define-color pic_player_fg @win95_dark;
+
 /* Chicago95-inspired palette: https://github.com/grassmunk/Chicago95 */
 @define-color nord0 #C0C0C0;
 @define-color nord1 #000080;

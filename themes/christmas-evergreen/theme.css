@@ -12,6 +12,10 @@
    picker-order: 0
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @pic_bar_color;
+@define-color pic_player_fg @pic_bar_text;
+
 /* Christmas Evergreen: premium Christmas packaging. Pine velvet chrome
    (#2A6A46 to #0F2D1D) with a static fairy-light garland, champagne-gold
    (#E3C27D) separators, icons and selection, deep pine panels, menus and

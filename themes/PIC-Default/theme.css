@@ -11,6 +11,11 @@
    picker-order: 1
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @pic_bar_color;
+@define-color pic_player_fg @pic_bar_text;
+@define-color pic_player_accent #6AA3E8;
+
 /* PIC Pro: graphite-blue chrome, light neutral content, and a single restrained
    steel-blue accent. Depth comes from hairlines and soft highlights, not from
    saturated colour. */

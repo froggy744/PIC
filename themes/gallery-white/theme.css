@@ -11,6 +11,10 @@
    picker-group: auto
 */
 
+/* The video player, in the colours of the InfoBar below it. */
+@define-color pic_player_bg @gw_wall;
+@define-color pic_player_fg @gw_ink;
+
 /* ==========================================================================
    Gallery White: white walls, thin lines and black ink, like a museum room.
    Every surface grey has equal red, green and blue, so nothing around a

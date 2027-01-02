@@ -900,7 +900,10 @@ pub fn present(
         let start_import = start_import.clone();
         let sources = sources.clone();
         import_all.connect_clicked(move |_| {
-            start_import(sources.borrow().clone());
+            // Importing closes the window, which empties this list: it must not
+            // be borrowed by then.
+            let all = sources.borrow().clone();
+            start_import(all);
         });
     }
 

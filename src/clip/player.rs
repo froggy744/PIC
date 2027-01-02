@@ -22,9 +22,22 @@ const CONTROLS_STAY: Duration = Duration::from_millis(2500);
 /// A clip with no picture by then is not going to start.
 const START_LIMIT: Duration = Duration::from_secs(20);
 
+/// A clip made as large as the window, also a small one. Without this it has
+/// its own size, or less in a smaller window, like a photo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frame {
+    /// The whole clip, up to the edges of the window.
+    Fit,
+    /// Over the whole window; the edges that stick out are cut off.
+    Fill,
+}
+
 thread_local! {
     /// Muted stays so from clip to clip, until PIC is closed.
     static MUTED: Cell<bool> = const { Cell::new(false) };
+    /// So do playing a clip again and again, and its size.
+    static LOOPS: Cell<bool> = const { Cell::new(false) };
+    static FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +89,9 @@ pub struct ClipPlayer {
     position: gtk::Label,
     timeline: gtk::Scale,
     length: gtk::Label,
+    loops: gtk::ToggleButton,
+    fit: gtk::ToggleButton,
+    fill: gtk::ToggleButton,
     sound: gtk::Button,
     start: gtk::Button,
     message: gtk::Label,
@@ -91,6 +107,8 @@ pub struct ClipPlayer {
     jump_to: Cell<Option<gst::ClockTime>>,
     moved: Cell<Instant>,
     awake: Cell<Option<u32>>,
+    /// Sets the viewer's zoom.
+    frame: RefCell<Option<Box<dyn Fn(Option<Frame>)>>>,
     me: Weak<Self>,
 }
 
@@ -106,6 +124,15 @@ impl ClipPlayer {
             button.set_focus_on_click(false);
             button
         };
+        let choice = |icon: &str, tip: &str| {
+            let choice = gtk::ToggleButton::new();
+            choice.set_icon_name(icon);
+            choice.add_css_class("flat");
+            choice.add_css_class("circular");
+            choice.set_tooltip_text(Some(tip));
+            choice.set_focus_on_click(false);
+            choice
+        };
         let time = || {
             let label = gtk::Label::new(None);
             label.add_css_class("numeric");
@@ -117,6 +144,12 @@ impl ClipPlayer {
         timeline.set_hexpand(true);
         timeline.set_focus_on_click(false);
         timeline.update_property(&[gtk::accessible::Property::Label("Position in the video")]);
+        let loops = choice(icons::LOOP, "Loop: play again and again");
+        let fit = choice(
+            icons::VIDEO_FIT,
+            "Fit: the whole video, as large as possible",
+        );
+        let fill = choice(icons::VIDEO_FILL, "Fill: the whole window, no bars");
         let sound = button(icons::SOUND, "Sound off");
 
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -126,6 +159,9 @@ impl ClipPlayer {
         bar.append(&position);
         bar.append(&timeline);
         bar.append(&length);
+        bar.append(&loops);
+        bar.append(&fit);
+        bar.append(&fill);
         bar.append(&sound);
         let controls = gtk::Revealer::new();
         controls.set_transition_type(gtk::RevealerTransitionType::Crossfade);
@@ -162,6 +198,9 @@ impl ClipPlayer {
             position,
             timeline,
             length,
+            loops,
+            fit,
+            fill,
             sound,
             start,
             message,
@@ -174,6 +213,7 @@ impl ClipPlayer {
             jump_to: Cell::default(),
             moved: Cell::new(Instant::now()),
             awake: Cell::default(),
+            frame: RefCell::default(),
             me: me.clone(),
         });
         this.connect(root);
@@ -196,6 +236,19 @@ impl ClipPlayer {
                 me.apply_sound();
             }
         });
+        self.loops
+            .connect_clicked(|loops| LOOPS.set(loops.is_active()));
+        for (button, frame) in [(&self.fit, Frame::Fit), (&self.fill, Frame::Fill)] {
+            let me = self.me.clone();
+            button.connect_clicked(move |button| {
+                // Once more: back to its own size.
+                let frame = button.is_active().then_some(frame);
+                FRAME.set(frame);
+                if let Some(me) = me.upgrade() {
+                    me.ask_frame(frame);
+                }
+            });
+        }
         let me = self.me.clone();
         // Only the user's own moves, not the ones that follow the clip.
         self.timeline.connect_change_value(move |_, _, seconds| {
@@ -242,6 +295,23 @@ impl ClipPlayer {
                 drop(old);
             }
         });
+    }
+
+    /// `frame` shows the clip in the viewer at the chosen size.
+    pub fn connect_frame(&self, frame: impl Fn(Option<Frame>) + 'static) {
+        self.frame.replace(Some(Box::new(frame)));
+    }
+
+    fn ask_frame(&self, frame: Option<Frame>) {
+        if let Some(ask) = self.frame.borrow().as_ref() {
+            ask(frame);
+        }
+    }
+
+    /// The viewer's zoom changed.
+    pub fn show_frame(&self, frame: Option<Frame>) {
+        self.fit.set_active(frame == Some(Frame::Fit));
+        self.fill.set_active(frame == Some(Frame::Fill));
     }
 
     /// The viewer turns to another photo. A clip waits for Play.
@@ -409,6 +479,9 @@ impl ClipPlayer {
         }
         self.set_phase(Phase::Playing);
         self.picture.set_paintable(Some(frames));
+        if let Some(frame) = FRAME.get() {
+            self.ask_frame(Some(frame));
+        }
         self.moved.set(Instant::now());
         let (me, turn) = (self.me.clone(), self.turn.get());
         glib::timeout_add_local(Duration::from_millis(200), move || {
@@ -461,6 +534,10 @@ impl ClipPlayer {
         match message.view() {
             // Of the end the jump under way just left.
             gst::MessageView::Eos(_) if self.jumping.get() => {}
+            gst::MessageView::Eos(_) if LOOPS.get() && self.phase.get() == Phase::Playing => {
+                self.set_position(0.0);
+                self.jump_now(gst::ClockTime::ZERO);
+            }
             gst::MessageView::Eos(_) => {
                 self.set_position(self.timeline.adjustment().upper());
                 self.set_phase(Phase::Ended);
@@ -580,6 +657,7 @@ impl ClipPlayer {
         self.play.set_icon_name(icon);
         self.play.set_tooltip_text(Some(tip));
         self.timeline.set_sensitive(self.shows_frames());
+        self.loops.set_active(LOOPS.get());
         self.apply_sound();
         self.keep_awake(phase == Phase::Playing);
     }

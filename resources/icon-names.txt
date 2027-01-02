@@ -46,6 +46,7 @@ mail-read-symbolic
 media-flash-symbolic
 media-playback-pause-symbolic
 media-playback-start-symbolic
+media-playlist-repeat-symbolic
 media-playlist-shuffle-symbolic
 network-transmit-receive-symbolic
 non-starred-symbolic

@@ -25,6 +25,10 @@ impl Lightbox {
             photos.clone(),
             index.clone(),
         );
+        pane.clip.connect_frame({
+            let pane = pane.clone();
+            move |frame| pane.frame_clip(frame)
+        });
         // Full-resolution buffers (the developed RAW frame, native and
         // zoomed textures) live only while the viewer shows a photo
         // (`crate::full_resolution`); every close path hides the root.
@@ -406,7 +410,19 @@ impl Lightbox {
                     resize_zoom,
                     "resize",
                 );
-                if let Some(anchor) = scale_anchor {
+                if matches!(pane_for_fit.zoom.get(), ViewerZoom::Framed(_)) {
+                    let (picture_width, picture_height) = picture_for_fit.size_request();
+                    prime_viewport_for_picture_size(
+                        &viewport_for_fit,
+                        picture_width,
+                        picture_height,
+                    );
+                    // A range that changes while GTK lays out is centred
+                    // after the picture was placed: place it again.
+                    if let Some(child) = viewport_for_fit.child() {
+                        child.queue_allocate();
+                    }
+                } else if let Some(anchor) = scale_anchor {
                     let (picture_width, picture_height) = picture_for_fit.size_request();
                     prime_viewport_for_picture_size(
                         &viewport_for_fit,

@@ -28,6 +28,9 @@ pub(crate) mod icons {
     pub(crate) const VIDEO: &str = "camera-video-symbolic";
     pub(crate) const PLAY: &str = "media-playback-start-symbolic";
     pub(crate) const PAUSE: &str = "media-playback-pause-symbolic";
+    pub(crate) const LOOP: &str = "media-playlist-repeat-symbolic";
+    pub(crate) const VIDEO_FIT: &str = "pic-video-fit-symbolic";
+    pub(crate) const VIDEO_FILL: &str = "pic-video-fill-symbolic";
     pub(crate) const SOUND: &str = "audio-volume-high-symbolic";
     pub(crate) const SOUND_OFF: &str = "audio-volume-muted-symbolic";
     pub(crate) const COMPARE: &str = "pic-photo-compare-symbolic";

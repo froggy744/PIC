@@ -25,6 +25,8 @@ Open a video and it plays. When you reach it with the arrow keys or the wheel, i
 | --- | --- |
 | Play or pause | **Space**, or the button |
 | Jump | Click or drag the bar |
+| Play again and again | The **Loop** button |
+| As large as the window | **Fit** enlarges the whole video up to the edges of the window. **Fill** covers the window without bars; drag the picture to see what sticks out. Click the same button again for its own size |
 | Sound on or off | The speaker button |
 | Another player | Right-click > **Open With…** |
 

@@ -3,7 +3,7 @@
 .clip-bar {
   margin: 0 12px 18px 12px;
   padding: 4px 12px 4px 6px;
-  min-width: 420px;
+  min-width: 540px;
   border-radius: 999px;
   background-color: rgba(18, 18, 20, 0.78);
   background-image: none;
@@ -30,6 +30,10 @@ button.clip-start {
 }
 .clip-bar button:hover {
   background-color: rgba(255, 255, 255, 0.16);
+}
+.clip-bar button:checked {
+  background-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
 }
 .clip-bar scale {
   padding: 8px 4px;

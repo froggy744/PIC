@@ -4832,7 +4832,10 @@ fn start_photo_export_single(
     }
     let (refresh, metadata_panel) = include!("toolbar.rs");
     #[cfg(target_os = "linux")]
-    screenshot::install(action_context.clone(), rebuild_folder_watches.clone(), open_draw);
+    {
+        screenshot::install(action_context.clone(), rebuild_folder_watches.clone(), open_draw);
+        webcam::install(action_context.clone(), rebuild_folder_watches.clone());
+    }
     metadata_panel.set_operation_progress(operation_progress.clone());
     // Suppress the metadata bar while viewing a photo and restore its prior
     // mode (individual filters or ALL columns) when returning to the grid.

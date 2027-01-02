@@ -18,7 +18,7 @@ pub mod details;
 pub mod picture;
 pub mod player;
 pub mod reader;
-mod stream;
+pub mod stream;
 
 /// Settings > File formats > Show videos.
 const ENABLED_SETTING_KEY: &str = "videos-enabled";

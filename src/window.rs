@@ -33,7 +33,13 @@ use local_import::ImportSource;
 mod page_light;
 mod photo_layout;
 #[cfg(target_os = "linux")]
+mod captured_photo;
+#[cfg(target_os = "linux")]
+mod portal;
+#[cfg(target_os = "linux")]
 mod screenshot;
+#[cfg(target_os = "linux")]
+mod webcam;
 use result_heading::ResultHeading;
 use photo_layout::{clear_saved_layouts, restore_section_layout, save_section_layout};
 

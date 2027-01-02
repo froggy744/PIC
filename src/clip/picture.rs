@@ -148,19 +148,7 @@ impl Opened {
             .picture
             .as_ref()
             .context("no picture in this video file")?;
-        let info = sample
-            .caps()
-            .and_then(|caps| gstreamer_video::VideoInfo::from_caps(caps).ok())
-            .context("unknown picture size")?;
-        let buffer = sample.buffer().context("empty picture")?;
-        let data = buffer.map_readable()?;
-        let (width, height) = (info.width(), info.height());
-        let (row, stride) = (width as usize * 3, info.stride()[0] as usize);
-        let mut pixels = Vec::with_capacity(row * height as usize);
-        for line in data.chunks(stride).take(height as usize) {
-            pixels.extend_from_slice(line.get(..row).context("short picture")?);
-        }
-        image::RgbImage::from_raw(width, height, pixels).context("short picture")
+        rgb(sample)
     }
 
     fn picture(mut self) -> Result<image::RgbImage> {
@@ -197,6 +185,23 @@ fn to_utc(date: &gst::DateTime) -> Option<DateTime<Utc>> {
         date.second()? as u32,
     )
     .single()
+}
+
+/// The picture of an RGB sample.
+pub fn rgb(sample: &gst::Sample) -> Result<image::RgbImage> {
+    let info = sample
+        .caps()
+        .and_then(|caps| gstreamer_video::VideoInfo::from_caps(caps).ok())
+        .context("unknown picture size")?;
+    let buffer = sample.buffer().context("empty picture")?;
+    let data = buffer.map_readable()?;
+    let (width, height) = (info.width(), info.height());
+    let (row, stride) = (width as usize * 3, info.stride()[0] as usize);
+    let mut pixels = Vec::with_capacity(row * height as usize);
+    for line in data.chunks(stride).take(height as usize) {
+        pixels.extend_from_slice(line.get(..row).context("short picture")?);
+    }
+    image::RgbImage::from_raw(width, height, pixels).context("short picture")
 }
 
 fn brightness(image: &image::RgbImage) -> u64 {

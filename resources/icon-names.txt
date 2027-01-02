@@ -6,6 +6,7 @@ audio-volume-high-symbolic
 audio-volume-muted-symbolic
 camera-photo-symbolic
 camera-video-symbolic
+camera-web-symbolic
 color-select-symbolic
 dialog-warning-symbolic
 document-edit-symbolic

@@ -233,6 +233,14 @@ pub(crate) fn install_foundation(display: &gtk::gdk::Display) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 11,
     );
 
+    let webcam = gtk::CssProvider::new();
+    webcam.load_from_string(include_str!("components/webcam.css"));
+    gtk::style_context_add_provider_for_display(
+        display,
+        &webcam,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 11,
+    );
+
     let collages = gtk::CssProvider::new();
     collages.load_from_string(include_str!("components/collages.css"));
     gtk::style_context_add_provider_for_display(

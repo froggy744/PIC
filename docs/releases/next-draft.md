@@ -14,6 +14,10 @@ PIC now shows and plays your videos, next to your photos. Switch them on in **Se
 
 More in the [Videos guide](../guides/videos.md).
 
+## Webcam
+
+**Take Webcam Photo…** in the InfoBar menu takes photos with a webcam, with a timer if you like. They are saved in `Pictures/Webcam` and added to the library. ([#321](https://github.com/froggy744/PIC/issues/321))
+
 ## Fixed
 
 - **Import all** from a camera card closed PIC before anything was copied (in v1.10.0). The card and the photos on it were not harmed.

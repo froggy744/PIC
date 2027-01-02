@@ -28,7 +28,7 @@ PLUGINS=(
     coreelements typefindfunctions playback app opengl autodetect pulseaudio
     videoconvertscale videofilter deinterlace audioconvert audioresample volume
     isomp4 matroska avi mpegtsdemux mpegpsdemux videoparsersbad audioparsers
-    libav
+    libav video4linux2
 )
 VIDEO_DECODERS=h264,hevc,mpeg4,h263,h263i,h263p,mjpeg,mjpegb,mpeg1video,mpeg2video,mpegvideo,msmpeg4v1,msmpeg4v2,msmpeg4v3,vp8,vp9,wmv1,wmv2,wmv3,vc1,dvvideo
 AUDIO_DECODERS=aac,aac_latm,mp1float,mp2float,mp3float,ac3,eac3,dca,amrnb,amrwb,alac,flac,opus,vorbis,adpcm_ima_wav,adpcm_ms,adpcm_ima_qt,pcm_alaw,pcm_mulaw,pcm_s16le,pcm_s16be

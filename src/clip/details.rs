@@ -24,6 +24,7 @@ pub struct Details {
 pub fn taken_at(details: &Details, name: &str, mtime: Option<i64>) -> Option<String> {
     let local = details
         .filmed
+        .filter(|date| plausible(date, Utc::now()))
         .map(|date| date.with_timezone(&Local).naive_local())
         .or_else(|| date_in_name(name))
         .or_else(|| {
@@ -187,10 +188,13 @@ fn filmed(created: i64, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     [created - MP4_EPOCH, created]
         .into_iter()
         .filter_map(|seconds| Utc.timestamp_opt(seconds, 0).single())
-        .find(|date| {
-            *date >= Utc.with_ymd_and_hms(1990, 1, 1, 0, 0, 0).unwrap()
-                && *date <= now + chrono::Duration::days(2)
-        })
+        .find(|date| plausible(date, now))
+}
+
+/// Other dates are empty or wrong ones.
+fn plausible(date: &DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    *date >= Utc.with_ymd_and_hms(1990, 1, 1, 0, 0, 0).unwrap()
+        && *date <= now + chrono::Duration::days(2)
 }
 
 #[cfg(test)]
@@ -319,5 +323,11 @@ pub(crate) mod tests {
         assert_eq!(year(&none, "20160123_081659.mp4"), "2016");
         assert_eq!(year(&none, "clip.mp4"), "2023");
         assert_eq!(taken_at(&none, "clip.mp4", None), None);
+        // GStreamer's reading of the empty date of some MKV files.
+        let empty = Details {
+            filmed: Utc.with_ymd_and_hms(1739, 9, 23, 0, 12, 43).single(),
+            ..Default::default()
+        };
+        assert_eq!(year(&empty, "clip.mkv"), "2023");
     }
 }

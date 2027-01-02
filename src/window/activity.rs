@@ -56,6 +56,14 @@ pub(crate) enum OperationKind {
     Other(String),
 }
 
+/// The two steps of taking a file into the library, as a scan names them in
+/// front of a failure's reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileStep {
+    Details,
+    Thumbnail,
+}
+
 impl OperationKind {
     /// Whether this work is about one library. An export only writes files
     /// to a folder, so it stays in view (with its Stop) whichever library is
@@ -591,6 +599,42 @@ impl ActivityManager {
             .record(library, ReportWrite::ResolvePhotos(paths.to_vec()));
     }
 
+    fn step_worked_recorded(
+        &mut self,
+        library: &std::path::Path,
+        path: &std::path::Path,
+        step: FileStep,
+    ) -> bool {
+        let prefix = match step {
+            FileStep::Details => "metadata: ",
+            FileStep::Thumbnail => "thumbnail: ",
+        };
+        let mut any = false;
+        for operation in [
+            OperationKind::Import,
+            OperationKind::LibraryRefresh,
+            OperationKind::ThumbnailGeneration,
+        ] {
+            // A failed preview names no step: it is about the thumbnail.
+            let whole =
+                step == FileStep::Thumbnail && operation == OperationKind::ThumbnailGeneration;
+            let key = failure_key(library, path, &operation);
+            let open = self
+                .library(library)
+                .and_then(|library| library.failures.get(&key))
+                .is_some_and(|record| {
+                    !record.resolved && (whole || record.reason.starts_with(prefix))
+                });
+            // Most files have none: nothing is written for those.
+            if open {
+                self.resolve(library, &key);
+                self.recorder.record(library, ReportWrite::Resolve(key));
+                any = true;
+            }
+        }
+        any
+    }
+
     fn acknowledge_recorded(&mut self, library: &std::path::Path) {
         self.acknowledge(library);
         self.recorder.record(library, ReportWrite::Acknowledge);
@@ -752,6 +796,45 @@ mod tests {
         assert!(manager.resolve(&lib, &first));
         assert!(!manager.resolve(std::path::Path::new("/library/b.db"), &first));
         assert!(manager.failures(&lib)[0].resolved);
+    }
+
+    #[test]
+    fn a_step_that_works_resolves_only_its_own_failures() {
+        let (mut manager, _) = manager();
+        let lib = PathBuf::from("/catalog/one.db");
+        for (file, operation, reason) in [
+            (
+                "/a.avi",
+                OperationKind::LibraryRefresh,
+                "thumbnail: no picture",
+            ),
+            ("/a.avi", OperationKind::ThumbnailGeneration, "no picture"),
+            ("/b.avi", OperationKind::Import, "metadata: no length"),
+        ] {
+            manager.fail(
+                lib.clone(),
+                file.into(),
+                reason.into(),
+                operation,
+                FailureKind::Processing,
+            );
+        }
+        let open = |manager: &ActivityManager| {
+            let mut open: Vec<_> = manager
+                .failures(&lib)
+                .iter()
+                .filter(|record| !record.resolved)
+                .map(|record| record.reason.clone())
+                .collect();
+            open.sort();
+            open
+        };
+        for file in ["/a.avi", "/b.avi"] {
+            manager.step_worked_recorded(&lib, file.as_ref(), FileStep::Thumbnail);
+        }
+        assert_eq!(open(&manager), ["metadata: no length"]);
+        manager.step_worked_recorded(&lib, "/b.avi".as_ref(), FileStep::Details);
+        assert!(open(&manager).is_empty());
     }
 
     #[test]

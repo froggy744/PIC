@@ -441,7 +441,8 @@ pub(in crate::window) fn load_reports(
     .collect()
 }
 
-/// Unresolved, undismissed failures and the newest resolved ones.
+/// Unresolved, undismissed failures and the newest resolved ones. Not those of
+/// a file on a share whose details and thumbnail are both there by now.
 pub(in crate::window) fn load_failures(
     db: &Connection,
     library: &Path,
@@ -449,7 +450,11 @@ pub(in crate::window) fn load_failures(
     db.prepare(
         "SELECT failure_key,path,reason,operation,kind,timestamp,unread,resolved
          FROM activity_failures
-         WHERE (resolved=0 AND dismissed=0) OR failure_key IN (
+         WHERE (resolved=0 AND dismissed=0 AND NOT (
+             kind='processing' AND operation IN ('import','refresh','thumbnail')
+             AND EXISTS (SELECT 1 FROM network_photo_work w WHERE w.path=activity_failures.path
+                 AND w.metadata_state='ready' AND w.thumbnail_state='ready')
+         )) OR failure_key IN (
              SELECT failure_key FROM activity_failures
              WHERE resolved=1 ORDER BY timestamp DESC LIMIT ?1
          )
@@ -749,6 +754,33 @@ mod tests {
         apply(&mut db, &ReportWrite::ClearHistory).unwrap();
         assert!(load_reports(&db, library).unwrap().is_empty());
         assert!(load_failures(&db, library).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failure_of_a_file_that_is_complete_by_now_is_not_shown_again() {
+        let mut db = catalog();
+        db.execute_batch(
+            "INSERT INTO folders(path) VALUES('nfs://nas');
+             INSERT INTO network_import_jobs(root,generation,status) VALUES('nfs://nas',1,'complete');
+             INSERT INTO photos(path) VALUES('nfs://nas/good.avi'),('nfs://nas/bad.avi');
+             INSERT INTO network_photo_work(path,root,generation,metadata_state,thumbnail_state)
+             VALUES('nfs://nas/good.avi','nfs://nas',1,'ready','ready'),
+                   ('nfs://nas/bad.avi','nfs://nas',1,'ready','failed');",
+        )
+        .unwrap();
+        let failures = ["nfs://nas/good.avi", "nfs://nas/bad.avi", "/local.avi"].map(|path| {
+            let mut record = failure(path, path);
+            record.kind = FailureKind::Processing;
+            record
+        });
+        apply(&mut db, &ReportWrite::SaveFailures(failures.to_vec())).unwrap();
+        let mut shown: Vec<_> = load_failures(&db, Path::new("/catalog/one.db"))
+            .unwrap()
+            .into_iter()
+            .map(|record| record.key)
+            .collect();
+        shown.sort();
+        assert_eq!(shown, ["/local.avi", "nfs://nas/bad.avi"]);
     }
 
     fn temporary_library(name: &str) -> PathBuf {

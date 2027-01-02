@@ -16,12 +16,14 @@ use std::time::{Duration, Instant};
 const BATCH_SIZE: usize = 128;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(200);
 const QUEUE_SIZE: usize = 1024;
-const NETWORK_THUMBNAIL_WORKERS: usize = 4;
+const NETWORK_WORKERS: usize = 4;
 // SMB calls remain serialized by libsmbclient's shared-context lock. Two
 // workers overlap JPEG decoding with the next read without using the library
 // concurrently; four workers measured no throughput gain and higher latency.
-const SMB_THUMBNAIL_WORKERS: usize = 2;
-const NETWORK_THUMBNAIL_BATCH: usize = 4;
+const SMB_WORKERS: usize = 2;
+// Results are stored per batch. Several times the workers, so that one film
+// without an index, which is read whole, does not leave the others waiting.
+const NETWORK_BATCH: usize = 16;
 
 #[derive(Clone)]
 pub(super) struct Record {
@@ -275,22 +277,22 @@ fn enrich(
 ) -> Result<()> {
     let _read_cancellation = crate::private_nfs::cancel_scan_reads(control);
     let connection = scan_catalogue::open(database)?;
-    let thumbnail_workers = if root.starts_with("nfs://") {
-        NETWORK_THUMBNAIL_WORKERS
+    let worker_count = if root.starts_with("nfs://") {
+        NETWORK_WORKERS
     } else if root.starts_with("smb://") {
-        SMB_THUMBNAIL_WORKERS
+        SMB_WORKERS
     } else {
         1
     };
-    let thumbnail_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(thumbnail_workers)
+    let workers = rayon::ThreadPoolBuilder::new()
+        .num_threads(worker_count)
         .build()
-        .expect("network thumbnail worker pool should be constructible");
+        .expect("network worker pool should be constructible");
     while !control.is_cancelled() {
         // Observe completion before querying SQLite: observing it afterwards
         // could race the writer's final commit and strand the final work item.
         let completed = discovery_done.load(Ordering::Acquire);
-        let works = db::network_work_batch(&connection, root, generation, NETWORK_THUMBNAIL_BATCH)?;
+        let works = db::network_work_batch(&connection, root, generation, NETWORK_BATCH)?;
         if works.is_empty() {
             if completed {
                 send_bounded(sender, Enrichment::Done, control);
@@ -298,12 +300,6 @@ fn enrich(
             }
             std::thread::sleep(Duration::from_millis(20));
             continue;
-        }
-        while thumbnail::priority_pending_count() > 0 && !control.is_cancelled() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if control.is_cancelled() {
-            break;
         }
         let mut results = works
             .into_iter()
@@ -315,69 +311,54 @@ fn enrich(
                 errors: Vec::new(),
             })
             .collect::<Vec<_>>();
-        for result in &mut results {
-            if result.work.metadata_pending {
-                match source.metadata(&result.work) {
-                    Ok(metadata) => {
-                        result.metadata = Some(metadata);
-                        result.metadata_state = "ready".into();
-                    }
-                    Err(error) => {
-                        if control.is_cancelled() {
-                            break;
-                        }
-                        if !source.available(root) {
-                            send_bounded(sender, Enrichment::Offline, control);
-                            return Ok(());
-                        }
-                        result.metadata_state = "failed".into();
-                        result.errors.push(format!("metadata: {error}"));
-                    }
-                }
-            }
-        }
-        if control.is_cancelled() {
-            break;
-        }
-        // Give foreground tile requests priority between bounded batches, then
-        // fetch/decode several NFS originals together. Each Rayon worker installs
-        // the thread-local NFS cancellation hook so Stop remains responsive.
-        while thumbnail::priority_pending_count() > 0 && !control.is_cancelled() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if control.is_cancelled() {
-            break;
-        }
-        thumbnail_pool.install(|| {
+        let offline = AtomicBool::new(false);
+        let stopped = || control.is_cancelled() || offline.load(Ordering::Relaxed);
+        workers.install(|| {
             use rayon::prelude::*;
-            results.par_iter_mut().for_each(|result| {
-                if !result.work.thumbnail_pending || control.is_cancelled() {
-                    return;
+            // One at a time, so that a long film holds up only its worker.
+            results.par_iter_mut().with_max_len(1).for_each(|result| {
+                // Foreground tile requests come first.
+                while thumbnail::priority_pending_count() > 0 && !stopped() {
+                    std::thread::sleep(Duration::from_millis(10));
                 }
+                // The cancellation hook is thread-local: Stop also ends the
+                // reads of these workers.
                 let _read_cancellation = crate::private_nfs::cancel_scan_reads(control);
-                match source.thumbnail(&result.work, control) {
-                    Ok(true) => result.thumbnail_state = "ready".into(),
-                    Ok(false) => result.thumbnail_state = "unsupported".into(),
-                    Err(error) => {
-                        if control.is_cancelled() {
-                            return;
+                // The thumbnail of a film comes from the picture its details
+                // were read with.
+                let _stills = crate::clip::picture::keep_stills();
+                if result.work.metadata_pending && !stopped() {
+                    match source.metadata(&result.work) {
+                        Ok(metadata) => {
+                            result.metadata = Some(metadata);
+                            result.metadata_state = "ready".into();
                         }
-                        if !source.available(root) {
-                            result.errors.push("network share disconnected".into());
-                            return;
+                        Err(_) if stopped() => {}
+                        Err(_) if !source.available(root) => offline.store(true, Ordering::Relaxed),
+                        Err(error) => {
+                            result.metadata_state = "failed".into();
+                            result.errors.push(format!("metadata: {error}"));
                         }
-                        result.thumbnail_state = "failed".into();
-                        result.errors.push(format!("thumbnail: {error}"));
+                    }
+                }
+                if result.work.thumbnail_pending && !stopped() {
+                    match source.thumbnail(&result.work, control) {
+                        Ok(true) => result.thumbnail_state = "ready".into(),
+                        Ok(false) => result.thumbnail_state = "unsupported".into(),
+                        Err(_) if stopped() => {}
+                        Err(_) if !source.available(root) => offline.store(true, Ordering::Relaxed),
+                        Err(error) => {
+                            result.thumbnail_state = "failed".into();
+                            result.errors.push(format!("thumbnail: {error}"));
+                        }
                     }
                 }
             });
         });
-        if results.iter().any(|result| {
-            result
-                .errors
-                .iter()
-                .any(|error| error == "network share disconnected")
-        }) {
+        if control.is_cancelled() {
+            break;
+        }
+        if offline.into_inner() {
             send_bounded(sender, Enrichment::Offline, control);
             return Ok(());
         }

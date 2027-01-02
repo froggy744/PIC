@@ -12,7 +12,7 @@
 //! This module holds no GTK objects. The Activity adapter subscribes with
 //! [`ActivityState::set_listener`] and reads the state to draw it.
 
-use super::{ActivityId, ActivityManager, FailureKind, OperationKind, ReportFile};
+use super::{ActivityId, ActivityManager, FailureKind, FileStep, OperationKind, ReportFile};
 use crate::operation_outcome::FileOutcome;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
@@ -239,6 +239,18 @@ impl ActivityState {
             .borrow_mut()
             .resolve_photos_recorded(&library, paths);
         self.changed(ActivityChange::Progress);
+    }
+
+    /// `step` worked for `path` now: its earlier failures no longer apply.
+    pub fn step_worked(&self, path: &Path, step: FileStep) {
+        let library = self.library();
+        let resolved = self
+            .manager
+            .borrow_mut()
+            .step_worked_recorded(&library, path, step);
+        if resolved {
+            self.changed(ActivityChange::Progress);
+        }
     }
 
     /// Mark the open library's failures as read.

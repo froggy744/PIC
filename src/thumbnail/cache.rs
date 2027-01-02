@@ -342,10 +342,16 @@ fn append_decode_issue(path: &str, reason: &str) -> std::io::Result<()> {
 const DECODE_FAILURE_MARKER: &[u8] = b"thumbnail decode failed v2\n";
 /// Before v3 a stopped or broken read from a share was marked as well.
 const NETWORK_DECODE_FAILURE_MARKER: &[u8] = b"thumbnail decode failed v3\n";
+/// Before v4 a long film on a share was marked for its large index (#240).
+const NETWORK_CLIP_FAILURE_MARKER: &[u8] = b"thumbnail decode failed v4\n";
 
 fn decode_failure_marker(path: &str) -> &'static [u8] {
     if path.starts_with("nfs://") || path.starts_with("smb://") {
-        NETWORK_DECODE_FAILURE_MARKER
+        if crate::clip::is_clip(path) {
+            NETWORK_CLIP_FAILURE_MARKER
+        } else {
+            NETWORK_DECODE_FAILURE_MARKER
+        }
     } else {
         DECODE_FAILURE_MARKER
     }

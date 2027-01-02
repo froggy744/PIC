@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gtk4 as gtk;
 
-use super::activity::{FailureKind, Operation, OperationKind, ReportFile};
+use super::activity::{FailureKind, FileStep, Operation, OperationKind, ReportFile};
 use super::scan_job::{RefreshStart, ScanJob};
 use super::scan_view::{ScanEffect, ScanTrace, ScanView, ScanViewFacts};
 use super::{
@@ -271,7 +271,7 @@ impl ScanTimer {
         (parts.start_thumbnail_recovery)();
         let mut priority_thumbnail_paths = Vec::new();
         for path in crate::thumbnail::take_priority_completions() {
-            activity.resolve(&path, OperationKind::ThumbnailGeneration);
+            activity.step_worked(&path, FileStep::Thumbnail);
             crate::thumbnail_trace::event(
                 &path.to_string_lossy(),
                 "generation_ui_handoff",
@@ -551,6 +551,7 @@ impl ScanTimer {
                     }
                 }
                 ScanEffect::FailuresResolved { paths } => activity.resolve_photos(&paths),
+                ScanEffect::StepWorked { path, step } => activity.step_worked(&path, step),
                 ScanEffect::Spinning(spinning) => activity.set_preparing(spinning),
                 ScanEffect::StopButton(visible) => {
                     if let Some(scan) = self.scan_operation.borrow().as_ref() {

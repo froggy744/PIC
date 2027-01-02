@@ -23,15 +23,58 @@ const AT_ONCE: usize = 3;
 
 /// The clip's picture at full size.
 pub fn still(reference: &str) -> Result<image::RgbImage> {
+    if let Some(kept) = take_kept(reference) {
+        return Ok(kept);
+    }
     Opened::open(|| reader::open(reference))?.picture()
+}
+
+/// Stills that [`inspect`] came by, for the [`still`] asked for next. Opening
+/// a film on a share again takes as long as the first time, and one without
+/// an index is read whole for it.
+static KEPT: Mutex<(usize, Vec<(String, image::RgbImage)>)> = Mutex::new((0, Vec::new()));
+
+/// Stills are kept until this is dropped. For a few clips at a time: they are
+/// at full size.
+pub struct KeptStills(());
+
+pub fn keep_stills() -> KeptStills {
+    KEPT.lock().unwrap().0 += 1;
+    KeptStills(())
+}
+
+impl Drop for KeptStills {
+    fn drop(&mut self) {
+        let mut kept = KEPT.lock().unwrap();
+        kept.0 -= 1;
+        if kept.0 == 0 {
+            kept.1 = Vec::new();
+        }
+    }
+}
+
+fn take_kept(reference: &str) -> Option<image::RgbImage> {
+    let stills = &mut KEPT.lock().unwrap().1;
+    let at = stills.iter().position(|(path, _)| path == reference)?;
+    Some(stills.swap_remove(at).1)
 }
 
 /// What a clip that has no MP4 index says of itself.
 pub fn inspect(reference: &str) -> Result<Details> {
-    details(Opened::open(|| reader::open(reference))?)
+    let clip = Opened::open(|| reader::open(reference))?;
+    let found = details(&clip)?;
+    if KEPT.lock().unwrap().0 > 0 {
+        let picture = clip.picture()?;
+        let mut kept = KEPT.lock().unwrap();
+        if kept.0 > 0 {
+            kept.1.retain(|(path, _)| path != reference);
+            kept.1.push((reference.to_owned(), picture));
+        }
+    }
+    Ok(found)
 }
 
-fn details(clip: Opened) -> Result<Details> {
+fn details(clip: &Opened) -> Result<Details> {
     let (width, height) = clip.frame()?.dimensions();
     Ok(Details {
         filmed: clip.filmed,
@@ -288,7 +331,7 @@ mod tests {
                     true => Ok(reader::Input::Parts(reader::file_in_parts(&clip)?)),
                 };
                 let started = std::time::Instant::now();
-                let found = Opened::open(open).and_then(details);
+                let found = Opened::open(open).and_then(|clip| details(&clip));
                 let picture = Opened::open(open).and_then(Opened::picture);
                 let took = started.elapsed();
                 eprintln!("{name} shared={shared} {} ms {found:?}", took.as_millis());
@@ -333,6 +376,37 @@ mod tests {
             assert!(error.contains(says), "{error}");
             assert!(started.elapsed() < Duration::from_secs(3), "{clip:?}");
         }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A film is opened once for its details and its thumbnail, and its name
+    /// may say another type than it is.
+    #[test]
+    #[ignore = "needs ffmpeg and GStreamer's decoders; run with --ignored"]
+    fn details_and_thumbnail_open_a_film_once_whatever_its_name_says() {
+        let folder = std::env::temp_dir().join(format!("pic-clip-once-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("really-flash-video.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args("-loglevel error -f lavfi -i testsrc=size=320x240:rate=25:duration=2".split(' '))
+            .args("-c:v flv1 -f flv".split(' '))
+            .arg(&film)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let path = film.to_str().unwrap();
+        let info = gio::FileInfo::new();
+        info.set_size(std::fs::metadata(&film).unwrap().len() as i64);
+
+        let stills = keep_stills();
+        let found = crate::photo_metadata::read_metadata(path, &info).unwrap();
+        assert_eq!((found.width, found.height), (Some(320), Some(240)));
+        assert!((1900..2200).contains(&found.clip_ms.unwrap()), "{found:?}");
+        // Nothing left to open: only the picture that was kept.
+        std::fs::remove_file(&film).unwrap();
+        assert_eq!(still(path).unwrap().dimensions(), (320, 240));
+        assert!(still(path).is_err(), "a picture is given once");
+        drop(stills);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

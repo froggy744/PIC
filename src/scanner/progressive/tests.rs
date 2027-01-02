@@ -741,3 +741,47 @@ fn a_refresh_reports_the_photos_it_left_as_they_were() {
         [PathBuf::from(&known.path)]
     );
 }
+
+/// Each file's details wait until a second file's are read beside them.
+struct InPairs(std::sync::Mutex<usize>, std::sync::Condvar);
+impl Source for InPairs {
+    fn available(&self, _: &str) -> bool {
+        true
+    }
+    fn visit(&self, _: &str, _: &ScanControl, emit: &mut dyn FnMut(Record) -> bool) -> Result<()> {
+        for name in ["a", "b", "c", "d"] {
+            emit(photo_record(&format!("nfs://nas/photos/{name}.jpg")));
+        }
+        Ok(())
+    }
+    fn metadata(&self, _: &db::NetworkWork) -> Result<db::PhotoMetadata> {
+        let mut reading = self.0.lock().unwrap();
+        *reading += 1;
+        self.1.notify_all();
+        let wait = Duration::from_secs(2);
+        let (_reading, waited) = self
+            .1
+            .wait_timeout_while(reading, wait, |reading| *reading < 2)
+            .unwrap();
+        anyhow::ensure!(!waited.timed_out(), "read alone");
+        Ok(db::PhotoMetadata::default())
+    }
+    fn thumbnail(&self, _: &db::NetworkWork, _: &ScanControl) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+#[test]
+fn details_of_several_files_are_read_side_by_side() {
+    let fixture = Fixture::new();
+    let scanned = run_with_source(
+        "nfs://nas/photos",
+        &fixture.0,
+        None,
+        &ScanControl::default(),
+        false,
+        Arc::new(InPairs(Default::default(), Default::default())),
+    )
+    .unwrap();
+    assert_eq!((scanned.imported, scanned.failed), (4, 0));
+}

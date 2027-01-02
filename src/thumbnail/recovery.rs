@@ -213,6 +213,21 @@ mod recovery_tests {
     }
 
     #[test]
+    fn videos_on_a_share_marked_when_long_films_failed_get_another_try() {
+        let folder = std::env::temp_dir().join(format!("pic-old-clips-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let preview = folder.join("a.jpg");
+        fs::write(preview.with_extension("failed"), b"thumbnail decode failed v3\n").unwrap();
+
+        assert!(!known_decode_failure("nfs://nas/films/a.mp4", &preview));
+        assert!(!known_decode_failure("smb://nas/films/a.avi", &preview));
+        assert!(known_decode_failure("nfs://nas/photos/a.jpg", &preview));
+        mark_decode_failure("nfs://nas/films/a.mp4", &preview);
+        assert!(known_decode_failure("nfs://nas/films/a.mp4", &preview));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn legacy_offline_failure_marker_is_retried() {
         let fixture = Fixture::new(false);
         fs::create_dir_all(fixture.destination.parent().unwrap()).unwrap();

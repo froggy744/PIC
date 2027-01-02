@@ -134,7 +134,13 @@ fn clip_metadata(path: &str, size: i64, mtime: Option<i64>) -> Result<PhotoMetad
     anyhow::ensure!(size != 0, "source file is empty (0 bytes)");
     let id = crate::image_format::for_path(path).map(|format| format.id);
     let details = if matches!(id, Some("mp4" | "mov" | "3gp")) {
-        details::read_mp4(&mut *reader::open_for_details(path)?)?
+        let index = details::read_mp4(&mut *reader::open_for_details(path)?);
+        // Downloaded videos of another type are often named .mp4. After an
+        // input error there is nothing to learn from opening it again.
+        index.or_else(|error| match error.is::<std::io::Error>() {
+            true => Err(error),
+            false => picture::inspect(path).map_err(|_| error),
+        })?
     } else {
         picture::inspect(path)?
     };

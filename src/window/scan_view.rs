@@ -17,6 +17,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use super::activity::FileStep;
 use super::scan_job::{ScanJob, ScanJobKind};
 use super::{format_count, scan_may_append_new_photos};
 use crate::db;
@@ -83,6 +84,11 @@ pub(super) enum ScanEffect {
     ActivityFinish(String),
     FailuresResolved {
         paths: Vec<PathBuf>,
+    },
+    /// This step of a file worked: its earlier failures no longer apply.
+    StepWorked {
+        path: PathBuf,
+        step: FileStep,
     },
     /// Show (`true`) or hide the status box.
     StatusVisible(bool),
@@ -389,6 +395,10 @@ impl ScanView {
                         *queued = photo.clone();
                     }
                 }
+                effects.extend(photos.iter().map(|photo| ScanEffect::StepWorked {
+                    path: PathBuf::from(&photo.path),
+                    step: FileStep::Details,
+                }));
                 effects.push(ScanEffect::PhotosChanged(photos.clone()));
             }
             ScanEvent::FilesSkipped { .. } => {}
@@ -500,6 +510,10 @@ impl ScanView {
                 } else {
                     self.scan_count += 1;
                 }
+                effects.push(ScanEffect::StepWorked {
+                    path: path.clone(),
+                    step: FileStep::Thumbnail,
+                });
                 effects.push(ScanEffect::Trace(ScanTrace::ThumbnailReceived(
                     path.clone(),
                 )));
@@ -1722,6 +1736,35 @@ mod tests {
         }
         assert_eq!(refreshed.len(), 301);
         assert_eq!(refreshed.last(), Some(&PathBuf::from("/visible.jpg")));
+    }
+
+    #[test]
+    fn a_step_that_works_now_clears_its_earlier_failure() {
+        let now = Instant::now();
+        let mut view = ScanView::new(now);
+        let mut job = job(ScanJobKind::Import);
+        let mut done = |event| {
+            step(&mut view, &mut job, 7, &event, &Facts::default(), now)
+                .into_iter()
+                .filter_map(|effect| match effect {
+                    ScanEffect::StepWorked { path, step } => Some((path, step)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let path = PathBuf::from("/a.avi");
+        assert_eq!(
+            done(ScanEvent::ThumbnailCreated { path: path.clone() }),
+            [(path, FileStep::Thumbnail)]
+        );
+        let mut photo = photo(1, 1, "/b.avi");
+        photo.clip_ms = Some(5);
+        assert_eq!(
+            done(ScanEvent::PhotosUpdated {
+                photos: vec![photo]
+            }),
+            [(PathBuf::from("/b.avi"), FileStep::Details)]
+        );
     }
 
     #[test]

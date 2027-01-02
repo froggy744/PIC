@@ -134,6 +134,11 @@ impl Source {
         }
     }
     fn photos(&self, connection: &Connection) -> anyhow::Result<Vec<db::Photo>> {
+        let mut photos = self.photos_and_videos(connection)?;
+        photos.retain(|photo| photo.clip_ms.is_none());
+        Ok(photos)
+    }
+    fn photos_and_videos(&self, connection: &Connection) -> anyhow::Result<Vec<db::Photo>> {
         match self {
             Self::All => db::photos(connection, None, false, None),
             Self::Favorites => db::photos(connection, None, true, None),

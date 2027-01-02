@@ -50,6 +50,7 @@ pub(crate) const SHORTCUTS: &[(&str, &[Row])] = &[
             ("Previous or next photo", "Left Right"),
             ("Previous or next collection", "Up Down"),
             ("Fit or actual size (Space)", "space"),
+            ("Play or pause a video (Space)", "space"),
             ("Zoom in", "<Shift>plus <Control>plus"),
             ("Zoom out", "<Shift>minus <Control>minus"),
             ("Edit", "<Shift>e"),

@@ -1002,6 +1002,7 @@
         ("Ratings", "starred-symbolic", sidebar::SidebarFilter::Ratings),
         ("History", "document-open-recent-symbolic", sidebar::SidebarFilter::History),
         ("Collages", crate::toolbar_action::icons::COLLAGE, sidebar::SidebarFilter::Collages),
+        ("Videos", crate::toolbar_action::icons::VIDEO, sidebar::SidebarFilter::Videos),
         ("Albums", sidebar::album_icon_name(), sidebar::SidebarFilter::Albums),
     ] {
         let button = gtk::Button::new();
@@ -1620,6 +1621,12 @@
                             && visibility.collages
                             && db::collage_count(&connection.borrow()).is_ok_and(|count| count > 0)
                     }
+                    "Videos" => {
+                        visibility.library
+                            && visibility.videos
+                            && db::sidebar_counts(&connection.borrow())
+                                .is_ok_and(|counts| counts.videos > 0)
+                    }
                     "Albums" => visibility.albums,
                     "Folders" => visibility.folders,
                     "Shared" => visibility.network_shares,
@@ -1630,7 +1637,7 @@
         })
     };
     refresh_compact_visibility();
-    sidebar::connect_has_collages_changed(&sidebar, refresh_compact_visibility.clone());
+    sidebar::connect_library_has_changed(&sidebar, refresh_compact_visibility.clone());
     compact_visibility_changed_slot.replace(Some(refresh_compact_visibility));
     if let Some(button) = ratings_button {
         let popover = gtk::Popover::new();
@@ -2550,6 +2557,7 @@
                 .selected_photo_ids(None)
                 .into_iter()
                 .filter_map(|id| db::photo(&connection.borrow(), id).ok().flatten())
+                .filter(|photo| photo.clip_ms.is_none())
                 .map(|photo| crate::photo_object::PhotoObject::from_photo(&photo))
                 .collect::<Vec<_>>();
             if photos.len() < 2 {

@@ -1893,6 +1893,7 @@ fn photo_wall_progressive_folder_batches_publish_matching_sections() {
             history_caption: None,
             section: None,
             edited_at: 0,
+            clip_ms: None,
         })
         .collect::<Vec<_>>();
     gallery.replace(&photos);

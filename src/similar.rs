@@ -161,8 +161,10 @@ impl Similar {
 /// The photo `id`, its versions and its look-alikes. Empty when `id` is not
 /// in the library. Reads thumbnails: call it off the GTK thread.
 pub fn find(connection: &Connection, id: i64) -> Result<Similar> {
-    let mut statement = connection
-        .prepare("SELECT id,path,mtime,size_bytes,taken_at,camera FROM photos WHERE trashed=0")?;
+    let mut statement = connection.prepare(
+        "SELECT id,path,mtime,size_bytes,taken_at,camera FROM photos
+             WHERE trashed=0 AND clip_ms IS NULL",
+    )?;
     let candidates = statement
         .query_map([], |row| {
             Ok(Candidate {

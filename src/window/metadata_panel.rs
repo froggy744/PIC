@@ -27,6 +27,26 @@ const DEFAULT_VISIBLE_FILTERS: &[Field] = &[
 struct VisibleFilterSelection {
     fields: Vec<Field>,
     rating: bool,
+    /// "Photos or videos" was added for a library with videos on. Once: the
+    /// user may take it out again.
+    #[serde(default)]
+    kind_offered: bool,
+}
+
+impl VisibleFilterSelection {
+    /// Whether this changed the selection.
+    fn offer_kind(&mut self, videos: bool) -> bool {
+        if !videos || self.kind_offered {
+            return false;
+        }
+        self.kind_offered = true;
+        if !self.fields.contains(&Field::Kind) {
+            let file_type = self.fields.iter().position(|field| *field == Field::FileType);
+            let place = file_type.map_or(self.fields.len(), |place| place + 1);
+            self.fields.insert(place, Field::Kind);
+        }
+        true
+    }
 }
 
 fn load_visible_filters(connection: &Connection) -> VisibleFilterSelection {
@@ -58,6 +78,7 @@ fn load_visible_filters(connection: &Connection) -> VisibleFilterSelection {
                 .chain([Field::Rating])
                 .collect(),
             rating: true,
+            kind_offered: false,
         })
 }
 
@@ -111,6 +132,19 @@ fn explorer_field_choices(selected: &[Field], current_index: usize) -> Vec<Field
 #[cfg(test)]
 mod explorer_field_tests {
     use super::*;
+
+    #[test]
+    fn photos_or_videos_is_offered_once_when_videos_are_on() {
+        // As saved before there were videos.
+        let mut selection: VisibleFilterSelection =
+            serde_json::from_str(r#"{"fields":["FileType","Tags"],"rating":false}"#).unwrap();
+        assert!(!selection.offer_kind(false));
+        assert!(selection.offer_kind(true));
+        assert_eq!(selection.fields, [Field::FileType, Field::Kind, Field::Tags]);
+        // The user takes it out: it stays out.
+        selection.fields.retain(|field| *field != Field::Kind);
+        assert!(!selection.offer_kind(true));
+    }
 
     #[test]
     fn saved_explorer_columns_drop_duplicate_categories_and_keep_order() {
@@ -686,6 +720,11 @@ impl MetadataPanel {
                 }
                 panel.revision.set(panel.revision.get() + 1);
                 panel.sync();
+            }
+            let videos = crate::clip::enabled(&panel.connection.borrow());
+            if panel.filter_selection.borrow_mut().offer_kind(videos) {
+                panel.sync_filter_visibility();
+                panel.save_visible_filters();
             }
             if previous.as_ref() != Some(&scope) {
                 // The original toolbar's rating control and this panel share state.

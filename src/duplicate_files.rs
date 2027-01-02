@@ -318,6 +318,9 @@ fn sample_hash(entry: &Entry) -> Result<blake3::Hash> {
     Ok(hasher.finalize())
 }
 
+/// How much of a large file is read at once.
+const PART: usize = 8 * 1024 * 1024;
+
 /// The whole file's hash, remembered for the session while it is unchanged.
 fn content_hash(entry: &Entry) -> Result<blake3::Hash> {
     static KNOWN: Mutex<Option<HashMap<FileState, blake3::Hash>>> = Mutex::new(None);
@@ -328,6 +331,13 @@ fn content_hash(entry: &Entry) -> Result<blake3::Hash> {
     };
     if let Some(hash) = lock().as_ref().and_then(|known| known.get(&entry.state)) {
         return Ok(*hash);
+    }
+    if entry.state.length() > PART as u64 && !entry.jpeg {
+        let hash = hash_in_parts(&entry.path, entry.state.length())?;
+        lock()
+            .get_or_insert_with(HashMap::new)
+            .insert(entry.state.clone(), hash);
+        return Ok(hash);
     }
     let bytes = crate::source::read(&entry.path)?;
     ensure!(
@@ -343,6 +353,20 @@ fn content_hash(entry: &Entry) -> Result<blake3::Hash> {
         .get_or_insert_with(HashMap::new)
         .insert(entry.state.clone(), hash);
     Ok(hash)
+}
+
+/// A large file's hash, a part at a time: a video can be larger than the
+/// memory.
+fn hash_in_parts(path: &str, length: u64) -> Result<blake3::Hash> {
+    let mut hasher = blake3::Hasher::new();
+    let mut at = 0;
+    while at < length {
+        let bytes = crate::source::read_range(path, at, PART.min((length - at) as usize))?;
+        ensure!(!bytes.is_empty(), "the file changed while it was read");
+        at += bytes.len() as u64;
+        hasher.update(&bytes);
+    }
+    Ok(hasher.finalize())
 }
 
 /// A JPEG's hash without its embedded text: every segment and all picture
@@ -479,6 +503,18 @@ mod tests {
         assert_eq!(extras(&sets, |_| true), [2, 1, 4]);
         // The file to keep was deleted meanwhile: the next one stays.
         assert_eq!(extras(&sets, |id| id != 3 && id != 5), [1]);
+    }
+
+    #[test]
+    fn a_large_file_is_hashed_in_parts_to_the_same_hash() {
+        let file = std::env::temp_dir().join(format!("pic-hash-parts-{}", std::process::id()));
+        let bytes: Vec<u8> = (0..PART + 1000).map(|at| (at % 251) as u8).collect();
+        std::fs::write(&file, &bytes).unwrap();
+        let path = file.to_str().unwrap();
+        let length = bytes.len() as u64;
+        assert_eq!(hash_in_parts(path, length).unwrap(), blake3::hash(&bytes));
+        assert!(hash_in_parts(path, length + 1).is_err());
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

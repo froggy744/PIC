@@ -522,6 +522,7 @@ fn browse_destination(filter: sidebar::SidebarFilter, search: &str) -> db::Desti
     match filter {
         F::Library | F::Collages | F::All | F::RecentlyAdded | F::Folder(_) => db::Destination::AllPhotos,
         F::Favorites => db::Destination::Favorites,
+        F::Videos => db::Destination::Videos,
         F::Ratings => db::Destination::Ratings,
         F::Rating(stars) => db::Destination::Rating(stars),
         F::History => db::Destination::History,
@@ -1267,6 +1268,7 @@ mod photo_action_tests {
             history_caption: None,
             section: None,
             edited_at: 0,
+            clip_ms: None,
         }
     }
 

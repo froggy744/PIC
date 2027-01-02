@@ -228,6 +228,7 @@ fn history_photo(id: i64, days_before: i64) -> crate::db::Photo {
         history_caption: None,
         section: None,
         edited_at: millis,
+        clip_ms: None,
     };
     photo.history_caption = Some(format!("Photo · {millis}"));
     photo

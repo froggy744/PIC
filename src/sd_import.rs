@@ -172,7 +172,12 @@ fn preview_tile(source: &Path) -> (gtk::FlowBoxChild, gtk::Picture, gtk::Button)
     (child, picture, selected_badge)
 }
 
-fn scan_source(generation: u64, root: PathBuf, sender: mpsc::Sender<(u64, PreviewMessage)>) {
+fn scan_source(
+    generation: u64,
+    root: PathBuf,
+    wanted: crate::clip::Wanted,
+    sender: mpsc::Sender<(u64, PreviewMessage)>,
+) {
     let scan_root = dcim_directory(&root).unwrap_or_else(|| root.clone());
     trace(format!(
         "scan_start generation={generation} root={} scan_root={}",
@@ -186,7 +191,10 @@ fn scan_source(generation: u64, root: PathBuf, sender: mpsc::Sender<(u64, Previe
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
         .map(|entry| entry.into_path())
-        .filter(|path| crate::image_format::supported(path))
+        .filter(|path| {
+            let size = || Some(std::fs::metadata(path).ok()?.len() as i64);
+            crate::image_format::supported(path) && wanted.takes(&path.to_string_lossy(), size())
+        })
         .collect::<Vec<_>>();
 
     photos.sort_by(|left, right| {
@@ -567,7 +575,10 @@ pub fn present(
             ));
 
             let (sender, receiver) = mpsc::channel::<(u64, PreviewMessage)>();
-            std::thread::spawn(move || scan_source(request, root_path, sender));
+            std::thread::spawn(move || {
+                let wanted = crate::clip::Wanted::of_open_library();
+                scan_source(request, root_path, wanted, sender)
+            });
 
             let status = status.clone();
             let empty = empty.clone();
@@ -900,7 +911,10 @@ pub fn present(
         let start_import = start_import.clone();
         let sources = sources.clone();
         import_all.connect_clicked(move |_| {
-            start_import(sources.borrow().clone());
+            // Importing closes the window, which empties this list: it must not
+            // be borrowed by then.
+            let all = sources.borrow().clone();
+            start_import(all);
         });
     }
 

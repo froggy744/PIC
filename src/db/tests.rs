@@ -25,6 +25,7 @@ fn photo_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Photo> {
         history_caption: None,
         section: None,
         edited_at: 0,
+        clip_ms: row.get(22)?,
     })
 }
 

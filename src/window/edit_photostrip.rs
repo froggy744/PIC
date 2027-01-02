@@ -118,7 +118,11 @@ impl EditPhotostrip {
     }
 
     fn clicked(&self, position: usize) {
-        let id = self.photos.borrow().get(position).map(PhotoObject::id);
+        // A video cannot be edited.
+        let photo = self.photos.borrow().get(position).cloned();
+        let id = photo
+            .filter(|photo| !photo.is_clip())
+            .map(|photo| photo.id());
         if let (Some(id), Some((_, edit))) = (id, self.attached.get()) {
             if id != self.current.get() {
                 edit(id);

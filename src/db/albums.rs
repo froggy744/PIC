@@ -605,7 +605,7 @@ fn ensure_manual_album(connection: &Connection, album_id: i64) -> Result<()> {
 pub fn album_photos_page(connection: &Connection, album_id: i64, limit: i64) -> Result<Vec<Photo>> {
     let (membership, args) = album_membership(connection, album_id, 2)?;
     let mut statement = connection.prepare(&format!(
-        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms
          FROM photos p LEFT JOIN folders f ON f.id = p.folder_id
          WHERE p.trashed = 0 AND ({membership})
          ORDER BY p.taken_at IS NULL, p.taken_at DESC, p.path COLLATE NOCASE

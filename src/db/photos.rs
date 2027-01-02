@@ -620,13 +620,13 @@ pub fn upsert_photo(
 ) -> Result<i64> {
     let path = path.to_string_lossy();
     connection.execute(
-        "INSERT INTO photos(path, folder_id, taken_at, camera, aperture, lens, shutter_speed, iso, focal_length, exposure_bias, width, height, size_bytes, mtime, added_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, CAST(strftime('%s', 'now') AS INTEGER))
+        "INSERT INTO photos(path, folder_id, taken_at, camera, aperture, lens, shutter_speed, iso, focal_length, exposure_bias, width, height, size_bytes, mtime, clip_ms, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CAST(strftime('%s', 'now') AS INTEGER))
          ON CONFLICT(path) DO UPDATE SET folder_id=excluded.folder_id,
            taken_at=excluded.taken_at, camera=excluded.camera, aperture=excluded.aperture,
            lens=excluded.lens, shutter_speed=excluded.shutter_speed, iso=excluded.iso,
            focal_length=excluded.focal_length, exposure_bias=excluded.exposure_bias, width=excluded.width,
-           height=excluded.height, size_bytes=excluded.size_bytes, mtime=excluded.mtime",
+           height=excluded.height, size_bytes=excluded.size_bytes, mtime=excluded.mtime, clip_ms=excluded.clip_ms",
         params![
             path.as_ref(),
             folder_id,
@@ -645,7 +645,8 @@ pub fn upsert_photo(
             metadata.width,
             metadata.height,
             metadata.size_bytes,
-            metadata.mtime
+            metadata.mtime,
+            metadata.clip_ms
         ],
     )?;
     let id = connection.query_row("SELECT id FROM photos WHERE path = ?1", [&path], |row| row.get(0))?;
@@ -676,10 +677,30 @@ pub fn photo_fingerprints(
     Ok(rows.collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?)
 }
 
+/// These photos without the videos among them: for everything that works on
+/// a photo's pixels or its edits.
+pub fn without_videos(connection: &Connection, mut ids: Vec<i64>) -> Vec<i64> {
+    let videos: std::collections::HashSet<i64> = connection
+        .prepare("SELECT id FROM photos WHERE clip_ms IS NOT NULL")
+        .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect())
+        .unwrap_or_default();
+    if !videos.is_empty() {
+        ids.retain(|id| !videos.contains(id));
+    }
+    ids
+}
+
+/// Whether the library has a row for this file, shown or hidden.
+pub fn photo_is_known(connection: &Connection, path: &str) -> Result<bool> {
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM photos WHERE path = ?1)")?
+        .query_row([path], |row| row.get(0))?)
+}
+
 pub fn photo(connection: &Connection, id: i64) -> Result<Option<Photo>> {
     Ok(connection
         .query_row(
-            "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+            "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms
              FROM photos p LEFT JOIN folders f ON f.id = p.folder_id WHERE p.id = ?1",
             [id],
             photo_from_row,
@@ -691,7 +712,7 @@ pub fn photo(connection: &Connection, id: i64) -> Result<Option<Photo>> {
 pub fn photo_by_path(connection: &Connection, path: &str) -> Result<Option<Photo>> {
     Ok(connection
         .query_row(
-            "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+            "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms
              FROM photos p LEFT JOIN folders f ON f.id = p.folder_id WHERE p.path = ?1 AND p.trashed = 0",
             [path],
             photo_from_row,
@@ -757,7 +778,7 @@ fn browse_photos_with(
     let mut values: Vec<rusqlite::types::Value> = vec![limit.into()];
     let membership = scope.predicate(connection, &mut values)?;
     let mut statement = connection.prepare(&format!(
-        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms
          FROM photos p LEFT JOIN folders f ON f.id = p.folder_id
          WHERE p.trashed = 0 AND {membership}
          {order} LIMIT ?1",
@@ -895,7 +916,7 @@ fn photos_limited_filtered(
     let search = search.map(search_like_pattern);
     let text = search_text_predicate(3, 5);
     let mut statement = connection.prepare(&format!(
-        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias
+        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms
          FROM photos p LEFT JOIN folders f ON f.id = p.folder_id
          WHERE p.trashed = 0 AND (?1 IS NULL OR p.folder_id IN
              (WITH RECURSIVE descendants(id) AS (

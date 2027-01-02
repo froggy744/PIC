@@ -2,7 +2,10 @@
 <gresources>
   <gresource prefix="/picrs">
     <file alias="icons/scalable/actions/application-exit-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/application-exit-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-high-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-high-symbolic.svg</file>
+    <file alias="icons/scalable/actions/audio-volume-muted-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/audio-volume-muted-symbolic.svg</file>
     <file alias="icons/scalable/actions/camera-photo-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-photo-symbolic.svg</file>
+    <file alias="icons/scalable/actions/camera-video-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/camera-video-symbolic.svg</file>
     <file alias="icons/scalable/actions/collage-grid-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/collage-grid-symbolic.svg</file>
     <file alias="icons/scalable/actions/color-select-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/color-select-symbolic.svg</file>
     <file alias="icons/scalable/actions/compare-sync-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/compare-sync-symbolic.svg</file>
@@ -73,6 +76,7 @@
     <file alias="icons/scalable/actions/list-remove-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/list-remove-symbolic.svg</file>
     <file alias="icons/scalable/actions/mail-read-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/mail-read-symbolic.svg</file>
     <file alias="icons/scalable/actions/media-flash-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-flash-symbolic.svg</file>
+    <file alias="icons/scalable/actions/media-playback-pause-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playback-pause-symbolic.svg</file>
     <file alias="icons/scalable/actions/media-playback-start-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playback-start-symbolic.svg</file>
     <file alias="icons/scalable/actions/media-playlist-shuffle-symbolic.svg" compressed="true" preprocess="xml-stripblanks">icons/media-playlist-shuffle-symbolic.svg</file>
     <file alias="icons/scalable/actions/metadata-filter-symbolic.svg" compressed="true" preprocess="xml-stripblanks">custom-icons/metadata-filter-symbolic.svg</file>

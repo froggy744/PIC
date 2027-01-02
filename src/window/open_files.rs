@@ -59,7 +59,12 @@ fn folder_photos(folder: &Path) -> Vec<PathBuf> {
     };
     let mut photos = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.is_file() && crate::scanner::supported(path))
+        // Videos are shown from the library only.
+        .filter(|path| {
+            path.is_file()
+                && crate::scanner::supported(path)
+                && !crate::clip::is_clip(&path.to_string_lossy())
+        })
         .collect::<Vec<_>>();
     photos.sort_by_cached_key(|path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();

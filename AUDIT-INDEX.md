@@ -87,6 +87,7 @@ Source code and `AGENTS.md` override this index. Domain terms are in `GLOSSARY.m
 | Themes, colours, CSS | `css/theme_discovery.rs`, `window/theme.rs`, `docs/THEMES.md` | app |
 | Toolbar buttons | `toolbar_action.rs`, `window/toolbar.rs` | window |
 | Updates check | `update_check.rs` | app |
+| Videos (clips): switches, details, still, player | `clip.rs`, `clip/player.rs`, `clip/stream.rs` | viewer |
 | Viewer: open, show, zoom, close | `lightbox/opening.rs`, `lightbox/show.rs`, `lightbox/zoom.rs`, `lightbox/visit.rs` | viewer |
 | Where the gallery lands after the viewer | `window/viewer_return.rs` | window |
 | Which photo an action targets | `infobar.rs` (`current_photo`) | window |

@@ -134,7 +134,7 @@ pub(crate) fn history_photos_in_scope(
     let mut values = vec![rusqlite::types::Value::Integer(limit)];
     let predicate = scope.predicate(connection, &mut values)?;
     let mut statement = connection.prepare(&format!(
-        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,
+        "SELECT p.id,p.path,p.folder_id,p.taken_at,p.camera,CAST(p.aperture AS REAL),p.width,p.height,p.size_bytes,p.mtime,p.added_at,p.rotation,p.edit_recipe,p.favorite,p.rating,p.trashed,f.path,p.lens,p.shutter_speed,p.iso,p.focal_length,p.exposure_bias,p.clip_ms,
                 h.edited_at, c.photo_id IS NOT NULL
          FROM recently_edited h JOIN photos p ON p.id=h.photo_id
          LEFT JOIN folders f ON f.id=p.folder_id
@@ -143,9 +143,9 @@ pub(crate) fn history_photos_in_scope(
     ))?;
     let rows = statement.query_map(rusqlite::params_from_iter(values), |row| {
         let mut photo = photo_from_row(row)?;
-        let timestamp: i64 = row.get(22)?;
+        let timestamp: i64 = row.get(23)?;
         photo.edited_at = timestamp;
-        let kind = if row.get::<_, bool>(23)? {
+        let kind = if row.get::<_, bool>(24)? {
             "Collage"
         } else {
             "Photo"

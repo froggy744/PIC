@@ -10,6 +10,7 @@ Welcome to the PIC user guides. Start with **[Getting started](guides/getting-st
 | Gallery layouts, selections, photo viewer and shortcuts | [Navigation](guides/navigation.md) |
 | Local folders, monitoring and SMB/NFS | [Folders and network shares](guides/folders.md) |
 | Albums, bookshelf, favourites, ratings, search and libraries | [Library](guides/library.md) |
+| Showing and playing videos | [Videos](guides/videos.md) |
 | Adjustments, filters, overlays, text and export | [Edit Mode](guides/edit-mode.md) |
 | Crop and straightening | [Crop Mode](guides/crop-mode.md) |
 | Appearance themes and theme authoring | [Themes](THEMES.md) |

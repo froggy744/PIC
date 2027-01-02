@@ -16,6 +16,9 @@ pub(crate) fn read_metadata(path: &str, attributes: &gio::FileInfo) -> Result<Ph
     let mtime = attributes
         .modification_date_time()
         .map(|time| time.to_unix());
+    if crate::clip::is_clip(path) {
+        return clip_metadata(path, attributes.size(), mtime);
+    }
     let mut network_orientation = None;
     let network = network_exif(path)?;
     let (width, height, exif) = if let Some((width, height, exif, orientation)) = network {
@@ -121,6 +124,32 @@ pub(crate) fn read_metadata(path: &str, attributes: &gio::FileInfo) -> Result<Ph
         height: height.map(i64::from),
         size_bytes: Some(attributes.size()),
         mtime,
+        clip_ms: None,
+    })
+}
+
+/// A video's date, length and size as displayed.
+fn clip_metadata(path: &str, size: i64, mtime: Option<i64>) -> Result<PhotoMetadata> {
+    use crate::clip::{details, picture, reader};
+    anyhow::ensure!(size != 0, "source file is empty (0 bytes)");
+    let id = crate::image_format::for_path(path).map(|format| format.id);
+    let details = if matches!(id, Some("mp4" | "mov" | "3gp")) {
+        details::read_mp4(&mut *reader::open_for_details(path)?)?
+    } else {
+        picture::inspect(path)?
+    };
+    Ok(PhotoMetadata {
+        searchable: db::metadata::SearchMetadata {
+            has_exif: Some(false),
+            ..Default::default()
+        },
+        taken_at: details::taken_at(&details, &crate::source::filename(path), mtime),
+        width: Some(i64::from(details.width)),
+        height: Some(i64::from(details.height)),
+        size_bytes: Some(size),
+        mtime,
+        clip_ms: Some(details.length_ms.max(0)),
+        ..Default::default()
     })
 }
 

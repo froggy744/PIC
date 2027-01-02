@@ -1499,6 +1499,7 @@ mod browser_navigation_tests {
             history_caption: None,
             section: None,
             edited_at: 0,
+            clip_ms: None,
         };
         PhotoObject::from_photo(&photo)
     }

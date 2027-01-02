@@ -175,6 +175,7 @@ impl Lightbox {
         let visit_for_visibility = visit.clone();
         let opening_for_visibility = pane.opening.clone();
         let offline_for_visibility = offline.clone();
+        let clip_for_visibility = pane.clip.clone();
         let zoom_render_lease_for_visibility = zoom_render_lease.clone();
         root.connect_visible_notify(move |root| {
             if !root.is_visible() {
@@ -183,6 +184,7 @@ impl Lightbox {
                 // overlays, so an invisible menu cannot retain stale state
                 // when the next photo is opened.
                 crate::window::dismiss_active_photo_context_menu();
+                clip_for_visibility.close();
                 // An aborted fade must never affect the next photo opening.
                 visit_for_visibility.hidden();
                 root.set_opacity(1.0);
@@ -268,7 +270,10 @@ impl Lightbox {
             };
             let inside_context_menu = inside(&["photo-context-menu", "offline-badge"]);
             // The navigator can lie beside a narrow photo.
-            let inside_picture = inside_picture || inside(&[crate::navigator::CSS_CLASS]);
+            let inside_picture = inside_picture || inside(&[
+                crate::navigator::CSS_CLASS,
+                crate::clip::player::CONTROLS_CLASS,
+            ]);
 
             if !inside_context_menu {
                 crate::window::dismiss_active_photo_context_menu();
@@ -778,6 +783,11 @@ impl Lightbox {
         self.open_internal(photos, selected, source);
     }
 
+    /// Play or pause the shown video.
+    pub fn toggle_playback(&self) {
+        self.pane.clip.toggle();
+    }
+
     fn open_internal(
         &self,
         photos: Vec<PhotoObject>,
@@ -841,6 +851,11 @@ impl Lightbox {
                 root_for_focus.grab_focus();
             }
         });
+
+        // A video the user opens plays; one they step to waits for Play.
+        if self.current_photo().is_some_and(|photo| photo.is_clip()) {
+            self.toggle_playback();
+        }
 
         // An open can reuse the same GtkPicture from the previous lightbox.
         // Clear it so the first image loads against the neutral viewer

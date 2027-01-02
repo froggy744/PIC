@@ -339,7 +339,9 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         Rc::new(RefCell::new(None));
     let open_collage: Rc<dyn Fn(Vec<i64>)> = {
         let slot = collage_open_slot.clone();
+        let connection = connection.clone();
         Rc::new(move |ids| {
+            let ids = db::without_videos(&connection.borrow(), ids);
             if let Some(callback) = slot.borrow().as_ref() {
                 callback(ids);
             }
@@ -359,6 +361,24 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         let connection = connection.clone();
         let folder_watcher = folder_watcher.clone();
         Rc::new(move || folder_watcher.rebuild(&connection))
+    };
+    // Videos of folders that could not be searched when videos were switched
+    // on: at the start, for a library just opened and when a drive comes back.
+    let search_for_videos: Rc<dyn Fn()> = {
+        let connection = connection.clone();
+        let folder_watcher = folder_watcher.clone();
+        Rc::new(move || {
+            let connection = connection.borrow();
+            if crate::clip::unsearched(&connection).is_empty() {
+                return;
+            }
+            let folders = db::folders(&connection)
+                .and_then(|library| crate::clip::to_search(&connection, &library));
+            match folders {
+                Ok(folders) => folder_watcher.ask(folders),
+                Err(error) => eprintln!("VIDEO: folders still to search: {error:#}"),
+            }
+        })
     };
     let import_folder: Rc<dyn Fn()> = {
         let slot = import_folder_slot.clone();
@@ -417,7 +437,14 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
             sidebar: sidebar_for_unavailable.clone(),
             on_unavailable: availability_refresh_slot.clone(),
             refresh_filtered_gallery,
-            rebuild_folder_watches: rebuild_folder_watches.clone(),
+            rebuild_folder_watches: {
+                let rebuild_folder_watches = rebuild_folder_watches.clone();
+                let search_for_videos = search_for_videos.clone();
+                Rc::new(move || {
+                    rebuild_folder_watches();
+                    search_for_videos();
+                })
+            },
             shown_version: Cell::new(startup.roots_version),
             reading: Cell::new(false),
             queued: Cell::new(None),
@@ -1165,8 +1192,10 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         crate::window::debug_log("THUMB SETTINGS: apply callback exit");
     });
     let thumbnails_changed_for_help = thumbnails_changed.clone();
+    let settings_folder_watcher = folder_watcher.clone();
     let present_settings: Rc<dyn Fn(Option<&'static str>)> = Rc::new(move |initial_page| {
         let formats_context = settings_context.clone();
+        let formats_watcher = settings_folder_watcher.clone();
         let theme_album_list = settings_album_list.clone();
         let watch_connection = settings_connection.clone();
         let watch_sidebar = settings_sidebar.clone();
@@ -1180,7 +1209,23 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
         settings_window.present(
             &settings_parent,
             settings_connection.clone(),
-            Rc::new(move || library_changed(&formats_context, LibraryChange::FormatsChanged)),
+            {
+                let folder_watcher = formats_watcher.clone();
+                // The video types shown when a scan was last asked for.
+                let shown = Cell::new(crate::clip::shown_types(&settings_connection.borrow()));
+                Rc::new(move || {
+                    library_changed(&formats_context, LibraryChange::FormatsChanged);
+                    // Videos that were off when their folder was scanned are
+                    // not in the library yet.
+                    let connection = formats_context.connection.borrow();
+                    let now = crate::clip::shown_types(&connection);
+                    if now & !shown.replace(now) != 0 {
+                        let roots = db::imported_root_paths(&connection).unwrap_or_default();
+                        let _ = crate::clip::search_again(&connection, &roots);
+                        folder_watcher.ask(roots);
+                    }
+                })
+            },
             Rc::new(move || theme_album_list.changed(AlbumChange::Appearance)),
             thumbnails_changed.clone(),
             {
@@ -3089,7 +3134,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
                     .flatten()
                     .map(|photo| crate::photo_object::PhotoObject::from_photo(&photo)),
             };
-            let Some(photo) = photo else {
+            // A video is not edited.
+            let Some(photo) = photo.filter(|photo| !photo.is_clip()) else {
                 // The open failed; drop a pending collage request so it
                 // cannot spare the collage forever.
                 workspace.editor_open_failed();
@@ -5070,11 +5116,13 @@ fn start_photo_export_single(
         });
     }
     rebuild_folder_watches();
+    search_for_videos();
 
     let cancel_scan_job: Rc<dyn Fn()> = {
         let scan_job = scan_job.clone();
         let connection = connection.clone();
         let refresh_status_progress = operation_progress.clone();
+        let folder_watcher = folder_watcher.clone();
         Rc::new(move || {
             // Stop means the whole current job. In particular, a library refresh
             // must not continue with the next queued folder after cancellation.
@@ -5090,6 +5138,10 @@ fn start_photo_export_single(
             } else { "Stopping scan…" });
             // Last: SQLite can wait for the writer.
             local_import::pause_network_imports(&connection.borrow(), &stopped);
+            folder_watcher.forget_asked();
+            if !crate::clip::unsearched(&connection.borrow()).is_empty() {
+                let _ = crate::clip::set_unsearched(&connection.borrow(), &[]);
+            }
         })
     };
     // Each operation's row stops only that operation; the preparation row
@@ -5671,6 +5723,8 @@ fn start_photo_export_single(
             collages_page.refresh();
             theme_engine.reload_from_connection();
             rebuild_folder_watches();
+            folder_watcher.forget_asked();
+            search_for_videos();
             window.set_title(Some(&format!("PIC — {}", library.name)));
             settings_window.reset();
             resume_network_imports(unfinished_imports);

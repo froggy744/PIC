@@ -12,6 +12,9 @@ use crate::photo_object::PhotoObject;
 pub(crate) enum PhotoKind {
     /// Catalogued in the library.
     Library,
+    /// A video in the library: shown, marked and filed like a photo, but not
+    /// worked on.
+    Clip,
     /// Opened from outside the library (no catalogue row, a negative id).
     Outside,
 }
@@ -39,10 +42,13 @@ pub(crate) struct PhotoCapabilities {
 
 impl PhotoKind {
     pub(crate) fn of(photo: &PhotoObject) -> Self {
-        Self::of_id(photo.id())
+        match Self::of_id(photo.id()) {
+            Self::Library if photo.is_clip() => Self::Clip,
+            kind => kind,
+        }
     }
 
-    pub(crate) fn of_id(id: i64) -> Self {
+    fn of_id(id: i64) -> Self {
         if id < 0 {
             Self::Outside
         } else {
@@ -51,18 +57,20 @@ impl PhotoKind {
     }
 
     pub(crate) fn capabilities(self) -> PhotoCapabilities {
+        let catalogued = self != Self::Outside;
         let library = self == Self::Library;
+        let photo = self != Self::Clip;
         PhotoCapabilities {
-            marks: library,
-            albums: library,
+            marks: catalogued,
+            albums: catalogued,
             rotate: library,
-            edit: true,
+            edit: photo,
             recipe: library,
             collage: library,
-            export: true,
-            print: true,
-            file_operations: library,
-            open_in_folder: library,
+            export: photo,
+            print: photo,
+            file_operations: catalogued,
+            open_in_folder: catalogued,
         }
     }
 }
@@ -105,6 +113,25 @@ mod tests {
                 collage: true,
                 export: true,
                 print: true,
+                file_operations: true,
+                open_in_folder: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_video_is_filed_like_a_photo_but_not_worked_on() {
+        assert_eq!(
+            PhotoKind::Clip.capabilities(),
+            PhotoCapabilities {
+                marks: true,
+                albums: true,
+                rotate: false,
+                edit: false,
+                recipe: false,
+                collage: false,
+                export: false,
+                print: false,
                 file_operations: true,
                 open_in_folder: true,
             }

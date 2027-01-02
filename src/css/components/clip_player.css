@@ -1,0 +1,75 @@
+/* The video player over the viewer (src/clip/player.rs). Like the thumbnail
+ * marks it looks the same in every theme: it lies on the picture. */
+.clip-bar {
+  margin: 0 12px 18px 12px;
+  padding: 4px 12px 4px 6px;
+  min-width: 420px;
+  border-radius: 999px;
+  background-color: rgba(18, 18, 20, 0.78);
+  background-image: none;
+  color: #ffffff;
+}
+.clip-bar label {
+  color: #ffffff;
+  font-size: 12px;
+  text-shadow: none;
+}
+.clip-bar button,
+button.clip-start {
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  color: #ffffff;
+  -gtk-icon-shadow: none;
+}
+.clip-bar button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  background-color: transparent;
+}
+.clip-bar button:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+.clip-bar scale {
+  padding: 8px 4px;
+}
+.clip-bar scale trough {
+  min-height: 4px;
+  border: none;
+  background-color: rgba(255, 255, 255, 0.28);
+  background-image: none;
+}
+.clip-bar scale highlight {
+  min-height: 4px;
+  border: none;
+  background-color: #ffffff;
+  background-image: none;
+}
+.clip-bar scale slider {
+  min-width: 14px;
+  min-height: 14px;
+  margin: -5px;
+  border: none;
+  border-radius: 999px;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+}
+button.clip-start {
+  min-width: 72px;
+  min-height: 72px;
+  padding: 0;
+  border-radius: 999px;
+  background-color: rgba(18, 18, 20, 0.66);
+  -gtk-icon-size: 32px;
+}
+button.clip-start:hover {
+  background-color: rgba(18, 18, 20, 0.84);
+}
+.clip-message {
+  padding: 12px 18px;
+  border-radius: 12px;
+  background-color: rgba(18, 18, 20, 0.84);
+  color: #ffffff;
+}

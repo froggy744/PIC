@@ -72,6 +72,9 @@ export DEBIAN_FRONTEND=noninteractive PIC_GNOME_INTEGRATE=0 HOME=/root
 { apt-get update -qq && apt-get install -y -qq \
     build-essential clang mold cmake nasm patchelf pkg-config \
     libgtk-4-dev libadwaita-1-dev libsmbclient-dev libnfs-dev \
+    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    gstreamer1.0-plugins-base gstreamer1.0-gl gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad gstreamer1.0-libav \
     librsvg2-common libgdk-pixbuf2.0-bin dconf-gsettings-backend \
     imagemagick file curl python3 git ca-certificates desktop-file-utils
 } >/tmp/apt.log 2>&1 || { tail -30 /tmp/apt.log; exit 1; }

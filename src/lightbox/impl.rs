@@ -491,7 +491,9 @@ impl Lightbox {
             if dy == 0.0 || !pane_for_scroll.root.is_visible() {
                 return glib::Propagation::Proceed;
             }
-            steps_for_scroll.wheel_turned(dy);
+            if !pane_for_scroll.clip.wheel_turned(dy) {
+                steps_for_scroll.wheel_turned(dy);
+            }
             glib::Propagation::Stop
         });
         root.add_controller(scroll);

@@ -308,16 +308,17 @@ immersive overlay have no decoration.
   Do not use `window:not(.pic-main-window)`: it is stronger than
   `.settings-window` and turns the text of the light Settings window white.
 - A theme that colours `button image` changes the icons of every button. The
-  video player's bar is dark in all themes and keeps its icons white itself, in
-  `src/css/components/clip_player.css`:
+  video player keeps its own colours in `src/css/components/clip_player.css`:
+  one pair for themes with `dark: true`, one for the light ones. Everything in
+  its bar takes the bar's colour, so these are the only places to change:
 
   ```css
-  .clip-bar button image,
-  button.clip-start image { color: inherit; }
+  .clip-bar { background-color: rgba(44, 44, 49, 0.84); color: #ffffff; }
+  .clip-bar.clip-light { background-color: rgba(250, 250, 251, 0.92); color: #2b2b30; }
   ```
 
 - After changing these, run `small_windows_are_readable_in_every_theme` and
-  `the_video_bar_is_white_on_dark_in_every_theme` (see "Ignored Rust tests" in
+  `the_video_bar_follows_light_and_dark_themes` (see "Ignored Rust tests" in
   `scripts/README-gui-tests.md`). They name the theme and the part that is hard
   to read; `PIC_THEME_WINDOW_SHOTS` and `PIC_THEME_BAR_SHOTS`, each set to an
   existing folder, save a picture per theme.

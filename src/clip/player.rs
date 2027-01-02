@@ -10,6 +10,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
+use libadwaita as adw;
 
 use super::{clock_text, length_text, reader, stream};
 use crate::photo_object::PhotoObject;
@@ -19,6 +20,10 @@ use crate::toolbar_action::icons;
 pub const CONTROLS_CLASS: &str = "clip-controls";
 /// While a clip plays, the controls hide this long after the last movement.
 const CONTROLS_STAY: Duration = Duration::from_millis(2500);
+/// The volume slider slides in again this long after its last use.
+const VOLUME_STAY: Duration = Duration::from_millis(600);
+/// One notch of the wheel.
+const VOLUME_STEP: f64 = 0.05;
 /// A clip with no picture by then is not going to start.
 const START_LIMIT: Duration = Duration::from_secs(20);
 
@@ -32,9 +37,56 @@ pub enum Frame {
     Fill,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sound {
+    on: bool,
+    /// 0 to 1 on the slider. `None`: as loud as the desktop has PIC.
+    volume: Option<f64>,
+}
+
+impl Sound {
+    /// Where the slider stands.
+    fn shown(self) -> f64 {
+        if self.on {
+            self.volume.unwrap_or(1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The speaker button. Switched on, it is heard.
+    fn toggled(self) -> Self {
+        Self {
+            on: !self.on,
+            volume: self
+                .volume
+                .map(|volume| if volume < 0.05 { 0.5 } else { volume }),
+        }
+    }
+
+    /// The slider or the wheel. At the bottom the sound is off.
+    fn at(self, volume: f64) -> Self {
+        if volume < 0.005 {
+            return Self { on: false, ..self };
+        }
+        Self {
+            on: true,
+            volume: Some(volume.min(1.0)),
+        }
+    }
+
+    /// Half way on the slider sounds half as loud.
+    fn give(self, player: &gst::Element) {
+        player.set_property("mute", !self.on);
+        if let Some(volume) = self.volume {
+            player.set_property("volume", volume.powi(3));
+        }
+    }
+}
+
 thread_local! {
-    /// Muted stays so from clip to clip, until PIC is closed.
-    static MUTED: Cell<bool> = const { Cell::new(false) };
+    /// The sound stays so from clip to clip, until PIC is closed.
+    static SOUND: Cell<Sound> = const { Cell::new(Sound { on: true, volume: None }) };
     /// So do playing a clip again and again, and its size.
     static LOOPS: Cell<bool> = const { Cell::new(false) };
     static FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
@@ -95,6 +147,11 @@ pub struct ClipPlayer {
     fit: gtk::ToggleButton,
     fill: gtk::ToggleButton,
     sound: gtk::Button,
+    /// Over the speaker button and the slider that comes out beside it.
+    sound_pointer: gtk::EventControllerMotion,
+    volume: gtk::Scale,
+    volume_room: gtk::Revealer,
+    volume_used: Cell<Instant>,
     start: gtk::Button,
     message: gtk::Label,
     clip: RefCell<Option<PhotoObject>>,
@@ -159,6 +216,19 @@ impl ClipPlayer {
         );
         let fill = choice(icons::VIDEO_FILL, "Fill: the whole window, no bars");
         let sound = button(icons::SOUND, "Sound off");
+        let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, VOLUME_STEP);
+        volume.add_css_class("clip-volume");
+        volume.set_focus_on_click(false);
+        volume.update_property(&[gtk::accessible::Property::Label("Volume")]);
+        let volume_room = gtk::Revealer::new();
+        volume_room.set_transition_type(gtk::RevealerTransitionType::SlideLeft);
+        volume_room.set_child(Some(&volume));
+        // To the left, so that the button stays under the pointer.
+        let sound_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        sound_box.append(&volume_room);
+        sound_box.append(&sound);
+        let sound_pointer = gtk::EventControllerMotion::new();
+        sound_box.add_controller(sound_pointer.clone());
 
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.add_css_class(CONTROLS_CLASS);
@@ -174,7 +244,7 @@ impl ClipPlayer {
         bar.append(&loops);
         bar.append(&fit);
         bar.append(&fill);
-        bar.append(&sound);
+        bar.append(&sound_box);
         let controls = gtk::Revealer::new();
         controls.set_transition_type(gtk::RevealerTransitionType::Crossfade);
         controls.set_child(Some(&bar));
@@ -203,6 +273,25 @@ impl ClipPlayer {
         message.set_visible(false);
         root.add_overlay(&message);
 
+        // Light or dark, by the theme or by the desktop.
+        let parts: [gtk::Widget; 3] = [
+            bar.clone().upcast(),
+            start.clone().upcast(),
+            message.clone().upcast(),
+        ];
+        let follow_mode = move |manager: &adw::StyleManager| {
+            for part in &parts {
+                if manager.is_dark() {
+                    part.remove_css_class("clip-light");
+                } else {
+                    part.add_css_class("clip-light");
+                }
+            }
+        };
+        let manager = adw::StyleManager::default();
+        follow_mode(&manager);
+        manager.connect_dark_notify(follow_mode);
+
         let this = Rc::new_cyclic(|me| Self {
             picture: picture.clone(),
             controls,
@@ -216,6 +305,10 @@ impl ClipPlayer {
             fit,
             fill,
             sound,
+            sound_pointer,
+            volume,
+            volume_room,
+            volume_used: Cell::new(Instant::now()),
             start,
             message,
             clip: RefCell::default(),
@@ -257,9 +350,23 @@ impl ClipPlayer {
         }
         let me = self.me.clone();
         self.sound.connect_clicked(move |_| {
-            MUTED.set(!MUTED.get());
+            SOUND.set(SOUND.get().toggled());
             if let Some(me) = me.upgrade() {
                 me.apply_sound();
+            }
+        });
+        let me = self.me.clone();
+        self.volume.connect_change_value(move |_, _, volume| {
+            if let Some(me) = me.upgrade() {
+                me.set_volume(volume);
+            }
+            glib::Propagation::Stop
+        });
+        let me = self.me.clone();
+        self.sound_pointer.connect_enter(move |_, _, _| {
+            if let Some(me) = me.upgrade() {
+                me.volume_used.set(Instant::now());
+                me.volume_room.set_reveal_child(true);
             }
         });
         self.loops
@@ -466,7 +573,7 @@ impl ClipPlayer {
         .flatten()
         .unwrap_or_else(|| sink.clone());
         let player = stream::player(&video, true)?;
-        player.set_property("mute", MUTED.get());
+        SOUND.get().give(&player);
         stream::load(&player, input)?;
 
         let me = self.me.clone();
@@ -553,6 +660,11 @@ impl ClipPlayer {
             if let Some(place) = place.filter(|_| !self.jumping.get()) {
                 self.set_position(place.nseconds() as f64 / 1e9);
             }
+        }
+        if self.over_sound() {
+            self.volume_used.set(Instant::now());
+        } else if self.volume_used.get().elapsed() > VOLUME_STAY {
+            self.volume_room.set_reveal_child(false);
         }
         let over_controls = self
             .controls
@@ -646,8 +758,30 @@ impl ClipPlayer {
         self.set_phase(Phase::Failed);
     }
 
+    fn over_sound(&self) -> bool {
+        self.controls.is_visible() && self.sound_pointer.contains_pointer()
+    }
+
+    /// The wheel: with the pointer on the speaker or its slider it changes
+    /// the volume. Otherwise it is the viewer's, and this is false.
+    pub fn wheel_turned(&self, dy: f64) -> bool {
+        let over = self.over_sound();
+        if over {
+            self.set_volume(SOUND.get().shown() - dy.signum() * VOLUME_STEP);
+        }
+        over
+    }
+
+    fn set_volume(&self, volume: f64) {
+        self.volume_used.set(Instant::now());
+        SOUND.set(SOUND.get().at(volume));
+        self.apply_sound();
+    }
+
     fn apply_sound(&self) {
-        let muted = MUTED.get();
+        let sound = SOUND.get();
+        let muted = !sound.on;
+        self.volume.set_value(sound.shown());
         self.sound.set_icon_name(if muted {
             icons::SOUND_OFF
         } else {
@@ -656,7 +790,7 @@ impl ClipPlayer {
         self.sound
             .set_tooltip_text(Some(if muted { "Sound on" } else { "Sound off" }));
         if let Some(running) = self.running.borrow().as_ref() {
-            running.player.set_property("mute", muted);
+            sound.give(&running.player);
         }
     }
 
@@ -725,5 +859,30 @@ impl ClipPlayer {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_slider_and_the_speaker_button_agree() {
+        let new = Sound {
+            on: true,
+            volume: None,
+        };
+        assert_eq!(new.shown(), 1.0);
+        let quiet = new.at(0.3);
+        assert_eq!(quiet.shown(), 0.3);
+        assert_eq!(quiet.toggled().shown(), 0.0);
+        assert_eq!(quiet.toggled().toggled(), quiet, "as loud as before");
+        // Moved up from silence, the sound is on.
+        assert_eq!(quiet.toggled().at(0.05).shown(), 0.05);
+        // Dragged down to silence, then switched on: heard.
+        let silent = quiet.at(0.02).at(-0.1);
+        assert!(!silent.on);
+        assert_eq!(silent.toggled().shown(), 0.5);
+        assert_eq!(quiet.at(1.4).shown(), 1.0);
     }
 }

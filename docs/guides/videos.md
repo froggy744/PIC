@@ -28,10 +28,11 @@ Open a video and it plays. When you reach it with the arrow keys or the wheel, i
 | Jump | Click or drag the bar |
 | Play again and again | The **Loop** button |
 | As large as the window | **Fit** enlarges the whole video up to the edges of the window. **Fill** covers the window without bars; drag the picture to see what sticks out. Click the same button again for its own size |
+| Volume | Point at the speaker button and drag the slider beside it, or turn the wheel there |
 | Sound on or off | The speaker button |
 | Another player | Right-click > **Open With…** |
 
-The controls fade while the video plays; move the pointer to see them.
+The controls fade while the video plays; move the pointer to see them. They are light in light themes and dark in dark ones.
 
 Videos on SMB and NFS shares play without being copied first, for shares that need no password.
 

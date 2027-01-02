@@ -22,6 +22,11 @@ button.clip-start {
   color: #ffffff;
   -gtk-icon-shadow: none;
 }
+/* Neomorphism colours the icons of all buttons. */
+.clip-bar button image,
+button.clip-start image {
+  color: inherit;
+}
 .clip-bar button {
   min-width: 32px;
   min-height: 32px;

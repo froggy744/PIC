@@ -822,6 +822,75 @@ mod tests {
         main_loop.run();
     }
 
+    /// The player's bar lies on the picture and is dark in every theme.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn the_video_bar_is_white_on_dark_in_every_theme() {
+        use crate::toolbar_action::icons;
+        gtk::init().unwrap();
+        let display = gdk::Display::default().unwrap();
+        crate::css::install_foundation(&display);
+        let engine = ThemeEngine::new(
+            display,
+            memory_db(),
+            Rc::new(crate::lightbox::Lightbox::new()),
+        );
+        engine.startup();
+        let window = gtk::Window::new();
+        window.add_css_class("pic-main-window");
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        bar.add_css_class("clip-bar");
+        let button = |icon: &str| {
+            let button = gtk::ToggleButton::new();
+            button.set_icon_name(icon);
+            button.add_css_class("flat");
+            button.add_css_class("circular");
+            bar.append(&button);
+            button
+        };
+        let (ready, chosen, off) = (
+            button(icons::PLAY),
+            button(icons::LOOP),
+            button(icons::NEXT),
+        );
+        chosen.set_active(true);
+        off.set_sensitive(false);
+        let time = gtk::Label::new(Some("0:12"));
+        bar.append(&time);
+        window.set_child(Some(&bar));
+        window.present();
+        let mut wrong = Vec::new();
+        for theme in engine.themes() {
+            engine.activate(&theme);
+            for _ in 0..4 {
+                settle_glow_preview();
+            }
+            if let Some(folder) = std::env::var_os("PIC_THEME_BAR_SHOTS") {
+                let snapshot = gtk::Snapshot::new();
+                let (width, height) = (f64::from(window.width()), f64::from(window.height()));
+                gtk::WidgetPaintable::new(Some(&window)).snapshot(&snapshot, width, height);
+                let node = snapshot.to_node().unwrap();
+                let picture = window.renderer().unwrap().render_texture(node, None);
+                let file = PathBuf::from(folder).join(format!("{}.png", theme.id));
+                picture.save_to_png(file).unwrap();
+            }
+            let parts = [
+                ("icon", ready.child().unwrap()),
+                ("chosen icon", chosen.child().unwrap()),
+                ("icon that is off", off.child().unwrap()),
+                ("time", time.clone().upcast()),
+            ];
+            for (name, part) in parts {
+                let ink = part.color();
+                if ink.red().min(ink.green()).min(ink.blue()) < 0.95 || ink.alpha() < 0.3 {
+                    wrong.push(format!("{} {name}: {ink}", theme.id));
+                }
+            }
+        }
+        window.close();
+        assert!(wrong.is_empty(), "not white: {wrong:#?}");
+    }
+
     /// Import, Webcam, Missing Photos and the other windows without a style of
     /// their own. Issue #336: dark text on PIC Default's dark surface.
     #[test]

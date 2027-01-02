@@ -22,3 +22,4 @@ More in the [Videos guide](../guides/videos.md).
 ## Fixed
 
 - **Import all** from a camera card closed PIC before anything was copied (in v1.10.0). The card and the photos on it were not harmed.
+- The text in the Webcam, network share, Import Photos and other small windows was dark on dark in the PIC Default theme. ([#336](https://github.com/froggy744/PIC/issues/336))

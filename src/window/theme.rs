@@ -822,6 +822,105 @@ mod tests {
         main_loop.run();
     }
 
+    /// Import, Webcam, Missing Photos and the other windows without a style of
+    /// their own. Issue #336: dark text on PIC Default's dark surface.
+    #[test]
+    #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
+    fn small_windows_are_readable_in_every_theme() {
+        gtk::init().unwrap();
+        let display = gdk::Display::default().unwrap();
+        crate::css::install_foundation(&display);
+        let engine = ThemeEngine::new(
+            display,
+            memory_db(),
+            Rc::new(crate::lightbox::Lightbox::new()),
+        );
+        engine.startup();
+        let window = gtk::Window::builder()
+            .default_width(420)
+            .default_height(320)
+            .build();
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        let text = gtk::Label::new(Some("No webcam found"));
+        let button = gtk::Button::with_label("Find Network Shares");
+        let choice = gtk::DropDown::from_strings(&["No timer"]);
+        let entry = gtk::Entry::new();
+        entry.set_text("nfs://server");
+        let list = gtk::ListBox::new();
+        let row = gtk::Label::new(Some("Photos"));
+        list.append(&row);
+        let parts: [(&str, &gtk::Widget, &gtk::Widget); 5] = [
+            ("text", text.upcast_ref(), text.upcast_ref()),
+            ("button", button.upcast_ref(), &button.child().unwrap()),
+            (
+                "choice",
+                choice.upcast_ref(),
+                &choice.first_child().unwrap(),
+            ),
+            ("entry", entry.upcast_ref(), entry.upcast_ref()),
+            ("list", list.upcast_ref(), row.upcast_ref()),
+        ];
+        for (_, part, _) in &parts {
+            part.set_margin_start(20);
+            part.set_margin_end(20);
+            page.append(*part);
+        }
+        window.set_child(Some(&page));
+        window.present();
+        let light = |[red, green, blue]: [f32; 3]| {
+            let linear = |part: f32| match part {
+                part if part <= 0.04045 => part / 12.92,
+                part => ((part + 0.055) / 1.055).powf(2.4),
+            };
+            0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        };
+        let mut poor = Vec::new();
+        for theme in engine.themes() {
+            engine.activate(&theme);
+            for _ in 0..4 {
+                settle_glow_preview(); // Colour transitions, too.
+            }
+            let snapshot = gtk::Snapshot::new();
+            gtk::WidgetPaintable::new(Some(&window)).snapshot(
+                &snapshot,
+                window.width() as f64,
+                window.height() as f64,
+            );
+            let area =
+                gtk::graphene::Rect::new(0.0, 0.0, window.width() as f32, window.height() as f32);
+            let picture = window
+                .renderer()
+                .unwrap()
+                .render_texture(snapshot.to_node().unwrap(), Some(&area));
+            if let Some(folder) = std::env::var_os("PIC_THEME_WINDOW_SHOTS") {
+                let file = PathBuf::from(folder).join(format!("{}.png", theme.id));
+                picture.save_to_png(file).unwrap();
+            }
+            let stride = picture.width() as usize * 4;
+            let mut pixels = vec![0_u8; stride * picture.height() as usize];
+            picture.download(&mut pixels, stride);
+            for (name, part, ink) in &parts {
+                let place = part.compute_bounds(&window).unwrap();
+                // Just inside its left edge, beside the words.
+                let (x, y) = (place.x() + 6.0, place.y() + place.height() / 2.0);
+                let at = y as usize * stride + x as usize * 4;
+                let behind = [2, 1, 0].map(|part| f32::from(pixels[at + part]) / 255.0);
+                let ink = ink.color();
+                let seen: [f32; 3] = std::array::from_fn(|part| {
+                    let colour = [ink.red(), ink.green(), ink.blue()][part];
+                    colour * ink.alpha() + behind[part] * (1.0 - ink.alpha())
+                });
+                let (one, other) = (light(seen), light(behind));
+                let contrast = (one.max(other) + 0.05) / (one.min(other) + 0.05);
+                if contrast < 3.0 {
+                    poor.push(format!("{} {name}: {contrast:.1}", theme.id));
+                }
+            }
+        }
+        window.close();
+        assert!(poor.is_empty(), "hard to read: {poor:#?}");
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run with --ignored --test-threads=1"]
     #[allow(deprecated)] // GTK4 exposes computed button borders through StyleContext.

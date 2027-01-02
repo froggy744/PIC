@@ -45,6 +45,8 @@ pub fn build(app: &adw::Application, connection: Connection) -> adw::Application
     let build_started = Instant::now();
     crate::startup_trace::mark("window_build_start", None);
     let window = adw::ApplicationWindow::new(app);
+    // Themes tell it from the small windows by this.
+    window.add_css_class("pic-main-window");
     {
         let first_tick = Rc::new(Cell::new(false));
         let first_tick_for_map = first_tick.clone();

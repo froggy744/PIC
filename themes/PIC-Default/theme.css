@@ -77,7 +77,9 @@
 /* Keep GTK's rounded outer window corners on the dark chrome surface. The
    content panes paint their own light backgrounds; using the light canvas on
    the toplevel shows through as a pale fringe beside the dark header corners. */
-window { background: @pic_bar_bottom; color: @pic_text_color; }
+window { background: @pic_bar_bottom; color: @pic_bar_text; }
+/* Import, Webcam and the other small windows show that dark surface itself. */
+window.pic-main-window { color: @pic_text_color; }
 
 /* ---- Tooltips & scrollbars ---- */
 tooltip.background, tooltip {

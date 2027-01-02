@@ -293,6 +293,9 @@ immersive overlay have no decoration.
 - `themes/standard/theme.css` is the shortest real example: it resets the
   dark base back to the stock libadwaita look.
 - `themes/teal/theme.css` shows a recolored appearance palette.
+- A rule for `window` also styles the small windows (Import, Webcam, Missing
+  Photos); the main window alone is `window.pic-main-window`. The test
+  `small_windows_are_readable_in_every_theme` checks their text.
 - Always style the scroll-follow folder marker
   (`.navigation-sidebar row.sidebar-scroll-location`) and the segmented
   toggles (`.crop-aspect-button:checked`, `.crop-orientation-row button:checked`,
